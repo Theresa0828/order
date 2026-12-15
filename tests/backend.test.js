@@ -495,6 +495,18 @@ test('電話＋末五碼猜錯 5 次就鎖住那支電話，猜對也不行', ()
   assert.ok(post({ action: 'lookup', phone: '0912000111', last5: '02468' }).ok, '別的電話不受影響');
 });
 
+test('獨立專案：setup 自動建立總表，再執行一次不會建第二份', () => {
+  const S = createEnv({ standalone: true });
+  const before = Object.keys(S.files).length;
+  S.gas.setup();
+  const after1 = Object.keys(S.files).length;
+  assert.strictEqual(after1, before + 1, '第一次建立一份總表');
+  S.gas.setup();
+  assert.strictEqual(Object.keys(S.files).length, after1, '第二次沿用同一份');
+  const created = Object.values(S.files).find((f) => f.name === '一滴成島 團購管理總表');
+  ['設定', '管理員', '產品來源', '訂單', '修改紀錄'].forEach((n) => assert.ok(created.getSheetByName(n), n));
+});
+
 test('遮蔽規則', () => {
   assert.strictEqual(gas.maskName_('王小明'), '王○明');
   assert.strictEqual(gas.maskName_('林一'), '林○');

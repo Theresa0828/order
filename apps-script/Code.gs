@@ -1169,9 +1169,12 @@ var DEFAULT_PRODUCTS = [
 
 /** 第一次使用：建立所有工作表（已存在的工作表不會被覆蓋） */
 function setup() {
+  // 獨立的 Apps Script 專案：第一次執行時自動建立「團購管理總表」，之後都用同一份
+  var props = PropertiesService.getScriptProperties();
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  if (!ss) throw new Error('請從「團購管理總表」試算表的 擴充功能 → Apps Script 開啟後再執行 setup');
-  PropertiesService.getScriptProperties().setProperty('SS_ID', ss.getId());
+  if (!ss && props.getProperty('SS_ID')) ss = SpreadsheetApp.openById(props.getProperty('SS_ID'));
+  if (!ss) ss = SpreadsheetApp.create('一滴成島 團購管理總表');
+  props.setProperty('SS_ID', ss.getId());
   var owner = Session.getEffectiveUser().getEmail();
 
   ensureSheet_(ss, SHEETS.SETTINGS, ['項目', '內容', '說明'], [
@@ -1201,7 +1204,7 @@ function setup() {
   });
 
   readOrders_(); // 檢查「訂單」欄位正確
-  Logger.log('setup 完成。管理員：' + owner);
+  Logger.log('setup 完成。總表：' + ss.getUrl() + '　管理員：' + owner);
 }
 
 function ensureSheet_(ss, name, header, rows) {

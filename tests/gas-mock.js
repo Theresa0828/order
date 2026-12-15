@@ -106,6 +106,7 @@ class MockSheet {
 class MockSpreadsheet {
   constructor(id, name) { this.id = id; this.name = name; this.sheets = []; }
   getId() { return this.id; }
+  getUrl() { return 'https://docs.google.com/spreadsheets/d/' + this.id + '/edit'; }
   getSheetByName(n) { return this.sheets.find((s) => s.name === n) || null; }
   getSheets() { return this.sheets.slice(); }
   insertSheet(n) { const s = new MockSheet(n); this.sheets.push(s); return s; }
@@ -129,7 +130,7 @@ function createEnv(opts = {}) {
 
   const env = {
     SpreadsheetApp: {
-      getActiveSpreadsheet: () => master,
+      getActiveSpreadsheet: () => (opts.standalone ? null : master), // standalone：獨立的 Apps Script 專案
       openById: (id) => { if (!files[id]) throw new Error('找不到檔案'); return files[id]; },
       create: (name) => { const s = new MockSpreadsheet(newId(), name); s.insertSheet('表單回應 1'); files[s.id] = s; return s; },
       flush: () => {},
