@@ -40,17 +40,30 @@
 
   // ============ 登入與載入 ============
   const root = $('#root');
+  const CONSUMER_URL = GB.CFG.DEMO_USERS ? 'consumer.html' : './';
+  $('#consumerLink').setAttribute('href', CONSUMER_URL);
+  const topBtns = (show) => ['#syncBtn', '#consumerLink', '#logoutBtn'].forEach((s) => $(s).classList.toggle('hidden', !show));
+
+  // 不是團主的人登入：帶他去查自己的訂單（登入狀態保留，到消費者頁不用再登入一次）
+  function showNotAdmin() {
+    topBtns(false);
+    clear(root).appendChild(h('div', { class: 'card signin' },
+      GB.drop('drop-big'),
+      h('h2', null, '這個帳號不是團主'),
+      h('a', { class: 'btn go big full', href: CONSUMER_URL }, '查我的訂單 ›'),
+      h('button', { class: 'btn ghost', style: 'margin-top:12px', onclick: () => { GB.signOut(); showSignIn(); } }, '換帳號登入')));
+  }
 
   function showSignIn(msg) {
-    $('#syncBtn').classList.add('hidden');
-    $('#logoutBtn').classList.add('hidden');
+    topBtns(false);
     clear(root);
     const box = h('div');
     root.appendChild(h('div', { class: 'card signin' },
       GB.drop('drop-big'),
       h('h2', null, '團主登入'),
       msg ? h('p', { class: 'fine' }, msg) : null,
-      box));
+      box,
+      h('p', { class: 'fine', style: 'margin-top:16px' }, '不是團主？', h('a', { href: CONSUMER_URL }, '查我的訂單 ›'))));
     GB.renderSignIn(box, loadAll, { mockDefault: 'admin@demo.tw', mockSuggestions: [{ label: '團主帳號 admin@demo.tw', email: 'admin@demo.tw' }] });
   }
 
@@ -60,7 +73,8 @@
     try {
       res = await GB.api('adminList');
     } catch (e) {
-      if (e.code === 'AUTH' || e.code === 'FORBIDDEN') { if (e.code === 'FORBIDDEN') GB.signOut(); return showSignIn(e.message); }
+      if (e.code === 'FORBIDDEN') return showNotAdmin();
+      if (e.code === 'AUTH') return showSignIn(e.message);
       clear(root).appendChild(h('div', { class: 'card done-state' }, h('div', { class: 'big' }, '載入失敗'), h('p', null, e.message),
         h('button', { class: 'btn go', onclick: () => loadAll() }, '再試一次')));
       return;
@@ -69,8 +83,7 @@
     S.pay = res.payStatus; S.ship = res.shipStatus; S.user = res.user; S.lastSync = res.lastSync;
     S.rows = res.rows.map(toObj);
     reindex();
-    $('#syncBtn').classList.remove('hidden');
-    $('#logoutBtn').classList.remove('hidden');
+    topBtns(true);
     render();
   }
 
