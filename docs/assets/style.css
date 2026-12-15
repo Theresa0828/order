@@ -398,3 +398,4 @@ details.more[open] > summary { margin-bottom: 12px; }
 /* 背景儲存狀態 */
 .save-state { font-size: 13px; font-weight: 800; color: var(--muted); white-space: nowrap; }
 .form select:disabled { opacity: .55; cursor: not-allowed; }
+.fine.pad { padding: 4px 6px 10px; }

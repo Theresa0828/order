@@ -340,8 +340,11 @@
     }
   }
 
-  function more(title, rows, opt, open) {
-    if (!rows.length) return;
+  function more(title, rows, opt, open, emptyText) {
+    if (!rows.length) {
+      if (emptyText) body.appendChild(h('details', { class: 'more' }, h('summary', null, title + '（0）'), h('div', { class: 'fine pad' }, emptyText)));
+      return;
+    }
     const d = h('details', { class: 'more', open: !!open }, h('summary', null, title + '（' + rows.length + '）'));
     rows.slice(0, 200).forEach((o) => d.appendChild(card(o, typeof opt === 'function' ? opt(o) : opt)));
     body.appendChild(d);
@@ -374,7 +377,7 @@
     more('✓ 已對好帳', done, (o) => ({
       key: 'last5', dim: true, flags: [h('span', { class: 'pill green' }, '下單成功')],
       actions: [['改回待對帳', 'sm', () => act(o, { payStatus: '待對帳' }, (o.name || o.orderId) + ' 改回待對帳')]],
-    }), !!q && done.length > 0);
+    }), !!q && done.length > 0, '按「✓ 對到了」的人會在這裡，可以搜尋、改回待對帳');
   }
 
   // ---------- ② 好賣+ ----------
