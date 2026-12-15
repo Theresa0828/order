@@ -1204,9 +1204,9 @@ function setup() {
   ]);
   ensureSheet_(ss, SHEETS.ADMINS, ['Email', '名稱', '啟用'], [[owner, '團購主', '是']]);
   ensureSheet_(ss, SHEETS.SOURCES, SOURCE_BASE_HEAD.concat(MAP_COLS.map(function (m) { return m[1]; })),
-    // 真實的團名和回應試算表放在 Sources.local.gs（不會上傳 GitHub）；沒有就用預設名稱
-    (typeof LOCAL_SOURCES !== 'undefined' && LOCAL_SOURCES.length ? LOCAL_SOURCES : DEFAULT_PRODUCTS).map(function (p) {
-      return [p[0], p[1], p[2] || '', '', '是', '', DEFAULT_ADJUST].concat(MAP_COLS.map(function (m) { return m[2]; }));
+    // 真實的回應試算表放在 Sources.local.gs（不會上傳 GitHub），之後執行 applyLocalSources 填入
+    DEFAULT_PRODUCTS.map(function (p) {
+      return [p[0], p[1], '', '', '是', '', DEFAULT_ADJUST].concat(MAP_COLS.map(function (m) { return m[2]; }));
     }));
   var orders = ensureSheet_(ss, SHEETS.ORDERS, ORDER_FIELDS.map(function (f) { return f[1]; }), []);
   var log = ensureSheet_(ss, SHEETS.LOG, ['時間', '操作者', '動作', '訂單編號', '欄位', '舊值', '新值'], []);
@@ -1235,6 +1235,39 @@ function ensureSheet_(ss, name, header, rows) {
   sh.setFrozenRows(1);
   sh.getRange(1, 1, 1, header.length).setFontWeight('bold').setBackground('#eef2f7');
   return sh;
+}
+
+/**
+ * 把 Sources.local.gs 的「回應試算表」和「啟用」寫進「產品來源」。
+ * 只改這兩格（產品名稱有填才改）；好賣+連結、匯款加減、欄位對應都不會動。
+ * 之後新增或更換回應試算表：改 Sources.local.gs → 上傳 → 在編輯器執行這個函式。
+ * Sources.local.gs 的格式：var LOCAL_SOURCES = [['B', '產品名稱', '回應試算表網址', '是'], ...];
+ */
+function applyLocalSources() {
+  if (typeof LOCAL_SOURCES === 'undefined' || !LOCAL_SOURCES.length) throw new Error('找不到 Sources.local.gs 的 LOCAL_SOURCES');
+  return withLock_(function () {
+    var sh = sheet_(SHEETS.SOURCES);
+    var v = sh.getDataRange().getValues();
+    var head = v[0].map(function (h) { return String(h).trim(); });
+    var cName = head.indexOf('產品名稱'), cRef = head.indexOf('回應試算表ID或網址'), cOn = head.indexOf('啟用');
+    if (cName < 0 || cRef < 0 || cOn < 0) throw new Error('「產品來源」的標題列不完整');
+    var rowOf = {};
+    v.slice(1).forEach(function (r, i) { rowOf[String(r[0]).trim().toUpperCase()] = i + 2; });
+    var done = [];
+    LOCAL_SOURCES.forEach(function (p) {
+      var code = String(p[0]).trim().toUpperCase();
+      var row = rowOf[code];
+      if (!row) { done.push(code + '：產品來源沒有這個代碼，略過'); return; }
+      if (p[1]) sh.getRange(row, cName + 1).setValue(safeCell_(String(p[1])));
+      sh.getRange(row, cRef + 1).setValue(safeCell_(String(p[2] || '')));
+      var on = p[3] ? String(p[3]) : (p[2] ? '是' : '否');
+      sh.getRange(row, cOn + 1).setValue(on);
+      done.push(code + '：' + (p[2] ? '已設定回應試算表' : '沒有回應試算表') + '，啟用＝' + on);
+    });
+    bumpDataVersion_();
+    done.forEach(function (d) { Logger.log(d); });
+    return done;
+  });
 }
 
 /** 開啟自動同步（每 10 分鐘） */

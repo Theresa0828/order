@@ -507,6 +507,31 @@ test('獨立專案：setup 自動建立總表，再執行一次不會建第二�
   ['設定', '管理員', '產品來源', '訂單', '修改紀錄'].forEach((n) => assert.ok(created.getSheetByName(n), n));
 });
 
+test('applyLocalSources：只改回應試算表和啟用，好賣+連結和匯款加減不動', () => {
+  const S = createEnv({ standalone: true, localSources: [
+    ['B', '', 'https://docs.google.com/spreadsheets/d/AAA/edit', '是'],
+    ['C', '', '', '否'],
+    ['Z', '不存在', 'x', '是'],
+  ] });
+  S.gas.setup();
+  const ss = Object.values(S.files).find((f) => f.name === '一滴成島 團購管理總表');
+  const sh = ss.getSheetByName('產品來源');
+  const head = sh.getDataRange().getValues()[0];
+  const col = (h) => head.indexOf(h);
+  sh.getRange(3, col('好賣+連結') + 1).setValue('https://haomai.example/b');
+  const done = S.gas.applyLocalSources();
+  const v = sh.getDataRange().getValues();
+  const rowB = v.find((r) => r[0] === 'B'), rowC = v.find((r) => r[0] === 'C'), rowA = v.find((r) => r[0] === 'A');
+  assert.strictEqual(rowB[col('回應試算表ID或網址')], 'https://docs.google.com/spreadsheets/d/AAA/edit');
+  assert.strictEqual(rowB[col('啟用')], '是');
+  assert.strictEqual(rowB[col('好賣+連結')], 'https://haomai.example/b', '好賣+連結沒被清掉');
+  assert.strictEqual(rowB[col('匯款加減')], '+5-21');
+  assert.ok(rowB[col('產品名稱')], '產品名稱空白時保留原本的名稱');
+  assert.strictEqual(rowC[col('啟用')], '否');
+  assert.strictEqual(rowA[col('啟用')], '是', '沒列在檔案裡的團不動');
+  assert.ok(done.some((d) => d.startsWith('Z：')), '不存在的代碼會說明略過');
+});
+
 const clearWindows = () => [...E.cache.keys()].filter((k) => /^(tokfail|lfall)_/.test(k)).forEach((k) => E.cache.delete(k));
 const withTime = (offsetMs, fn) => { const real = Date.now; Date.now = () => real() + offsetMs; try { return fn(); } finally { Date.now = real; } };
 
