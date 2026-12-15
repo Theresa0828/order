@@ -176,22 +176,64 @@
     if (/(^|\W)(ig|instagram)(\W|$)/i.test(c)) return 'https://www.instagram.com/' + at[1];
     return '';
   }
-  function contactBox(o) {
+  // 「訂單問題聯絡」：在系統內留言給團主，團主回覆會顯示在這筆訂單；聯絡不上才用 Threads
+  const askOpen = new Set();
+  const drafts = new Map();
+  const lastMsg = (o) => (o.msgs && o.msgs.length ? o.msgs[o.msgs.length - 1] : null);
+  const shortTime = (t) => String(t || '').slice(5, 16); // MM-DD HH:mm
+
+  function askBox(o) {
+    const msgs = o.msgs || [];
+    const lm = lastMsg(o);
     const c = String((last && last.settings && last.settings.contact) || '').trim();
-    if (!c) return null;
-    const link = contactLink(c);
-    const text = '我的訂單 ' + o.orderId + '（' + o.productName + '）有問題：';
-    const say = () => GB.toast('記得告訴團主訂單編號 ' + o.orderId);
-    const copy = () => { // 不能複製也沒關係，照樣打開聯絡方式
-      try {
-        navigator.clipboard.writeText(text).then(() => GB.toast('已複製訂單編號，貼給團主就好'), say);
-      } catch (e) { say(); }
-    };
-    return h('div', { class: 'ask' },
-      link
-        ? h('a', { class: 'btn full', href: link, target: '_blank', rel: 'noopener noreferrer', onclick: copy }, '💬 訂單問題聯絡')
-        : h('button', { class: 'btn full', type: 'button', onclick: copy }, '💬 訂單問題聯絡'),
-      h('div', { class: 'fine' }, c + '・會幫你複製訂單編號 ' + o.orderId));
+    const link = c ? contactLink(c) : '';
+    const box = h('div', { class: 'ask' });
+    if (msgs.length) {
+      box.appendChild(h('div', { class: 'chat' }, msgs.map((m) => h('div', { class: 'bubble ' + (m.me ? 'mine' : 'theirs') },
+        h('div', { class: 'who-t' }, (m.me ? '你' : '團主') + '・' + shortTime(m.t)),
+        h('div', { class: 'tx' }, m.x)))));
+      if (lm && lm.me) box.appendChild(h('div', { class: 'fine wait-t' }, '⏳ 等團主回覆，回覆會顯示在這裡'));
+    }
+    if (askOpen.has(o.orderId)) {
+      const ta = h('textarea', { rows: 3, maxlength: 300, placeholder: '想問團主什麼？例如：款式想更改、資料填錯了', 'aria-label': '想問團主的問題' });
+      ta.value = drafts.get(o.orderId) || '';
+      ta.addEventListener('input', () => drafts.set(o.orderId, ta.value));
+      const send = h('button', { class: 'btn go', type: 'submit' }, '送出');
+      const submit = async (e) => {
+        e.preventDefault();
+        const text = ta.value.trim();
+        if (!text) { GB.toast('請寫下想問的內容', true); ta.focus(); return; }
+        if (GB.PREVIEW_AS) { GB.toast('這是預覽畫面，不能代替消費者留言', true); return; }
+        send.disabled = true;
+        try {
+          const res = byPhone
+            ? await GB.api('ask', { phone: byPhone.phone, last5: byPhone.last5, orderId: o.orderId, text }, true)
+            : await GB.api('ask', { orderId: o.orderId, text });
+          const i = last.orders.findIndex((x) => x.orderId === o.orderId);
+          if (i >= 0) last.orders[i].msgs = res.msgs;
+          askOpen.delete(o.orderId);
+          drafts.delete(o.orderId);
+          render();
+          GB.toast('已送出，團主回覆會顯示在這筆訂單');
+        } catch (err) {
+          send.disabled = false;
+          GB.toast(err.message, true);
+        }
+      };
+      box.appendChild(h('form', { class: 'ask-form', onsubmit: submit }, ta,
+        h('div', { class: 'row' },
+          h('button', { class: 'btn ghost', type: 'button', onclick: () => { askOpen.delete(o.orderId); render(); } }, '取消'),
+          send)));
+      setTimeout(() => ta.focus(), 0);
+    } else {
+      box.appendChild(h('button', { class: 'btn full', type: 'button', onclick: () => { askOpen.add(o.orderId); render(); } },
+        msgs.length ? '💬 再問團主' : '💬 訂單問題聯絡'));
+    }
+    if (c) {
+      box.appendChild(h('div', { class: 'fine alt' }, '急事或一直沒回覆：',
+        link ? h('a', { href: link, target: '_blank', rel: 'noopener noreferrer' }, c) : c));
+    }
+    return box;
   }
 
   // 同一支手機還有用其他 Email 下的訂單：只告訴他有幾筆，輸入末五碼才看得到（避免有人拿別人的手機號碼填表單偷看）
@@ -245,7 +287,8 @@
         thumb(o),
         h('div', { class: 'grow' },
           h('div', { class: 'pn' }, o.productName),
-          h('div', { class: 'sub' }, [o.orderId, itemText(o)].filter(Boolean).join(' ・ '))),
+          h('div', { class: 'sub' }, [o.orderId, itemText(o)].filter(Boolean).join(' ・ ')),
+          lastMsg(o) ? h('div', { class: 'msg-flag' + (lastMsg(o).me ? '' : ' new') }, lastMsg(o).me ? '💬 等團主回覆' : '💬 團主回覆了') : null),
         h('div', { class: 'side' }, h('span', { class: 'pill ' + pr.pill[1] }, pr.pill[0]), h('div', { class: 'amt' }, money(o.amount))),
         h('span', { class: 'chev', 'aria-hidden': 'true' })),
       h('div', { class: 'co-body' },
@@ -261,7 +304,7 @@
           o.formTime ? h('span', { class: 'chip' }, '下單 ', h('b', null, String(o.formTime).slice(0, 10))) : null,
           o.haomaiNo && !pr.hmForm ? h('span', { class: 'chip' }, '好賣+ ', h('b', { class: 'mono' }, o.haomaiNo)) : null),
         h('div', { class: 'who' }, [o.name, o.phone].filter(Boolean).join('・')),
-        pr.closed ? null : contactBox(o)));
+        pr.closed ? null : askBox(o)));
     return d;
   }
 
@@ -310,7 +353,7 @@
     const all = res.orders.map((o) => ({ o, pr: progress(o) }));
     if (!last.seen) { // 第一次打開：要自己動手的、或只有一筆時，直接展開
       last.seen = true;
-      all.forEach(({ o, pr }) => { if (pr.todo || all.length === 1) opened.add(o.orderId); });
+      all.forEach(({ o, pr }) => { if (pr.todo || all.length === 1 || (lastMsg(o) && !lastMsg(o).me)) opened.add(o.orderId); });
     }
 
     const live = all.filter((x) => !x.pr.closed);

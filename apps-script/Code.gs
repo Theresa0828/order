@@ -24,7 +24,12 @@ var SHEETS = {
   ADMINS: '管理員',
   LOG: '修改紀錄',
   SETTINGS: '設定',
+  MSG: '訂單問題',
 };
+var MSG_HEAD = ['時間', '訂單編號', '角色', '誰', '內容'];
+var MSG_MAX_LEN = 300;      // 一則留言最多幾個字
+var MSG_PER_HOUR = 5;       // 同一筆訂單，消費者每小時最多留幾則
+var MSG_PER_ORDER = 30;     // 同一筆訂單，消費者最多留幾則
 
 // 流程：填表單＋匯款＋回報後五碼 → 團主對帳（下單成功）→ 開好賣+ → 消費者到好賣+下單 → 出貨
 var PAY_STATUS = ['未匯款', '待對帳', '下單成功', '金額有誤', '已取消', '已退款'];
@@ -145,10 +150,12 @@ function route_(req) {
   var action = String(req.action || '');
   if (action === 'lookup') return apiLookup_(req.phone, req.last5); // 沒有 Gmail 的消費者
   if (action === 'reportHaomai' && !req.token) return apiReportHaomai_({ phone: req.phone, last5: req.last5 }, req.orderId, req.haomaiNo);
+  if (action === 'ask' && !req.token) return apiAsk_({ phone: req.phone, last5: req.last5 }, req.orderId, req.text);
   var email = verifyIdToken_(req.token);
 
   if (action === 'myOrders') return apiMyOrders_(email);
   if (action === 'reportHaomai') return apiReportHaomai_({ email: email }, req.orderId, req.haomaiNo);
+  if (action === 'ask') return apiAsk_({ email: email }, req.orderId, req.text);
 
   if (!isAdmin_(email)) throw userErr_('FORBIDDEN', '此帳號沒有後台權限');
   switch (action) {
@@ -158,6 +165,7 @@ function route_(req) {
     case 'log': return apiLog_(req.orderId, req.limit);
     case 'setHaomai': return apiSetHaomai_(email, req.product, req.url);
     case 'previewAs': return apiPreviewAs_(req.orderId);
+    case 'reply': return apiReply_(email, req.orderId, req.text, req.done === true);
     default: throw userErr_('BAD_REQUEST', '未知的操作');
   }
 }
@@ -252,7 +260,7 @@ function readAdmins_() {
 function apiMyOrders_(email) {
   var ne = normEmail_(email);
   var cache = CacheService.getScriptCache();
-  var key = 'q2_' + getDataVersion_() + '_' + keyedHash_(ne).slice(0, 32);
+  var key = 'q3_' + getDataVersion_() + '_' + keyedHash_(ne).slice(0, 32);
   var hit = cache.get(key);
   var got;
   if (hit) {
@@ -268,7 +276,7 @@ function apiMyOrders_(email) {
       return r[F.orderId] && phones[normPhone_(r[F.phone])] && normEmail_(r[F.email]) !== ne &&
         r[F.payStatus] !== '已取消' && r[F.payStatus] !== '已退款';
     }).length;
-    got = { orders: mine.map(function (r) { return publicOrder_(r, hm); }), otherPhoneOrders: others };
+    got = { orders: attachMsgs_(mine.map(function (r) { return publicOrder_(r, hm); })), otherPhoneOrders: others };
     var s = JSON.stringify(got);
     if (s.length < 90000) cache.put(key, s, 600);
   }
@@ -298,7 +306,7 @@ function apiLookup_(phone, last5) {
   if (fails >= 5) throw userErr_('LIMIT', '這支電話試太多次了，請 1 小時後再試，或私訊團主');
   if (gfails >= LOOKUP_FAIL_CAP) throw userErr_('LIMIT', '查詢的人太多，請 10 分鐘後再試，或改用 Gmail 登入');
 
-  var key = 'p' + getDataVersion_() + '_' + keyedHash_(p).slice(0, 32);
+  var key = 'p3_' + getDataVersion_() + '_' + keyedHash_(p).slice(0, 32);
   var hit = cache.get(key);
   var orders;
   if (hit) {
@@ -309,6 +317,7 @@ function apiLookup_(phone, last5) {
     orders = t.rows
       .filter(function (r) { return r[F.orderId] && normPhone_(r[F.phone]) === p; })
       .map(function (r) { return publicOrder_(r, hm); });
+    attachMsgs_(orders);
     var s = JSON.stringify(orders);
     if (s.length < 90000) cache.put(key, s, 600);
   }
@@ -343,8 +352,8 @@ function apiPreviewAs_(orderId) {
     email: String(row[F.email] || '').trim(),
     phone: /^09\d{8}$/.test(p) ? maskPhone_(p) : '',
     settings: publicSettings_(),
-    emailOrders: ne ? live.filter(function (r) { return normEmail_(r[F.email]) === ne; }).map(function (r) { return publicOrder_(r, hm); }) : [],
-    phoneOrders: /^09\d{8}$/.test(p) ? live.filter(function (r) { return normPhone_(r[F.phone]) === p; }).map(function (r) { return publicOrder_(r, hm); }) : [],
+    emailOrders: attachMsgs_(ne ? live.filter(function (r) { return normEmail_(r[F.email]) === ne; }).map(function (r) { return publicOrder_(r, hm); }) : []),
+    phoneOrders: attachMsgs_(/^09\d{8}$/.test(p) ? live.filter(function (r) { return normPhone_(r[F.phone]) === p; }).map(function (r) { return publicOrder_(r, hm); }) : []),
   };
 }
 
@@ -380,7 +389,7 @@ function apiReportHaomai_(who, orderId, haomaiNo) {
     }
     var hm = haomaiMap_();
     var old = String(row[F.haomaiNo]);
-    if (old === no) return { ok: true, order: publicOrder_(row, hm) };
+    if (old === no) return { ok: true, order: attachMsgs_([publicOrder_(row, hm)])[0] };
     var now = nowStr_();
     var label = phone ? '消費者（電話 ' + maskPhone_(phone) + '）' : '消費者（' + normEmail_(who.email) + '）';
     row[F.haomaiNo] = no;
@@ -394,7 +403,7 @@ function apiReportHaomai_(who, orderId, haomaiNo) {
     appendLog_([[now, label, '消費者回報', id, FIELD_LABEL.haomaiNo, old, no]]);
     bumpDataVersion_();
     cache.put(rk, String(tries + 1), 3600);
-    return { ok: true, order: publicOrder_(row, hm) };
+    return { ok: true, order: attachMsgs_([publicOrder_(row, hm)])[0] };
   });
 }
 
@@ -403,6 +412,100 @@ function cleanHaomaiNo_(v) {
   var no = toHalf_(v).replace(/\s+/g, '').replace(/^#/, '');
   if (!/^[A-Za-z0-9_-]{4,40}$/.test(no)) throw userErr_('BAD_REQUEST', '好賣+訂單編號要 4～40 個英文或數字，請照好賣+上的編號填');
   return no;
+}
+
+// ============================================================
+// 訂單問題：消費者在自己的訂單上留言，團主在後台回覆
+// ============================================================
+
+/** 「訂單問題」工作表；舊的總表沒有就自動建立 */
+function msgSheet_() {
+  return ensureSheet_(ss_(), SHEETS.MSG, MSG_HEAD, []);
+}
+
+/** 全部留言：[{ t 時間, id 訂單編號, r 角色（消費者／團主／已處理）, w 誰, x 內容 }]，依時間先後 */
+function readMessages_() {
+  var sh = ss_().getSheetByName(SHEETS.MSG);
+  if (!sh || sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, MSG_HEAD.length).getValues()
+    .filter(function (r) { return r[1]; })
+    .map(function (r) {
+      var t = r[0] instanceof Date ? fmtTime_(r[0]) : String(r[0]);
+      return { t: t, id: String(r[1]), r: String(r[2]), w: String(r[3]), x: String(r[4]) };
+    });
+}
+
+/** 給消費者看的留言：只有對話（不含「已處理」和團主的 Email） */
+function publicMsgs_(all, orderId) {
+  return all.filter(function (m) { return m.id === orderId && (m.r === '消費者' || m.r === '團主'); })
+    .map(function (m) { return { t: m.t, me: m.r === '消費者', x: m.x }; });
+}
+
+function attachMsgs_(orders) {
+  var all = readMessages_();
+  orders.forEach(function (o) { o.msgs = publicMsgs_(all, o.orderId); });
+  return orders;
+}
+
+/** 留言內容：去掉控制字元、前後空白；不能空白、不能太長 */
+function cleanMsg_(v, max) {
+  var x = String(v == null ? '' : v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').replace(/\r\n?/g, '\n').trim();
+  if (!x) throw userErr_('BAD_REQUEST', '請寫下想問的內容');
+  if (x.length > max) throw userErr_('BAD_REQUEST', '最多 ' + max + ' 個字，請精簡一下');
+  return x;
+}
+
+function apiAsk_(who, orderId, text) {
+  var id = String(orderId || '');
+  var x = cleanMsg_(text, MSG_MAX_LEN);
+  var phone = '';
+  if (who.email === undefined) {
+    var res = apiLookup_(who.phone, who.last5); // 電話＋末五碼要對，錯了一樣算失敗次數
+    if (!res.orders.some(function (o) { return o.orderId === id; })) throw userErr_('FORBIDDEN', '這筆不是你的訂單');
+    phone = normPhone_(who.phone);
+  }
+  var cache = CacheService.getScriptCache();
+  var rk = 'askr_' + id;
+  var tries = Number(cache.get(rk) || 0);
+  if (tries >= MSG_PER_HOUR) throw userErr_('LIMIT', '這筆訂單留言太多次了，請等團主回覆，或 1 小時後再試');
+
+  return withLock_(function () {
+    var t = readOrders_();
+    var i = t.byId[id];
+    if (i === undefined) throw userErr_('NOT_FOUND', '找不到這筆訂單');
+    var row = t.rows[i];
+    var mine = phone ? normPhone_(row[F.phone]) === phone : normEmail_(row[F.email]) === normEmail_(who.email);
+    if (!mine) throw userErr_('FORBIDDEN', '這筆不是你的訂單');
+    var all = readMessages_();
+    var count = all.filter(function (m) { return m.id === id && m.r === '消費者'; }).length;
+    if (count >= MSG_PER_ORDER) throw userErr_('LIMIT', '這筆訂單的留言已經很多了，請直接私訊團主');
+    var label = phone ? '消費者（電話 ' + maskPhone_(phone) + '）' : '消費者（' + normEmail_(who.email) + '）';
+    var now = nowStr_();
+    var sh = msgSheet_();
+    var r0 = sh.getLastRow() + 1;
+    ensureRows_(sh, r0);
+    sh.getRange(r0, 1, 1, MSG_HEAD.length).setValues([safeRow_([now, id, '消費者', label, x])]);
+    bumpDataVersion_();
+    cache.put(rk, String(tries + 1), 3600);
+    all.push({ t: now, id: id, r: '消費者', w: label, x: x });
+    return { ok: true, orderId: id, msgs: publicMsgs_(all, id) };
+  });
+}
+
+/** 團主回覆；done＝不用回覆、標成已處理（消費者看不到） */
+function apiReply_(user, orderId, text, done) {
+  var id = String(orderId || '');
+  var x = done ? '' : cleanMsg_(text, 500);
+  return withLock_(function () {
+    if (readOrders_().byId[id] === undefined) throw userErr_('NOT_FOUND', '找不到這筆訂單');
+    var now = nowStr_();
+    var sh = msgSheet_();
+    var r0 = sh.getLastRow() + 1;
+    ensureRows_(sh, r0);
+    sh.getRange(r0, 1, 1, MSG_HEAD.length).setValues([safeRow_([now, id, done ? '已處理' : '團主', user, x])]);
+    bumpDataVersion_();
+    return { ok: true, orderId: id, messages: readMessages_().filter(function (m) { return m.id === id; }) };
+  });
 }
 
 function publicOrder_(r, hm) {
@@ -464,6 +567,7 @@ function apiAdminList_(email) {
     shipStatus: SHIP_STATUS,
     lastSync: last ? JSON.parse(last) : null,
     settings: publicSettings_(),
+    messages: readMessages_(),
   };
 }
 
@@ -1349,8 +1453,9 @@ function setup() {
     }));
   var orders = ensureSheet_(ss, SHEETS.ORDERS, ORDER_FIELDS.map(function (f) { return f[1]; }), []);
   var log = ensureSheet_(ss, SHEETS.LOG, ['時間', '操作者', '動作', '訂單編號', '欄位', '舊值', '新值'], []);
+  var msg = ensureSheet_(ss, SHEETS.MSG, MSG_HEAD, []);
 
-  [orders, log].forEach(function (sh) {
+  [orders, log, msg].forEach(function (sh) {
     if (!sh.getProtections(SpreadsheetApp.ProtectionType.SHEET).length) {
       sh.protect().setDescription('請從後台網頁修改，不要直接編輯').setWarningOnly(true);
     }

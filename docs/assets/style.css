@@ -363,11 +363,33 @@ details.more[open] > summary { margin-bottom: 12px; }
 .pill.same { font: inherit; font-size: 13px; font-weight: 800; color: var(--ink); cursor: pointer; min-height: 30px; }
 .pill.same:active { transform: translateY(1px); }
 
-/* 訂單問題聯絡 */
-.ask { margin-top: 12px; }
-.ask .btn { min-height: 46px; font-size: 16px; }
-.ask .fine { margin-top: 6px; text-align: center; }
+/* 訂單問題：系統內留言 */
+.ask { margin-top: 14px; border-top: 2px dashed #E3D9CC; padding-top: 12px; }
+.ask > .btn { min-height: 46px; font-size: 16px; }
+.ask .fine { margin-top: 8px; text-align: center; }
+.ask .fine.alt a { font-weight: 800; color: var(--ink); }
+.chat { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.bubble { max-width: 86%; border: 2px solid var(--ink); border-radius: 14px; padding: 8px 12px; }
+.bubble.mine { align-self: flex-end; background: var(--cream); border-bottom-right-radius: 4px; }
+.bubble.theirs { align-self: flex-start; background: var(--b-soft); border-bottom-left-radius: 4px; }
+.bubble .who-t { font-size: 12px; font-weight: 800; color: var(--muted); }
+.bubble .tx { font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask .wait-t { text-align: right; margin: -2px 0 10px; }
+.ask-form { display: grid; gap: 8px; }
+.ask-form textarea { width: 100%; font-size: 16px; }
+.ask-form .row { display: flex; gap: 8px; justify-content: flex-end; }
+.ask-form .row .btn { flex: 1; min-height: 46px; }
+.msg-flag { margin-top: 4px; font-size: 13px; font-weight: 800; color: var(--muted); }
+.msg-flag.new { color: var(--ink); background: var(--b-soft); display: inline-block; padding: 1px 8px; border-radius: 999px; border: 2px solid var(--ink); }
 /* 同手機還有其他訂單 */
 .phone-hint { background: var(--b); }
 .phone-hint .ph-t { font-weight: 800; font-size: 16px; margin-bottom: 10px; }
 .phone-hint .phone-form { display: grid; gap: 8px; }
+
+/* 後台：訂單問題 */
+.qc .chat, .qbox .chat { margin: 10px 0; }
+.reply textarea { width: 100%; font-size: 16px; }
+.reply .acts { margin-top: 8px; }
+.chat .done-t { text-align: center; }
+.qbox { margin: 14px 0; padding: 12px; border: 2px solid var(--ink); border-radius: 12px; background: #FFFDF8; }
+.qbox h3 { margin: 0 0 4px; font-size: 16px; }

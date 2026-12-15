@@ -621,6 +621,53 @@ test('消費者回報好賣+訂單編號：只能回報自己的、在第 3 步�
   assert.strictEqual(byId(id)[F.haomaiNo], 'HM2026-001');
 });
 
+test('訂單問題：消費者只能在自己的訂單留言，團主回覆後消費者看得到，看不到團主 Email', () => {
+  const id = 'A-0003';
+  const before = (call(owner, 'myOrders').orders.find((o) => o.orderId === id).msgs || []).length;
+  const r = call(owner, 'ask', { orderId: id, text: '  請問什麼時候出貨？\r\n謝謝  ' });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.strictEqual(r.msgs.length, before + 1);
+  assert.deepStrictEqual(Object.keys(r.msgs[r.msgs.length - 1]).sort(), ['me', 't', 'x']);
+  assert.strictEqual(r.msgs[r.msgs.length - 1].x, '請問什麼時候出貨？\n謝謝');
+  // 別人、空白、太長、公式注入
+  assert.strictEqual(call('someone.else@gmail.com', 'ask', { orderId: id, text: 'hi' }).error, 'FORBIDDEN');
+  assert.strictEqual(call(owner, 'ask', { orderId: id, text: '   ' }).error, 'BAD_REQUEST');
+  assert.strictEqual(call(owner, 'ask', { orderId: id, text: 'x'.repeat(301) }).error, 'BAD_REQUEST');
+  assert.strictEqual(call(owner, 'ask', { orderId: 'Z-9999', text: 'hi' }).error, 'NOT_FOUND');
+  assert.ok(call(owner, 'ask', { orderId: id, text: '=HYPERLINK("http://x")' }).ok);
+  const msgSh = E.master.getSheetByName('訂單問題');
+  assert.ok(!msgSh.data.flat().some((v) => v && v.__formula), '訂單問題工作表不可出現公式');
+  assert.strictEqual(msgSh.getDataRange().getValues().slice(-1)[0][4], '=HYPERLINK("http://x")', '原樣存成文字');
+  // 團主看得到全部、可以回覆；消費者看到回覆，但看不到團主的 Email 和「已處理」
+  const list = call(owner, 'adminList');
+  assert.ok(list.messages.some((m) => m.id === id && m.r === '消費者' && /消費者（/.test(m.w)));
+  assert.ok(call(owner, 'reply', { orderId: id, text: '下週出貨，謝謝等待' }).ok);
+  assert.ok(call(owner, 'reply', { orderId: id, done: true }).ok);
+  const mine = call(owner, 'myOrders').orders.find((o) => o.orderId === id).msgs;
+  const lastMsg = mine[mine.length - 1];
+  assert.strictEqual(lastMsg.me, false);
+  assert.strictEqual(lastMsg.x, '下週出貨，謝謝等待', '「已處理」不給消費者看');
+  assert.ok(!JSON.stringify(mine).includes(owner), '不能回傳團主 Email');
+  // 非團主不能回覆
+  assert.strictEqual(call('someone.else@gmail.com', 'reply', { orderId: id, text: 'x' }).error, 'FORBIDDEN');
+  assert.strictEqual(call(owner, 'reply', { orderId: id, text: '' }).error, 'BAD_REQUEST');
+});
+
+test('訂單問題：每筆訂單每小時最多 5 則；電話＋末五碼也能留言，末五碼錯就不行', () => {
+  const row = orders().find((r) => r[F.phone] === '0912000111');
+  const id = row[F.orderId];
+  assert.strictEqual(post({ action: 'ask', phone: '0912000111', last5: '99999', orderId: id, text: 'hi' }).error, 'NOT_FOUND');
+  let ok = 0;
+  for (let k = 0; k < 7; k++) { if (post({ action: 'ask', phone: '0912000111', last5: '02468', orderId: id, text: '第' + k + '則' }).ok) ok++; }
+  assert.strictEqual(ok, 5);
+  assert.strictEqual(post({ action: 'ask', phone: '0912000111', last5: '02468', orderId: id, text: 'x' }).error, 'LIMIT');
+  const look = post({ action: 'lookup', phone: '0912000111', last5: '02468' });
+  assert.strictEqual(look.orders.find((o) => o.orderId === id).msgs.filter((m) => m.me).length, 5);
+  // 別人的訂單不能用自己的電話留言
+  const other = orders().find((r) => r[F.phone] !== '0912000111')[F.orderId];
+  assert.strictEqual(post({ action: 'ask', phone: '0912000111', last5: '02468', orderId: other, text: 'x' }).error, 'FORBIDDEN');
+});
+
 test('沒有 Gmail 的人用電話＋末五碼回報好賣+訂單編號；末五碼錯或不是自己的訂單都不行', () => {
   const row = orders().find((r) => r[F.phone] === '0912000111');
   const id = row[F.orderId];

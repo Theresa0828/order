@@ -3,7 +3,7 @@
   'use strict';
   if (window.APP_CONFIG && window.APP_CONFIG.API_URL) return;
 
-  const KEY = 'gb_mock_v7';
+  const KEY = 'gb_mock_v8';
   const ADMINS = ['admin@demo.tw'];
   const FIELDS = ['orderId', 'product', 'productName', 'sourceRow', 'formTime', 'rawEmail', 'email', 'name', 'phone', 'variant', 'qty', 'amount',
     'payLast5', 'payAmount', 'payTime', 'expected', 'payRaw', 'social', 'notify', 'store', 'buyerNote', 'payStatus', 'shipStatus', 'noteCustomer', 'noteInternal',
@@ -99,6 +99,13 @@
       rows,
       haomai: { C: 'https://example.com/haomai/C' },
       log: [[now(), '自動更新', '同步新增', '', '', '', '預覽資料 200 筆']],
+      // 訂單問題：[時間, 訂單編號, 角色, 誰, 內容]
+      msgs: [
+        ['2026-12-14 21:03:00', 'B-0006', '消費者', '消費者（demo.buyer@gmail.com）', '請問飄帶可以換成藍色嗎？'],
+        ['2026-12-15 09:12:00', 'B-0006', '團主', 'admin@demo.tw', '可以喔，已經幫你改成藍色了！'],
+        ['2026-12-15 10:20:00', 'A-0007', '消費者', '消費者（電話 0912-***-007）', '我匯款時末五碼好像填錯了，應該是 55123'],
+        ['2026-12-15 11:45:00', 'C-0003', '消費者', '消費者（電話 0912-***-003）', '收件人想改成我媽媽，可以嗎？'],
+      ],
       nextRow: { A: 42, B: 42, C: 42, D: 42, E: 42 },
     };
   }
@@ -116,8 +123,24 @@
       amount: r[F.amount], expected: r[F.expected], payLast5: r[F.payLast5], payStatus: r[F.payStatus], shipStatus: r[F.shipStatus],
       haomaiUrl: r[F.shipStatus] === '請到好賣+下單' ? (db.haomai[r[F.product]] || '') : '',
       noteCustomer: r[F.noteCustomer], haomaiNo: r[F.haomaiNo] || '', name: maskName(r[F.name]), phone: maskPhone(r[F.phone]), updatedAt: r[F.updatedAt],
+      msgs: (db.msgs || []).filter((m) => m[1] === r[F.orderId] && (m[2] === '消費者' || m[2] === '團主')).map((m) => ({ t: m[0], me: m[2] === '消費者', x: m[4] })),
     };
   }
+  const askTries = {};
+  function ask(db, r, raw, who) {
+    if (!r) return err('FORBIDDEN', '這筆不是你的訂單');
+    const x = String(raw || '').trim();
+    if (!x) return err('BAD_REQUEST', '請寫下想問的內容');
+    if (x.length > 300) return err('BAD_REQUEST', '最多 300 個字，請精簡一下');
+    const id = r[F.orderId];
+    if ((askTries[id] || 0) >= 5) return err('LIMIT', '這筆訂單留言太多次了，請等團主回覆，或 1 小時後再試');
+    askTries[id] = (askTries[id] || 0) + 1;
+    db.msgs = db.msgs || [];
+    db.msgs.push([now(), id, '消費者', who, x]);
+    save(db);
+    return { ok: true, orderId: id, msgs: publicOrder(r, db).msgs };
+  }
+  const allMsgs = (db) => (db.msgs || []).map((m) => ({ t: m[0], id: m[1], r: m[2], w: m[3], x: m[4] }));
   const fails = {};
 
   function reportHaomai(db, r, raw, who) {
@@ -149,6 +172,14 @@
       }
       return { ok: true, phone: maskPhone(p), settings: settings0, orders: mine.map((r) => publicOrder(r, db)) };
     }
+    if (req.action === 'ask' && !req.token) {
+      const p = String(req.phone || '').replace(/\D/g, '');
+      const l = String(req.last5 || '').replace(/\D/g, '');
+      const db = load();
+      const mine = db.rows.filter((r) => String(r[F.phone]) === p);
+      if (!mine.some((r) => String(r[F.payLast5]).split('/').includes(l))) return err('NOT_FOUND', '電話或末五碼對不上');
+      return ask(db, mine.find((r) => r[F.orderId] === req.orderId), req.text, '消費者（電話 ' + maskPhone(p) + '）');
+    }
     if (req.action === 'reportHaomai' && !req.token) {
       const p = String(req.phone || '').replace(/\D/g, '');
       const l = String(req.last5 || '').replace(/\D/g, '');
@@ -166,6 +197,9 @@
 
     if (req.action === 'reportHaomai') {
       return reportHaomai(db, db.rows.find((r) => r[F.orderId] === req.orderId && normEmail(r[F.email]) === normEmail(email)), req.haomaiNo, '消費者（' + email + '）');
+    }
+    if (req.action === 'ask') {
+      return ask(db, db.rows.find((r) => r[F.orderId] === req.orderId && normEmail(r[F.email]) === normEmail(email)), req.text, '消費者（' + email + '）');
     }
     if (req.action === 'myOrders') {
       const ne = normEmail(email);
@@ -192,8 +226,17 @@
       return {
         ok: true, user: email, fields: FIELDS, labels: LABELS, rows: db.rows,
         products: PRODUCTS.map((p) => ({ code: p.code, name: p.name, enabled: true, haomaiUrl: db.haomai[p.code] || '' })),
-        payStatus: PAY, shipStatus: SHIP, lastSync: db.lastSync || null, settings,
+        payStatus: PAY, shipStatus: SHIP, lastSync: db.lastSync || null, settings, messages: allMsgs(db),
       };
+    }
+    if (req.action === 'reply') {
+      if (!db.rows.some((r) => r[F.orderId] === req.orderId)) return err('NOT_FOUND', '找不到這筆訂單');
+      const x = String(req.text || '').trim();
+      if (req.done !== true && !x) return err('BAD_REQUEST', '請寫下想問的內容');
+      db.msgs = db.msgs || [];
+      db.msgs.push([now(), req.orderId, req.done === true ? '已處理' : '團主', email, req.done === true ? '' : x]);
+      save(db);
+      return { ok: true, orderId: req.orderId, messages: allMsgs(db).filter((m) => m.id === req.orderId) };
     }
     if (req.action === 'update') {
       for (const c of req.changes || []) {
