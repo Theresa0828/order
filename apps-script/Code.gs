@@ -134,7 +134,9 @@ function doPost(e) {
     var body = e && e.postData && e.postData.contents;
     if (!body || body.length > 2000000) throw userErr_('BAD_REQUEST', '請求格式錯誤');
     var req = JSON.parse(body);
+    var t0 = Date.now();
     out = route_(req);
+    console.log(String(req.action || '').slice(0, 20) + ' ' + (Date.now() - t0) + 'ms');
   } catch (err) {
     if (err && err.userMessage) {
       out = { ok: false, error: err.code, message: err.userMessage };
@@ -443,6 +445,21 @@ function readMessages_() {
   return list;
 }
 
+/**
+ * 這筆訂單是不是這個 Email 的。
+ * 先看剛查詢過的「我的訂單」快取；沒有快取（例如團主剛對完帳）就只讀「訂單編號」和「Email」兩欄，不讀整張表。
+ */
+function ownsOrder_(email, id) {
+  var ne = normEmail_(email);
+  var hit = CacheService.getScriptCache().get('q4_' + getDataVersion_() + '_' + keyedHash_(ne).slice(0, 32));
+  if (hit) return JSON.parse(hit).orders.some(function (o) { return o.orderId === id; });
+  var sh = sheet_(SHEETS.ORDERS);
+  var last = sh.getLastRow();
+  if (last < 2) return false;
+  var cols = sh.getRange(2, 1, last - 1, F.email + 1).getValues();
+  return cols.some(function (r) { return String(r[F.orderId]) === id && normEmail_(r[F.email]) === ne; });
+}
+
 /** 新增一則留言。appendRow 一次加一整列，不會互相蓋掉，所以不用等同步的鎖。 */
 function addMessage_(row) {
   msgSheet_().appendRow(safeRow_(row));
@@ -478,7 +495,7 @@ function apiAsk_(who, orderId, text) {
     var res = apiLookup_(who.phone, who.last5); // 電話＋末五碼要對，錯了一樣算失敗次數
     if (!res.orders.some(function (o) { return o.orderId === id; })) throw userErr_('FORBIDDEN', '這筆不是你的訂單');
     phone = normPhone_(who.phone);
-  } else if (!myOrdersData_(who.email).orders.some(function (o) { return o.orderId === id; })) {
+  } else if (!ownsOrder_(who.email, id)) {
     throw userErr_('FORBIDDEN', '這筆不是你的訂單');
   }
   var cache = CacheService.getScriptCache();

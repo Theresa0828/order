@@ -654,6 +654,11 @@ test('訂單問題：消費者只能在自己的訂單留言，團主回覆後�
   const dv = E.props.get('DATA_VERSION'); assert.ok(dv, '要有訂單版本');
   assert.ok(call(owner, 'ask', { orderId: id, text: '再問一次' }).ok);
   assert.strictEqual(E.props.get('DATA_VERSION'), dv, '留言不可讓訂單快取失效');
+  // 沒有「我的訂單」快取時（例如團主剛對完帳），一樣只有本人能留言
+  E.cache.clear();
+  assert.ok(call(owner, 'ask', { orderId: id, text: '快取清掉後再問' }).ok);
+  E.cache.clear();
+  assert.strictEqual(call('someone.else@gmail.com', 'ask', { orderId: id, text: 'hi' }).error, 'FORBIDDEN');
   assert.ok(call(owner, 'ask', { orderId: id, text: '=HYPERLINK("http://x")' }).ok);
   const msgSh = E.master.getSheetByName('訂單問題');
   assert.ok(!msgSh.data.flat().some((v) => v && v.__formula), '訂單問題工作表不可出現公式');

@@ -92,7 +92,7 @@
     const p = o.payStatus, s = o.shipStatus;
     if (p === '已取消' || p === '已退款') return { closed: true, pill: [p, 'gray'], tab: 'all', msg: ['gray', '這筆訂單' + p] };
     if (p === '金額有誤') return { at: 0, bad: true, todo: true, pill: ['金額不對', 'red'], tab: 'pay', msg: ['bad', '匯款金額不對', '請看下方團主的話，或私訊團主'] };
-    if (p === '未匯款') return { at: 0, todo: true, pill: ['還沒回報', 'gray'], tab: 'pay', msg: ['act', '還沒收到你的後五碼', '匯款後到這團的記事本／討論串留言「數量／後五碼」'] };
+    if (p === '未匯款') return { at: 0, todo: true, pill: ['還沒回報', 'gray'], tab: 'pay', msg: ['act', '還沒收到你的回報', '匯款後到記事本找這團的回報貼文，留言：脆名、此群組 LINE 暱稱、匯款金額、匯款末五碼'] };
     if (p === '待對帳') return { at: 0, pill: ['對帳中', 'b'], tab: 'pay', msg: ['wait', '⏳ 團主對帳中', '對帳需要時間，謝謝耐心等待'] };
     if (s === '等開好賣+') return { at: 2, pill: ['下單成功', 'green'], tab: 'ok', msg: ['ok', '✓ 下單成功！', '好賣+開好會通知，再到好賣+下單'] };
     if (s === '請到好賣+下單' && o.haomaiNo) return { at: 2, pill: ['已回報', 'green'], tab: 'ok', msg: ['ok', '✓ 已回報好賣+訂單', '團主確認後會更新'], hmForm: true };
@@ -189,10 +189,10 @@
     const link = c ? contactLink(c) : '';
     const box = h('div', { class: 'ask' });
     if (msgs.length) {
-      box.appendChild(h('div', { class: 'chat' }, msgs.map((m) => h('div', { class: 'bubble ' + (m.me ? 'mine' : 'theirs') },
-        h('div', { class: 'who-t' }, (m.me ? '你' : '團主') + '・' + shortTime(m.t)),
+      box.appendChild(h('div', { class: 'chat' }, msgs.map((m) => h('div', { class: 'bubble ' + (m.me ? 'mine' : 'theirs') + (m.pending ? ' sending' : '') },
+        h('div', { class: 'who-t' }, (m.me ? '你' : '團主') + '・' + (m.pending ? '送出中…' : shortTime(m.t))),
         h('div', { class: 'tx' }, m.x)))));
-      if (lm && lm.me) box.appendChild(h('div', { class: 'fine wait-t' }, '⏳ 等團主回覆，回覆會顯示在這裡'));
+      if (lm && lm.me && !lm.pending) box.appendChild(h('div', { class: 'fine wait-t' }, '⏳ 等團主回覆，回覆會顯示在這裡'));
     }
     if (askOpen.has(o.orderId)) {
       const ta = h('textarea', { rows: 3, maxlength: 300, placeholder: '想問團主什麼？例如：款式想更改、資料填錯了', 'aria-label': '想問團主的問題' });
@@ -204,20 +204,26 @@
         const text = ta.value.trim();
         if (!text) { GB.toast('請寫下想問的內容', true); ta.focus(); return; }
         if (GB.PREVIEW_AS) { GB.toast('這是預覽畫面，不能代替消費者留言', true); return; }
-        send.disabled = true;
+        // 先把留言放上畫面（送出中），不用盯著按鈕等；失敗再拿回來讓他重送
+        const target = last.orders.find((x) => x.orderId === o.orderId) || o;
+        const pending = { me: true, x: text, t: '', pending: true };
+        target.msgs = (target.msgs || []).concat([pending]);
+        askOpen.delete(o.orderId);
+        render();
         try {
           const res = byPhone
             ? await GB.api('ask', { phone: byPhone.phone, last5: byPhone.last5, orderId: o.orderId, text }, true)
             : await GB.api('ask', { orderId: o.orderId, text });
-          const i = last.orders.findIndex((x) => x.orderId === o.orderId);
-          if (i >= 0) last.orders[i].msgs = res.msgs;
-          askOpen.delete(o.orderId);
+          target.msgs = res.msgs;
           drafts.delete(o.orderId);
           render();
           GB.toast('已送出，團主回覆會顯示在這筆訂單');
         } catch (err) {
-          send.disabled = false;
-          GB.toast(err.message, true);
+          target.msgs = (target.msgs || []).filter((m) => m !== pending);
+          drafts.set(o.orderId, text);
+          askOpen.add(o.orderId);
+          render();
+          GB.toast('沒有送出：' + err.message, true);
         }
       };
       box.appendChild(h('form', { class: 'ask-form', onsubmit: submit }, ta,

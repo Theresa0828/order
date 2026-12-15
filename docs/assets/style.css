@@ -372,6 +372,7 @@ details.more[open] > summary { margin-bottom: 12px; }
 .bubble { max-width: 86%; border: 2px solid var(--ink); border-radius: 14px; padding: 8px 12px; }
 .bubble.mine { align-self: flex-end; background: var(--cream); border-bottom-right-radius: 4px; }
 .bubble.theirs { align-self: flex-start; background: var(--b-soft); border-bottom-left-radius: 4px; }
+.bubble.sending { opacity: .6; border-style: dashed; }
 .bubble .who-t { font-size: 12px; font-weight: 800; color: var(--muted); }
 .bubble .tx { font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ask .wait-t { text-align: right; margin: -2px 0 10px; }

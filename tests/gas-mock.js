@@ -196,7 +196,7 @@ function createEnv(opts = {}) {
     Math: Object.assign(Object.create(Math), { random: seededRandom(opts.seed || 20261215) }),
     Logger: { log: (s) => logs.push(s) },
     LOCAL_SOURCES: opts.localSources,
-    console: { error: (...a) => logs.push('ERR ' + a.join(' ')), log: console.log },
+    console: { error: (...a) => logs.push('ERR ' + a.join(' ')), log: (...a) => logs.push('LOG ' + a.join(' ')) },
   };
 
   const code = fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Code.gs'), 'utf8');
