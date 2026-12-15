@@ -81,6 +81,11 @@ class MockRange {
 class MockSheet {
   constructor(name) { this.name = name; this.data = []; this.maxRows = 1000; this.protections = []; this.writes = 0; }
   getName() { return this.name; }
+  appendRow(row) {
+    const r = this.getLastRow() + 1;
+    this.getRange(r, 1, 1, row.length).setValues([row]);
+    return this;
+  }
   getLastRow() {
     for (let i = this.data.length - 1; i >= 0; i--) if ((this.data[i] || []).some((v) => v !== '' && v != null)) return i + 1;
     return 0;

@@ -401,6 +401,22 @@ test('clearTestData 在有真實來源時拒絕執行', () => {
   sh.getRange(2, 3).setValue(old);
 });
 
+test('打不開的回應表：只有那一團顯示白話原因，其他團照常同步', () => {
+  const sh = E.master.getSheetByName('產品來源');
+  const old = sh.getRange(2, 3).getValues()[0][0];
+  sh.getRange(2, 3).setValue('NOSUCHSHEET0000000000000000000');
+  try {
+    const res = call(owner, 'sync', {});
+    assert.ok(res.ok, JSON.stringify(res));
+    const bad = res.report[0];
+    assert.strictEqual(bad.ok, false);
+    assert.ok(/打不開/.test(bad.message), bad.message);
+    assert.ok(res.report.slice(1).every((r) => r.ok), '其他團不受影響');
+  } finally {
+    sh.getRange(2, 3).setValue(old);
+  }
+});
+
 test('真實表單的各種填法：匯款金額算式、末五碼夾文字、上午下午時間', () => {
   [['434', 434], ['450+5-21=434', 434], ['$900+5-21=884', 884], ['（450+5）-21=434', 434], ['450元+5-21=434', 434],
     ['434+900,共匯款兩次', 1334], ['450+5-21=434‧', 434], ['450+5-21= 434', 434], ['450+5-21=$434', 434], ['$450+$5-21=434', 434],
@@ -633,7 +649,11 @@ test('訂單問題：消費者只能在自己的訂單留言，團主回覆後�
   assert.strictEqual(call('someone.else@gmail.com', 'ask', { orderId: id, text: 'hi' }).error, 'FORBIDDEN');
   assert.strictEqual(call(owner, 'ask', { orderId: id, text: '   ' }).error, 'BAD_REQUEST');
   assert.strictEqual(call(owner, 'ask', { orderId: id, text: 'x'.repeat(301) }).error, 'BAD_REQUEST');
-  assert.strictEqual(call(owner, 'ask', { orderId: 'Z-9999', text: 'hi' }).error, 'NOT_FOUND');
+  assert.strictEqual(call(owner, 'ask', { orderId: 'Z-9999', text: 'hi' }).error, 'FORBIDDEN', '不存在的訂單也只說不是你的，不透露有沒有這筆');
+  // 留言不會讓訂單快取失效（訂單查詢維持快）
+  const dv = E.props.get('DATA_VERSION'); assert.ok(dv, '要有訂單版本');
+  assert.ok(call(owner, 'ask', { orderId: id, text: '再問一次' }).ok);
+  assert.strictEqual(E.props.get('DATA_VERSION'), dv, '留言不可讓訂單快取失效');
   assert.ok(call(owner, 'ask', { orderId: id, text: '=HYPERLINK("http://x")' }).ok);
   const msgSh = E.master.getSheetByName('訂單問題');
   assert.ok(!msgSh.data.flat().some((v) => v && v.__formula), '訂單問題工作表不可出現公式');
@@ -651,6 +671,7 @@ test('訂單問題：消費者只能在自己的訂單留言，團主回覆後�
   // 非團主不能回覆
   assert.strictEqual(call('someone.else@gmail.com', 'reply', { orderId: id, text: 'x' }).error, 'FORBIDDEN');
   assert.strictEqual(call(owner, 'reply', { orderId: id, text: '' }).error, 'BAD_REQUEST');
+  assert.strictEqual(call(owner, 'reply', { orderId: '<x>', text: 'hi' }).error, 'NOT_FOUND');
 });
 
 test('訂單問題：每筆訂單每小時最多 5 則；電話＋末五碼也能留言，末五碼錯就不行', () => {

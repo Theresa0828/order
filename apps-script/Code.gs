@@ -258,36 +258,38 @@ function readAdmins_() {
 // ============================================================
 
 function apiMyOrders_(email) {
-  var ne = normEmail_(email);
-  var cache = CacheService.getScriptCache();
-  var key = 'q3_' + getDataVersion_() + '_' + keyedHash_(ne).slice(0, 32);
-  var hit = cache.get(key);
-  var got;
-  if (hit) {
-    got = JSON.parse(hit);
-  } else {
-    var t = readOrders_();
-    var hm = haomaiMap_();
-    var mine = t.rows.filter(function (r) { return r[F.orderId] && normEmail_(r[F.email]) === ne; });
-    // 同一支手機、但用其他 Email 下的訂單：只回傳筆數，不回傳內容（要看內容得用電話＋末五碼查）
-    var phones = {};
-    mine.forEach(function (r) { var p = normPhone_(r[F.phone]); if (p) phones[p] = true; });
-    var others = t.rows.filter(function (r) {
-      return r[F.orderId] && phones[normPhone_(r[F.phone])] && normEmail_(r[F.email]) !== ne &&
-        r[F.payStatus] !== '已取消' && r[F.payStatus] !== '已退款';
-    }).length;
-    got = { orders: attachMsgs_(mine.map(function (r) { return publicOrder_(r, hm); })), otherPhoneOrders: others };
-    var s = JSON.stringify(got);
-    if (s.length < 90000) cache.put(key, s, 600);
-  }
+  var got = myOrdersData_(email);
   return {
     ok: true,
     email: email,
     isAdmin: isAdmin_(email),
     settings: publicSettings_(),
-    orders: got.orders,
+    orders: attachMsgs_(got.orders),
     otherPhoneOrders: got.otherPhoneOrders,
   };
+}
+
+/** 這個 Email 的訂單（不含留言）。快取 10 分鐘，訂單一有變動就換新的快取。 */
+function myOrdersData_(email) {
+  var ne = normEmail_(email);
+  var cache = CacheService.getScriptCache();
+  var key = 'q4_' + getDataVersion_() + '_' + keyedHash_(ne).slice(0, 32);
+  var hit = cache.get(key);
+  if (hit) return JSON.parse(hit);
+  var t = readOrders_();
+  var hm = haomaiMap_();
+  var mine = t.rows.filter(function (r) { return r[F.orderId] && normEmail_(r[F.email]) === ne; });
+  // 同一支手機、但用其他 Email 下的訂單：只回傳筆數，不回傳內容（要看內容得用電話＋末五碼查）
+  var phones = {};
+  mine.forEach(function (r) { var p = normPhone_(r[F.phone]); if (p) phones[p] = true; });
+  var others = t.rows.filter(function (r) {
+    return r[F.orderId] && phones[normPhone_(r[F.phone])] && normEmail_(r[F.email]) !== ne &&
+      r[F.payStatus] !== '已取消' && r[F.payStatus] !== '已退款';
+  }).length;
+  var got = { orders: mine.map(function (r) { return publicOrder_(r, hm); }), otherPhoneOrders: others };
+  var str = JSON.stringify(got);
+  if (str.length < 90000) cache.put(key, str, 600);
+  return got;
 }
 
 /**
@@ -306,7 +308,7 @@ function apiLookup_(phone, last5) {
   if (fails >= 5) throw userErr_('LIMIT', '這支電話試太多次了，請 1 小時後再試，或私訊團主');
   if (gfails >= LOOKUP_FAIL_CAP) throw userErr_('LIMIT', '查詢的人太多，請 10 分鐘後再試，或改用 Gmail 登入');
 
-  var key = 'p3_' + getDataVersion_() + '_' + keyedHash_(p).slice(0, 32);
+  var key = 'p4_' + getDataVersion_() + '_' + keyedHash_(p).slice(0, 32);
   var hit = cache.get(key);
   var orders;
   if (hit) {
@@ -317,7 +319,6 @@ function apiLookup_(phone, last5) {
     orders = t.rows
       .filter(function (r) { return r[F.orderId] && normPhone_(r[F.phone]) === p; })
       .map(function (r) { return publicOrder_(r, hm); });
-    attachMsgs_(orders);
     var s = JSON.stringify(orders);
     if (s.length < 90000) cache.put(key, s, 600);
   }
@@ -327,7 +328,7 @@ function apiLookup_(phone, last5) {
     cache.put(gk, String(gfails + 1), WINDOW_MIN * 60 + 60);
     throw userErr_('NOT_FOUND', '電話或末五碼對不上，請確認是下單時填的（這支電話還能試 ' + (4 - fails) + ' 次）');
   }
-  return { ok: true, phone: maskPhone_(p), settings: publicSettings_(), orders: orders };
+  return { ok: true, phone: maskPhone_(p), settings: publicSettings_(), orders: attachMsgs_(orders) };
 }
 
 /**
@@ -425,14 +426,28 @@ function msgSheet_() {
 
 /** 全部留言：[{ t 時間, id 訂單編號, r 角色（消費者／團主／已處理）, w 誰, x 內容 }]，依時間先後 */
 function readMessages_() {
+  // 留言有自己的快取版本：新增留言不會讓訂單的快取失效
+  var cache = CacheService.getScriptCache();
+  var key = 'msgs_' + (PropertiesService.getScriptProperties().getProperty('MSG_VERSION') || '0');
+  var hit = cache.get(key);
+  if (hit) return JSON.parse(hit);
   var sh = ss_().getSheetByName(SHEETS.MSG);
-  if (!sh || sh.getLastRow() < 2) return [];
-  return sh.getRange(2, 1, sh.getLastRow() - 1, MSG_HEAD.length).getValues()
+  var list = (!sh || sh.getLastRow() < 2) ? [] : sh.getRange(2, 1, sh.getLastRow() - 1, MSG_HEAD.length).getValues()
     .filter(function (r) { return r[1]; })
     .map(function (r) {
       var t = r[0] instanceof Date ? fmtTime_(r[0]) : String(r[0]);
       return { t: t, id: String(r[1]), r: String(r[2]), w: String(r[3]), x: String(r[4]) };
     });
+  var str = JSON.stringify(list);
+  if (str.length < 90000) cache.put(key, str, 21600);
+  return list;
+}
+
+/** 新增一則留言。appendRow 一次加一整列，不會互相蓋掉，所以不用等同步的鎖。 */
+function addMessage_(row) {
+  msgSheet_().appendRow(safeRow_(row));
+  SpreadsheetApp.flush();
+  PropertiesService.getScriptProperties().setProperty('MSG_VERSION', Date.now() + '_' + Math.floor(Math.random() * 1e6));
 }
 
 /** 給消費者看的留言：只有對話（不含「已處理」和團主的 Email） */
@@ -463,49 +478,35 @@ function apiAsk_(who, orderId, text) {
     var res = apiLookup_(who.phone, who.last5); // 電話＋末五碼要對，錯了一樣算失敗次數
     if (!res.orders.some(function (o) { return o.orderId === id; })) throw userErr_('FORBIDDEN', '這筆不是你的訂單');
     phone = normPhone_(who.phone);
+  } else if (!myOrdersData_(who.email).orders.some(function (o) { return o.orderId === id; })) {
+    throw userErr_('FORBIDDEN', '這筆不是你的訂單');
   }
   var cache = CacheService.getScriptCache();
   var rk = 'askr_' + id;
   var tries = Number(cache.get(rk) || 0);
   if (tries >= MSG_PER_HOUR) throw userErr_('LIMIT', '這筆訂單留言太多次了，請等團主回覆，或 1 小時後再試');
-
-  return withLock_(function () {
-    var t = readOrders_();
-    var i = t.byId[id];
-    if (i === undefined) throw userErr_('NOT_FOUND', '找不到這筆訂單');
-    var row = t.rows[i];
-    var mine = phone ? normPhone_(row[F.phone]) === phone : normEmail_(row[F.email]) === normEmail_(who.email);
-    if (!mine) throw userErr_('FORBIDDEN', '這筆不是你的訂單');
-    var all = readMessages_();
-    var count = all.filter(function (m) { return m.id === id && m.r === '消費者'; }).length;
-    if (count >= MSG_PER_ORDER) throw userErr_('LIMIT', '這筆訂單的留言已經很多了，請直接私訊團主');
-    var label = phone ? '消費者（電話 ' + maskPhone_(phone) + '）' : '消費者（' + normEmail_(who.email) + '）';
-    var now = nowStr_();
-    var sh = msgSheet_();
-    var r0 = sh.getLastRow() + 1;
-    ensureRows_(sh, r0);
-    sh.getRange(r0, 1, 1, MSG_HEAD.length).setValues([safeRow_([now, id, '消費者', label, x])]);
-    bumpDataVersion_();
-    cache.put(rk, String(tries + 1), 3600);
-    all.push({ t: now, id: id, r: '消費者', w: label, x: x });
-    return { ok: true, orderId: id, msgs: publicMsgs_(all, id) };
-  });
+  var all = readMessages_();
+  var count = all.filter(function (m) { return m.id === id && m.r === '消費者'; }).length;
+  if (count >= MSG_PER_ORDER) throw userErr_('LIMIT', '這筆訂單的留言已經很多了，請直接私訊團主');
+  cache.put(rk, String(tries + 1), 3600);
+  var label = phone ? '消費者（電話 ' + maskPhone_(phone) + '）' : '消費者（' + normEmail_(who.email) + '）';
+  var now = nowStr_();
+  addMessage_([now, id, '消費者', label, x]);
+  all.push({ t: now, id: id, r: '消費者', w: label, x: x });
+  return { ok: true, orderId: id, msgs: publicMsgs_(all, id) };
 }
 
 /** 團主回覆；done＝不用回覆、標成已處理（消費者看不到） */
 function apiReply_(user, orderId, text, done) {
   var id = String(orderId || '');
   var x = done ? '' : cleanMsg_(text, 500);
-  return withLock_(function () {
-    if (readOrders_().byId[id] === undefined) throw userErr_('NOT_FOUND', '找不到這筆訂單');
-    var now = nowStr_();
-    var sh = msgSheet_();
-    var r0 = sh.getLastRow() + 1;
-    ensureRows_(sh, r0);
-    sh.getRange(r0, 1, 1, MSG_HEAD.length).setValues([safeRow_([now, id, done ? '已處理' : '團主', user, x])]);
-    bumpDataVersion_();
-    return { ok: true, orderId: id, messages: readMessages_().filter(function (m) { return m.id === id; }) };
-  });
+  if (!/^[A-Za-z]-\d{1,6}$/.test(id)) throw userErr_('NOT_FOUND', '找不到這筆訂單');
+  var all = readMessages_();
+  var role = done ? '已處理' : '團主';
+  var now = nowStr_();
+  addMessage_([now, id, role, user, x]);
+  all.push({ t: now, id: id, r: role, w: user, x: x });
+  return { ok: true, orderId: id, messages: all.filter(function (m) { return m.id === id; }) };
 }
 
 function publicOrder_(r, hm) {
@@ -780,13 +781,18 @@ function sourcesGrew_() {
 }
 
 function syncAll_(user, opts) {
+  // 讀表單回應最花時間，先在鎖外面讀完；鎖只包住比對和寫入，團主對帳、留言不用等太久
+  var sources = readSources_().filter(function (s) { return s.enabled; });
+  var pre = sources.map(function (src) {
+    try { return { data: readSource_(src) }; } catch (e) { return { err: e }; }
+  });
   return withLock_(function () {
-    var sources = readSources_().filter(function (s) { return s.enabled; });
     var t = readOrders_();
     var ctx = { user: user, force: !!opts.force, accept: opts.accept || [], touched: {}, logs: [], now: nowStr_() };
-    var report = sources.map(function (src) {
+    var report = sources.map(function (src, si) {
       try {
-        return syncProduct_(src, t, ctx);
+        if (pre[si].err) throw pre[si].err;
+        return syncProduct_(src, t, ctx, pre[si].data);
       } catch (e) {
         if (!e.userMessage) console.error(e && e.stack ? e.stack : e);
         return { product: src.code, productName: src.name, ok: false, message: e.userMessage || ('發生錯誤：' + e) };
@@ -826,13 +832,8 @@ function syncAll_(user, opts) {
   });
 }
 
-function syncProduct_(src, t, ctx) {
-  var rep = {
-    product: src.code, productName: src.name, ok: false, blocked: false,
-    sourceCount: 0, systemCount: 0, added: 0, changed: 0, missing: 0, restored: 0,
-    message: '', identity: [],
-  };
-
+/** 讀一張回應表：標題、值、顯示文字、最後一列 */
+function readSource_(src) {
   var ssId = extractId_(src.ref);
   if (!ssId) throw userErr_('CONFIG', '「' + src.name + '」還沒有填回應試算表 ID');
   var ss;
@@ -848,6 +849,17 @@ function syncProduct_(src, t, ctx) {
   var vals = range.getValues();
   var disp = range.getDisplayValues();
   if (!vals.length) throw userErr_('CONFIG', '「' + src.name + '」的回應表是空的（連標題列都沒有）');
+  return { vals: vals, disp: disp, lastRow: sh.getLastRow() };
+}
+
+function syncProduct_(src, t, ctx, data0) {
+  var rep = {
+    product: src.code, productName: src.name, ok: false, blocked: false,
+    sourceCount: 0, systemCount: 0, added: 0, changed: 0, missing: 0, restored: 0,
+    message: '', identity: [],
+  };
+  var vals = data0.vals;
+  var disp = data0.disp;
   var header = disp[0].map(function (h) { return String(h).trim(); });
 
   // 找出每個系統欄位對應的表單欄
@@ -874,7 +886,7 @@ function syncProduct_(src, t, ctx) {
 
   var plan = { adds: [], changes: [], missing: [], restored: [], identity: [] };
   var lastSourceRow = vals.length; // 試算表列號（含標題）
-  rep.lastRow = sh.getLastRow(); // 自動同步用來判斷有沒有新回覆
+  rep.lastRow = data0.lastRow; // 自動同步用來判斷有沒有新回覆
   for (var ri = 1; ri < vals.length; ri++) {
     var rowNo = ri + 1;
     var empty = disp[ri].every(function (x) { return String(x).trim() === ''; });
