@@ -16,6 +16,8 @@ E.setSetting('GOOGLE_CLIENT_ID', E.CLIENT_ID);
 gas.createDemoData();
 
 const F = gas.F;
+// 消費者回報好賣+編號時，除了編號、回報時間、版本、更新時間、更新者，其他欄位都不能變
+const ORDER_FIELDS_KEEP = gas.ORDER_FIELDS.map((f) => f[0]).filter((k) => ['haomaiNo', 'haomaiAt', 'version', 'updatedAt', 'updatedBy'].indexOf(k) < 0);
 const sourceIds = () => {
   const sh = E.master.getSheetByName('產品來源');
   return sh.getDataRange().getValues().slice(1).map((r) => ({ code: r[0], id: r[2] }));
@@ -211,7 +213,10 @@ test('消費者修改表單回應：內容更新並標記「內容已變動」�
   assert.strictEqual(o[F.payStatus], '下單成功', '已對帳狀態不可被覆蓋');
   assert.strictEqual(o[F.noteCustomer], '已收到，謝謝');
   const log = call(owner, 'log', { orderId: 'A-0001' });
-  assert.ok(log.entries.some((e) => e[2] === '同步：表單內容變動' && e[4] === '數量' && e[6] === '2'));
+  const changes = log.entries.filter((e) => e[2] === '同步：表單內容變動');
+  // 原本的數量或金額可能剛好一樣，至少其中一個有變動並記下來
+  assert.ok(changes.some((e) => (e[4] === '數量' && e[6] === '2') || (e[4] === '應付金額' && e[6] === '1350')), JSON.stringify(changes));
+  assert.ok(changes.some((e) => e[4] === '款式'), '款式的變動也要記下來');
 });
 
 test('新增回應：接續編號、筆數一致', () => {
@@ -488,6 +493,36 @@ test('沒有 Gmail：用電話＋末五碼查詢，不用登入；只回傳該�
   assert.strictEqual(post({ action: 'lookup', phone: '12345', last5: '02468' }).error, 'BAD_REQUEST');
 });
 
+test('輕量自動同步：沒有新回覆就跳過，有新回覆才匯入；超過 1 小時會完整核對一次', () => {
+  const props = E.env.PropertiesService.getScriptProperties();
+  sync(); // 先完整同步一次，記下每張回應表的列數
+  const before = orders().length;
+  // 1. 沒有新回覆：不做完整同步
+  props.setProperty('LAST_FULL_SYNC_MS', String(Date.now() - 5 * 60 * 1000));
+  const mark = props.getProperty('LAST_FULL_SYNC_MS');
+  gas.autoSync();
+  assert.strictEqual(props.getProperty('LAST_FULL_SYNC_MS'), mark, '沒有新回覆不應該完整同步');
+  // 2. 有新回覆：馬上匯入
+  const sh = srcSheet('A');
+  const row = sh.getRange(2, 1, 1, sh.getLastColumn()).getValues()[0].slice();
+  row[colOf('A', '時間戳記') - 1] = new Date();
+  sh.getRange(sh.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+  gas.autoSync();
+  assert.notStrictEqual(props.getProperty('LAST_FULL_SYNC_MS'), mark, '有新回覆要完整同步');
+  assert.strictEqual(orders().length, before + 1);
+  // 3. 消費者改了自己的回覆（列數沒變）：1 小時內不抓，超過 1 小時的那次會抓進來
+  const target = ordersOf('A').find((r) => r[F.changed] === '' && r[F.sourceMissing] !== '是');
+  const rn = target[F.sourceRow];
+  sh.getRange(rn, colOf('A', '時間戳記')).setValue(new Date(Date.now() + 60000));
+  sh.getRange(rn, colOf('A', '訂購數量')).setValue('一組10條 450, 一組20條 $900, 一組10條 450');
+  props.setProperty('LAST_FULL_SYNC_MS', String(Date.now() - 5 * 60 * 1000));
+  gas.autoSync();
+  assert.strictEqual(byId(target[F.orderId])[F.changed], '', '1 小時內只看列數');
+  props.setProperty('LAST_FULL_SYNC_MS', String(Date.now() - 61 * 60 * 1000));
+  gas.autoSync();
+  assert.strictEqual(byId(target[F.orderId])[F.changed], '是', '超過 1 小時要完整核對');
+});
+
 test('團主「看他的畫面」：和消費者自己用 Gmail 登入、用電話查看到的完全一樣', () => {
   // Gmail 登入
   const mine = call(owner, 'myOrders').orders;
@@ -507,6 +542,66 @@ test('團主「看他的畫面」：和消費者自己用 Gmail 登入、用電�
   });
   assert.strictEqual(call(owner, 'previewAs', { orderId: 'Z-9999' }).error, 'NOT_FOUND');
   assert.strictEqual(call(owner, 'previewAs', {}).error, 'NOT_FOUND');
+});
+
+test('舊總表（沒有好賣+訂單編號欄）第一次讀取時自動補欄位，原本的資料完全不動', () => {
+  const S = createEnv();
+  S.gas.setup();
+  S.gas.createDemoData();
+  const sh = S.master.getSheetByName('訂單');
+  const before = JSON.stringify(S.gas.readOrders_().rows.map((r) => r.slice(0, 32)));
+  sh.data = sh.data.map((r) => r.slice(0, 32)); // 模擬加欄位之前的總表：只有 32 欄
+  sh.maxCols = 32;
+  const t = S.gas.readOrders_();
+  assert.strictEqual(JSON.stringify(t.rows.map((r) => r.slice(0, 32))), before, '原本 32 欄的資料不變');
+  assert.deepStrictEqual(sh.data[0].slice(32, 34), ['好賣+訂單編號', '好賣+回報時間']);
+  assert.ok(t.rows.every((r) => r[S.gas.F.haomaiNo] === ''));
+});
+
+test('消費者回報好賣+訂單編號：只能回報自己的、在第 3 步才能填，團主確認後就不能改', () => {
+  const toStep3 = (id) => {
+    const r = call(owner, 'update', { changes: [{ orderId: id, version: byId(id)[F.version], fields: { payStatus: '下單成功', shipStatus: '請到好賣+下單' } }] });
+    assert.ok(r.ok && r.results[0].ok, JSON.stringify(r));
+  };
+  const id = 'A-0003'; // owner 自己的訂單
+  toStep3(id);
+  const keep = byId(id).slice();
+  const res = call(owner, 'reportHaomai', { orderId: id, haomaiNo: ' ＨＭ２０２６-001 ' });
+  assert.ok(res.ok, JSON.stringify(res));
+  assert.strictEqual(res.order.haomaiNo, 'HM2026-001', '全形轉半形、去空白');
+  const after = byId(id);
+  ORDER_FIELDS_KEEP.forEach((k) => assert.strictEqual(after[F[k]], keep[F[k]], k + ' 不能被改到'));
+  assert.strictEqual(after[F.version], keep[F.version] + 1);
+  assert.ok(call(owner, 'myOrders').orders.find((o) => o.orderId === id).haomaiNo === 'HM2026-001', '消費者頁看得到');
+  assert.ok(call(owner, 'log', { orderId: id }).entries.some((e) => e[2] === '消費者回報' && e[6] === 'HM2026-001'));
+  // 別人不能幫你回報、格式不對、還沒到第 3 步
+  assert.strictEqual(call('someone.else@gmail.com', 'reportHaomai', { orderId: id, haomaiNo: 'HM9999' }).error, 'FORBIDDEN');
+  assert.strictEqual(call(owner, 'reportHaomai', { orderId: id, haomaiNo: '<b>x</b>' }).error, 'BAD_REQUEST');
+  assert.strictEqual(call(owner, 'reportHaomai', { orderId: id, haomaiNo: '12' }).error, 'BAD_REQUEST');
+  assert.strictEqual(call(owner, 'reportHaomai', { orderId: 'B-0010', haomaiNo: 'HM2026-002' }).error, 'STATE');
+  // 團主用舊版本改同一筆 → 被擋（消費者剛回報過），不會悄悄蓋掉
+  const stale = call(owner, 'update', { changes: [{ orderId: id, version: keep[F.version], fields: { noteInternal: 'x' } }] });
+  assert.strictEqual(stale.results[0].reason, 'CONFLICT');
+  // 同步不會清掉回報的編號
+  sync();
+  assert.strictEqual(byId(id)[F.haomaiNo], 'HM2026-001');
+  // 團主確認後，消費者不能再改
+  call(owner, 'update', { changes: [{ orderId: id, version: byId(id)[F.version], fields: { shipStatus: '已在好賣+下單' } }] });
+  assert.strictEqual(call(owner, 'reportHaomai', { orderId: id, haomaiNo: 'HM2026-003' }).error, 'STATE');
+  assert.strictEqual(byId(id)[F.haomaiNo], 'HM2026-001');
+});
+
+test('沒有 Gmail 的人用電話＋末五碼回報好賣+訂單編號；末五碼錯或不是自己的訂單都不行', () => {
+  const row = orders().find((r) => r[F.phone] === '0912000111');
+  const id = row[F.orderId];
+  call(owner, 'update', { changes: [{ orderId: id, version: row[F.version], fields: { payStatus: '下單成功', shipStatus: '請到好賣+下單' } }] });
+  const ok = post({ action: 'reportHaomai', phone: '0912000111', last5: '02468', orderId: id, haomaiNo: 'HMP-7788' });
+  assert.ok(ok.ok, JSON.stringify(ok));
+  assert.strictEqual(byId(id)[F.haomaiNo], 'HMP-7788');
+  assert.ok(String(byId(id)[F.updatedBy]).includes('0912-***-111'), '修改紀錄記電話（遮蔽）');
+  assert.strictEqual(post({ action: 'reportHaomai', phone: '0912000111', last5: '13579', orderId: id, haomaiNo: 'HMP-0000' }).error, 'NOT_FOUND');
+  assert.strictEqual(post({ action: 'reportHaomai', phone: '0912000111', last5: '02468', orderId: 'A-0003', haomaiNo: 'HMP-0000' }).error, 'FORBIDDEN');
+  assert.strictEqual(byId(id)[F.haomaiNo], 'HMP-7788');
 });
 
 test('電話＋末五碼猜錯 5 次就鎖住那支電話，猜對也不行', () => {
@@ -591,9 +686,11 @@ test('moveProductOrders_：整批改到別團，編號和狀態跟著走，再�
 });
 
 const clearWindows = () => [...E.cache.keys()].filter((k) => /^(tokfail|lfall)_/.test(k)).forEach((k) => E.cache.delete(k));
+// 時間固定在某個 10 分鐘區間的中間，測試途中不會剛好跨到下一個區間（計數歸零）
+const inOneWindow = (fn) => () => { const real = Date.now; const base = Math.floor(real() / 600000) * 600000 + 300000; Date.now = () => base; try { return fn(); } finally { Date.now = real; } };
 const withTime = (offsetMs, fn) => { const real = Date.now; Date.now = () => real() + offsetMs; try { return fn(); } finally { Date.now = real; } };
 
-test('大量假登入憑證：10 分鐘內超過上限就不再問 Google，額度不會被用光；已登入的人不受影響', () => {
+test('大量假登入憑證：10 分鐘內超過上限就不再問 Google，額度不會被用光；已登入的人不受影響', inOneWindow(() => {
   clearWindows();
   assert.ok(call(owner, 'adminList').ok, '先登入一次（之後走快取）');
   const before = E.fetchCount();
@@ -607,9 +704,9 @@ test('大量假登入憑證：10 分鐘內超過上限就不再問 Google，額�
   assert.ok(call(owner, 'adminList').ok, '已經驗證過的團主不受影響');
   withTime(11 * 60000, () => assert.ok(call('new.buyer@gmail.com', 'myOrders').ok, '10 分鐘後自動恢復'));
   clearWindows();
-});
+}));
 
-test('有人亂猜電話＋末五碼：10 分鐘內全站錯 60 次才暫停，時間到自動恢復，不會一直被鎖住', () => {
+test('有人亂猜電話＋末五碼：10 分鐘內全站錯 60 次才暫停，時間到自動恢復，不會一直被鎖住', inOneWindow(() => {
   clearWindows();
   for (let i = 0; i < 60; i++) {
     const r = post({ action: 'lookup', phone: '0930' + String(100000 + i), last5: '00000' });
@@ -620,7 +717,7 @@ test('有人亂猜電話＋末五碼：10 分鐘內全站錯 60 次才暫停，�
   assert.ok(r61.message.includes('10 分鐘'));
   withTime(11 * 60000, () => assert.strictEqual(post({ action: 'lookup', phone: '0930999999', last5: '00000' }).error, 'NOT_FOUND', '10 分鐘後恢復'));
   clearWindows();
-});
+}));
 
 test('遮蔽規則', () => {
   assert.strictEqual(gas.maskName_('王小明'), '王○明');

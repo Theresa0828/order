@@ -64,7 +64,11 @@ var ORDER_FIELDS = [
   ['updatedAt', '最後更新時間'],
   ['updatedBy', '最後更新者'],
   ['version', '版本'],
+  // 以下是後來加的欄位：一律接在最後面，舊的總表第一次讀到時自動補上標題，原本的資料不會移動
+  ['haomaiNo', '好賣+訂單編號'],
+  ['haomaiAt', '好賣+回報時間'],
 ];
+var ADDED_FIELDS = { haomaiNo: 1, haomaiAt: 1 };
 var F = {};
 var FIELD_LABEL = {};
 ORDER_FIELDS.forEach(function (f, i) { F[f[0]] = i; FIELD_LABEL[f[0]] = f[1]; });
@@ -106,7 +110,7 @@ var OPTIONAL_MAP = { payTime: 1, social: 1, notify: 1, store: 1, buyerNote: 1 };
 
 // 後台可以修改的欄位
 var EDITABLE = {
-  payStatus: 1, shipStatus: 1, noteCustomer: 1, noteInternal: 1, email: 1, changed: 1,
+  payStatus: 1, shipStatus: 1, noteCustomer: 1, noteInternal: 1, email: 1, changed: 1, haomaiNo: 1,
 };
 
 var TZ = 'Asia/Taipei';
@@ -140,9 +144,11 @@ function doPost(e) {
 function route_(req) {
   var action = String(req.action || '');
   if (action === 'lookup') return apiLookup_(req.phone, req.last5); // 沒有 Gmail 的消費者
+  if (action === 'reportHaomai' && !req.token) return apiReportHaomai_({ phone: req.phone, last5: req.last5 }, req.orderId, req.haomaiNo);
   var email = verifyIdToken_(req.token);
 
   if (action === 'myOrders') return apiMyOrders_(email);
+  if (action === 'reportHaomai') return apiReportHaomai_({ email: email }, req.orderId, req.haomaiNo);
 
   if (!isAdmin_(email)) throw userErr_('FORBIDDEN', '此帳號沒有後台權限');
   switch (action) {
@@ -335,6 +341,63 @@ function apiPreviewAs_(orderId) {
   };
 }
 
+/**
+ * 消費者回報好賣+訂單編號（第 3 步）。
+ * 只能回報自己的訂單；只有「請到好賣+下單」時能回報或修改，團主按確認後就不能再改。
+ * 只寫入編號和回報時間這兩格，其他欄位一律不動；每次回報都記在修改紀錄。
+ */
+function apiReportHaomai_(who, orderId, haomaiNo) {
+  var id = String(orderId || '');
+  var no = cleanHaomaiNo_(haomaiNo);
+  var phone = '';
+  if (who.email === undefined) {
+    var res = apiLookup_(who.phone, who.last5); // 電話＋末五碼要對，錯了一樣算失敗次數
+    if (!res.orders.some(function (o) { return o.orderId === id; })) throw userErr_('FORBIDDEN', '這筆不是你的訂單');
+    phone = normPhone_(who.phone);
+  }
+  var cache = CacheService.getScriptCache();
+  var rk = 'hmr_' + id;
+  var tries = Number(cache.get(rk) || 0);
+  if (tries >= 10) throw userErr_('LIMIT', '這筆訂單修改太多次了，請 1 小時後再試，或私訊團主');
+
+  return withLock_(function () {
+    var t = readOrders_();
+    var i = t.byId[id];
+    if (i === undefined) throw userErr_('NOT_FOUND', '找不到這筆訂單');
+    var row = t.rows[i];
+    var mine = phone ? normPhone_(row[F.phone]) === phone : normEmail_(row[F.email]) === normEmail_(who.email);
+    if (!mine) throw userErr_('FORBIDDEN', '這筆不是你的訂單');
+    if (row[F.payStatus] !== '下單成功' || row[F.shipStatus] !== '請到好賣+下單') {
+      var done = row[F.shipStatus] === '已在好賣+下單' || row[F.shipStatus] === '已出貨';
+      throw userErr_('STATE', done ? '團主已經確認好賣+訂單，要修改請私訊團主' : '這筆訂單現在還不能回報好賣+訂單編號');
+    }
+    var hm = haomaiMap_();
+    var old = String(row[F.haomaiNo]);
+    if (old === no) return { ok: true, order: publicOrder_(row, hm) };
+    var now = nowStr_();
+    var label = phone ? '消費者（電話 ' + maskPhone_(phone) + '）' : '消費者（' + normEmail_(who.email) + '）';
+    row[F.haomaiNo] = no;
+    row[F.haomaiAt] = now;
+    row[F.version] = Number(row[F.version]) + 1;
+    row[F.updatedAt] = now;
+    row[F.updatedBy] = label;
+    var touched = {};
+    touched[i] = 1;
+    writeOrders_(t, touched);
+    appendLog_([[now, label, '消費者回報', id, FIELD_LABEL.haomaiNo, old, no]]);
+    bumpDataVersion_();
+    cache.put(rk, String(tries + 1), 3600);
+    return { ok: true, order: publicOrder_(row, hm) };
+  });
+}
+
+/** 好賣+訂單編號：全形轉半形、去掉空白；只收英文、數字、- 和 _ */
+function cleanHaomaiNo_(v) {
+  var no = toHalf_(v).replace(/\s+/g, '').replace(/^#/, '');
+  if (!/^[A-Za-z0-9_-]{4,40}$/.test(no)) throw userErr_('BAD_REQUEST', '好賣+訂單編號要 4～40 個英文或數字，請照好賣+上的編號填');
+  return no;
+}
+
 function publicOrder_(r, hm) {
   return {
     orderId: r[F.orderId],
@@ -349,6 +412,7 @@ function publicOrder_(r, hm) {
     shipStatus: r[F.shipStatus],
     haomaiUrl: r[F.shipStatus] === '請到好賣+下單' ? ((hm || {})[r[F.product]] || '') : '',
     noteCustomer: r[F.noteCustomer],
+    haomaiNo: String(r[F.haomaiNo] || ''), // 消費者自己回報的好賣+訂單編號
     name: maskName_(r[F.name]),
     phone: maskPhone_(r[F.phone]),
     updatedAt: r[F.updatedAt],
@@ -477,6 +541,8 @@ function sanitizeField_(k, v) {
     case 'changed':
       if (v !== '') throw userErr_('BAD_REQUEST', '「內容已變動」只能清除');
       return '';
+    case 'haomaiNo':
+      return v === '' ? '' : cleanHaomaiNo_(v);
     default:
       if (v.length > 500) throw userErr_('BAD_REQUEST', '備註最多 500 字');
       return v;
@@ -563,15 +629,43 @@ function apiSync_(user, req) {
   return { ok: true, report: report };
 }
 
-/** 自動同步（由觸發器呼叫） */
+/**
+ * 自動同步（由觸發器每 10 分鐘呼叫）——輕量版：
+ * 先只看每張回應表有幾列（每次約 1～3 秒），有新回覆才完整同步；
+ * 距離上次完整同步超過 1 小時也會完整同步一次，把消費者修改過的回覆抓進來。
+ * 免費帳號每天的自動執行時間有上限（90 分鐘），這樣訂單多時也不會用完。
+ */
+var FULL_SYNC_EVERY_MS = 60 * 60 * 1000;
 function autoSync() {
   try {
+    var props = PropertiesService.getScriptProperties();
+    var lastFull = Number(props.getProperty('LAST_FULL_SYNC_MS') || 0);
+    if (Date.now() - lastFull < FULL_SYNC_EVERY_MS && !sourcesGrew_()) return;
     syncAll_('自動同步', { force: false, accept: [] });
   } catch (e) {
     PropertiesService.getScriptProperties().setProperty('LAST_SYNC', JSON.stringify({
       time: nowStr_(), by: '自動同步', error: e.userMessage || String(e), report: [],
     }));
   }
+}
+
+/** 有沒有哪一張回應表的列數和上次同步時不同（新回覆、或有人刪了列）。看不出來就當作有，交給完整同步處理。 */
+function sourcesGrew_() {
+  var seen = {};
+  try { seen = JSON.parse(PropertiesService.getScriptProperties().getProperty('SRC_ROWS') || '{}'); } catch (e) { return true; }
+  var sources = readSources_().filter(function (s) { return s.enabled; });
+  for (var i = 0; i < sources.length; i++) {
+    var src = sources[i];
+    if (seen[src.code] === undefined) return true;
+    try {
+      var ss = SpreadsheetApp.openById(extractId_(src.ref));
+      var sh = src.sheetName ? ss.getSheetByName(src.sheetName) : ss.getSheets()[0];
+      if (!sh || sh.getLastRow() !== seen[src.code]) return true;
+    } catch (e) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function syncAll_(user, opts) {
@@ -608,6 +702,10 @@ function syncAll_(user, opts) {
       rep.verified = rep.ok && rep.systemCount === rep.sourceCount;
     });
 
+    var srcRows = {};
+    report.forEach(function (r) { if (r.lastRow !== undefined) srcRows[r.product] = r.lastRow; });
+    PropertiesService.getScriptProperties().setProperty('SRC_ROWS', JSON.stringify(srcRows));
+    PropertiesService.getScriptProperties().setProperty('LAST_FULL_SYNC_MS', String(Date.now()));
     PropertiesService.getScriptProperties().setProperty('LAST_SYNC', JSON.stringify({
       time: ctx.now, by: user, report: report.map(function (r) {
         var c = {}; Object.keys(r).forEach(function (k) { if (k !== 'identity') c[k] = r[k]; }); return c;
@@ -665,6 +763,7 @@ function syncProduct_(src, t, ctx) {
 
   var plan = { adds: [], changes: [], missing: [], restored: [], identity: [] };
   var lastSourceRow = vals.length; // 試算表列號（含標題）
+  rep.lastRow = sh.getLastRow(); // 自動同步用來判斷有沒有新回覆
   for (var ri = 1; ri < vals.length; ri++) {
     var rowNo = ri + 1;
     var empty = disp[ri].every(function (x) { return String(x).trim() === ''; });
@@ -987,8 +1086,13 @@ function amountCheck_(amount, payAmount) {
 function readOrders_() {
   var sh = sheet_(SHEETS.ORDERS);
   var n = ORDER_FIELDS.length;
+  if (sh.getMaxColumns() < n) sh.insertColumnsAfter(sh.getMaxColumns(), n - sh.getMaxColumns());
   var header = sh.getRange(1, 1, 1, n).getValues()[0];
   ORDER_FIELDS.forEach(function (f, i) {
+    if (ADDED_FIELDS[f[0]] && String(header[i]).trim() === '') {
+      sh.getRange(1, i + 1).setValue(f[1]);
+      header[i] = f[1];
+    }
     if (String(header[i]).trim() !== f[1]) {
       throw userErr_('SCHEMA', '「訂單」工作表的欄位被改動了（第 ' + (i + 1) + ' 欄應該是「' + f[1] + '」），為避免資料錯亂已停止。');
     }

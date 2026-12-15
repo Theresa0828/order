@@ -95,7 +95,8 @@
     if (p === '未匯款') return { at: 0, todo: true, pill: ['還沒回報', 'gray'], tab: 'pay', msg: ['act', '還沒收到你的後五碼', '匯款後到這團的記事本／討論串留言「數量／後五碼」'] };
     if (p === '待對帳') return { at: 0, pill: ['對帳中', 'b'], tab: 'pay', msg: ['wait', '⏳ 團主對帳中', '對帳需要時間，謝謝耐心等待'] };
     if (s === '等開好賣+') return { at: 2, pill: ['下單成功', 'green'], tab: 'ok', msg: ['ok', '✓ 下單成功！', '好賣+開好會通知，再到好賣+下單'] };
-    if (s === '請到好賣+下單') return { at: 2, todo: true, pill: ['去好賣+下單', 'o'], tab: 'ok', msg: ['act', '👉 請到好賣+下單'], link: o.haomaiUrl };
+    if (s === '請到好賣+下單' && o.haomaiNo) return { at: 2, pill: ['已回報', 'green'], tab: 'ok', msg: ['ok', '✓ 已回報好賣+訂單', '團主確認後會更新'], hmForm: true };
+    if (s === '請到好賣+下單') return { at: 2, todo: true, pill: ['去好賣+下單', 'o'], tab: 'ok', msg: ['act', '👉 請到好賣+下單', '下單後回報好賣+訂單編號'], link: o.haomaiUrl, hmForm: true };
     if (s === '已在好賣+下單') return { at: 3, pill: ['等出貨', 'green'], tab: 'ok', msg: ['ok', '✓ 已收到你的好賣+訂單', '出貨會通知'] };
     if (s === '缺貨') return { at: 3, bad: true, pill: ['缺貨', 'red'], tab: 'ok', msg: ['bad', '部分商品缺貨', '請看下方團主的話'] };
     if (s === '已出貨') return { at: 4, pill: ['已出貨', 'green'], tab: 'shipped', msg: ['ok', '📦 已出貨', '請留意好賣+的取貨通知'] };
@@ -131,6 +132,39 @@
     return o.variant + (o.qty !== '' && o.qty !== undefined ? ' ×' + o.qty : '');
   }
 
+  // 第 3 步：回報好賣+訂單編號
+  const hmEditing = new Set();
+  function haomaiForm(o) {
+    if (o.haomaiNo && !hmEditing.has(o.orderId)) {
+      return h('div', { class: 'hm-no' },
+        h('span', { class: 'grow' }, '好賣+訂單編號 ', h('b', { class: 'mono' }, o.haomaiNo)),
+        h('button', { class: 'btn sm', type: 'button', onclick: () => { hmEditing.add(o.orderId); render(); } }, '修改'));
+    }
+    const input = h('input', { type: 'text', value: o.haomaiNo || '', placeholder: '好賣+訂單編號', 'aria-label': '好賣+訂單編號', maxlength: 40, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false' });
+    const btn = h('button', { class: 'btn go', type: 'submit' }, '回報');
+    const submit = async (e) => {
+      e.preventDefault();
+      const no = input.value.trim();
+      if (!no) { GB.toast('請填好賣+的訂單編號', true); input.focus(); return; }
+      if (GB.PREVIEW_AS) { GB.toast('這是預覽畫面，不能代替消費者回報', true); return; }
+      btn.disabled = true;
+      try {
+        const res = byPhone
+          ? await GB.api('reportHaomai', { phone: byPhone.phone, last5: byPhone.last5, orderId: o.orderId, haomaiNo: no }, true)
+          : await GB.api('reportHaomai', { orderId: o.orderId, haomaiNo: no });
+        const i = last.orders.findIndex((x) => x.orderId === o.orderId);
+        if (i >= 0) last.orders[i] = res.order;
+        hmEditing.delete(o.orderId);
+        render();
+        GB.toast('已回報，謝謝！');
+      } catch (err) {
+        btn.disabled = false;
+        GB.toast(err.message, true);
+      }
+    };
+    return h('form', { class: 'hm-form', onsubmit: submit }, input, btn);
+  }
+
   function orderCard(o) {
     const pr = progress(o);
     const [mc, title, sub] = pr.msg;
@@ -146,13 +180,15 @@
       h('div', { class: 'co-body' },
         pr.closed ? null : track(pr),
         h('div', { class: 'msg ' + mc }, title, sub ? h('small', null, sub) : null,
-          pr.link ? h('a', { class: 'btn go big full', href: pr.link, target: '_blank', rel: 'noopener noreferrer' }, '前往好賣+下單 ›') : null),
+          pr.link ? h('a', { class: 'btn go big full', href: pr.link, target: '_blank', rel: 'noopener noreferrer' }, '前往好賣+下單 ›') : null,
+          pr.hmForm ? haomaiForm(o) : null),
         o.noteCustomer ? h('div', { class: 'note' }, '團主：' + o.noteCustomer) : null,
         h('div', { class: 'line' }, h('span', null, itemText(o) || o.productName), h('b', null, money(o.amount))),
         h('div', { class: 'chips' },
           h('span', { class: 'chip' }, '匯款末五碼 ', h('b', { class: 'mono' }, o.payLast5 || '還沒填')),
           o.expected !== '' && o.expected !== undefined && o.expected !== o.amount ? h('span', { class: 'chip' }, '應匯 ', h('b', null, money(o.expected))) : null,
-          o.formTime ? h('span', { class: 'chip' }, '下單 ', h('b', null, String(o.formTime).slice(0, 10))) : null),
+          o.formTime ? h('span', { class: 'chip' }, '下單 ', h('b', null, String(o.formTime).slice(0, 10))) : null,
+          o.haomaiNo && !pr.hmForm ? h('span', { class: 'chip' }, '好賣+ ', h('b', { class: 'mono' }, o.haomaiNo)) : null),
         h('div', { class: 'who' }, [o.name, o.phone].filter(Boolean).join('・'))));
     return d;
   }

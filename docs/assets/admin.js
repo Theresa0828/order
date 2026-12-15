@@ -14,7 +14,7 @@
     lastSync: null, lastReport: null,
     product: '', view: 'pay', q: { pay: '', hm: '', ship: '', all: '', todo: '' }, limit: PAGE,
   };
-  const EDIT_KEYS = ['payStatus', 'shipStatus', 'noteCustomer', 'noteInternal', 'email', 'changed'];
+  const EDIT_KEYS = ['payStatus', 'shipStatus', 'noteCustomer', 'noteInternal', 'email', 'changed', 'haomaiNo'];
 
   // ---------- 階段判斷 ----------
   const closed = (o) => o.payStatus === '已取消' || o.payStatus === '已退款';
@@ -179,7 +179,7 @@
   function go(view) { S.view = view; S.limit = PAGE; render(); window.scrollTo(0, 0); }
 
   function searchBox(view) {
-    const ph = { pay: '輸入後五碼或脆／LINE 帳號', hm: '姓名、電話或脆帳號', ship: '姓名、電話或脆帳號', all: '姓名、電話、後五碼、脆帳號或 Email' }[view];
+    const ph = { pay: '輸入後五碼或脆／LINE 帳號', hm: '好賣+訂單編號、姓名或電話', ship: '姓名、電話或脆帳號', all: '姓名、電話、後五碼、脆帳號或 Email' }[view];
     const input = h('input', {
       type: 'search', placeholder: ph, value: S.q[view], 'aria-label': '搜尋',
       inputmode: 'search', autocomplete: 'off',
@@ -192,7 +192,7 @@
   function matches(o, q) {
     q = q.trim().toLowerCase();
     if (!q) return true;
-    return [o.payLast5, o.name, o.phone, o.email, o.rawEmail, o.orderId, o.social, o.store].join(' ').toLowerCase().includes(q);
+    return [o.payLast5, o.name, o.phone, o.email, o.rawEmail, o.orderId, o.social, o.store, o.haomaiNo].join(' ').toLowerCase().includes(q);
   }
 
   function renderBody() {
@@ -215,14 +215,16 @@
     let key;
     if (opt.key === 'last5') {
       key = o.payLast5 ? h('div', { class: 'key mono' }, hl(o.payLast5, q)) : h('div', { class: 'key none' }, '沒填後五碼');
+    } else if (opt.key === 'haomai') {
+      key = h('div', { class: 'key mono' }, hl(o.haomaiNo, q));
     } else {
       key = h('div', { class: 'key name' }, hl(o.name || '（沒填姓名）', q));
     }
     const what = [S.product ? '' : pname(o.product), o.variant, o.qty > 1 ? '×' + o.qty : ''].filter(Boolean).join(' ');
     const who = [o.name, o.social ? '@' + o.social : ''].filter(Boolean).join(' ');
-    const info = opt.key === 'last5'
+    const info = opt.key === 'last5' || opt.key === 'haomai'
       ? [who, what]
-      : [o.social ? '@' + o.social : o.phone, what, opt.key === 'name+5' && o.payLast5 ? '後五碼 ' + o.payLast5 : ''];
+      : [o.social ? '@' + o.social : o.phone, what, opt.key === 'name+5' && o.payLast5 ? '後五碼 ' + o.payLast5 : '', o.haomaiNo ? '好賣+ ' + o.haomaiNo : ''];
     const payView = opt.key === 'last5' && o.expected !== '' && o.expected !== undefined;
     const flags = (opt.flags || []).slice();
     if (payView && String(o.amountCheck).indexOf('不符') === 0) flags.push(h('span', { class: 'pill red' }, '他填 ' + money(o.payAmount)));
@@ -340,10 +342,20 @@
 
   function viewHm() {
     if (hmNotOpen()) { more('下單成功・等好賣+開', pick(STAGE.hmWait), { key: 'name' }); return; }
-    list(pick(STAGE.hm), (o) => ({
+    // 消費者回報了好賣+訂單編號的排前面：拿編號到好賣+後台對，對到就按
+    const rows = pick(STAGE.hm);
+    const q = S.q.hm.trim();
+    const reported = rows.filter((o) => o.haomaiNo);
+    if (q) reported.sort((a, b) => (b.haomaiNo === q) - (a.haomaiNo === q));
+    const notYet = rows.filter((o) => !o.haomaiNo);
+    list(reported, (o) => ({
+      key: 'haomai',
+      actions: [['✓ 對到了', 'go big', () => act(o, { shipStatus: '已在好賣+下單' }, (o.name || o.orderId) + ' 已在好賣+下單')]],
+    }), q ? '找不到「' + q + '」' : notYet.length ? '還沒有人回報訂單編號' : '沒有人在等了');
+    more('還沒回報編號', notYet, (o) => ({
       key: 'name',
-      actions: [['✓ 已在好賣+下單', 'go big', () => act(o, { shipStatus: '已在好賣+下單' }, (o.name || o.orderId) + ' 已在好賣+下單')]],
-    }), S.q.hm ? '找不到「' + S.q.hm + '」' : '沒有人在等了');
+      actions: [['✓ 已在好賣+下單', 'go', () => act(o, { shipStatus: '已在好賣+下單' }, (o.name || o.orderId) + ' 已在好賣+下單')]],
+    }));
     more('下單成功・等好賣+開', pick(STAGE.hmWait), { key: 'name' });
   }
 
@@ -485,12 +497,13 @@
       noteCustomer: h('textarea', { maxlength: 500, placeholder: '例：少匯 50 元，請補匯' }, o.noteCustomer),
       noteInternal: h('textarea', { maxlength: 500, placeholder: '只有後台看得到' }, o.noteInternal),
       email: h('input', { type: 'email', value: o.email }),
+      haomaiNo: h('input', { type: 'text', value: o.haomaiNo || '', maxlength: 40, autocomplete: 'off', placeholder: '消費者還沒回報' }),
     };
     const hist = h('div', { class: 'hist' }, h('span', { class: 'spinner' }));
     const [st, sc] = stageText(o);
     const kv = [['產品', pname(o.product)], ['款式', [o.variant, o.qty > 1 ? '×' + o.qty : ''].join(' ')], ['金額', money(o.amount)],
       o.expected !== '' && o.expected !== undefined ? ['應匯', money(o.expected)] : null,
-      ['後五碼', o.payLast5 || '沒填'], o.payAmount !== '' ? ['他填匯款', money(o.payAmount) + (String(o.amountCheck).indexOf('不符') === 0 ? '　' + o.amountCheck : '')] : null,
+      ['後五碼', o.payLast5 || '沒填'], o.haomaiNo ? ['好賣+訂單編號', o.haomaiNo] : null, o.payAmount !== '' ? ['他填匯款', money(o.payAmount) + (String(o.amountCheck).indexOf('不符') === 0 ? '　' + o.amountCheck : '')] : null,
       o.payRaw ? ['原文', o.payRaw] : null, o.payTime ? ['匯款時間', o.payTime] : null,
       ['姓名', o.name], ['電話', o.phone], o.social ? ['脆／LINE', o.social + (o.notify ? '（' + o.notify + ' 通知）' : '')] : null,
       o.store ? ['全家門市', o.store] : null, o.buyerNote ? ['他的備註', o.buyerNote] : null,
@@ -504,6 +517,7 @@
           h('div', { class: 'two' }, h('label', null, '對帳', f.payStatus), h('label', null, '好賣+／出貨', f.shipStatus)),
           h('label', null, '給消費者看的話', f.noteCustomer),
           h('label', null, '自己的備註', f.noteInternal),
+          h('label', null, '好賣+訂單編號', f.haomaiNo),
           h('label', null, '消費者登入用的 Gmail', f.email)),
         h('button', {
           class: 'btn go big full', onclick: async () => {

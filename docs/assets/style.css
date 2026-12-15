@@ -352,3 +352,9 @@ details.more[open] > summary { margin-bottom: 12px; }
 .pv-bar .pv-who { font-size: 15px; font-weight: 700; }
 .pv-bar .prod-tabs { margin: 10px 0 4px; }
 .pv-bar .fine { word-break: break-all; }
+
+/* 第 3 步：回報好賣+訂單編號 */
+.hm-form { display: flex; gap: 8px; margin-top: 10px; }
+.hm-form input { flex: 1; min-width: 0; font-size: 17px; }
+.hm-no { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 15px; }
+.hm-no b { font-size: 17px; }

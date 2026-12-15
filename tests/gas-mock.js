@@ -92,6 +92,8 @@ class MockSheet {
   }
   getMaxRows() { return Math.max(this.maxRows, this.data.length); }
   insertRowsAfter(_after, n) { this.maxRows = this.getMaxRows() + n; }
+  getMaxColumns() { return Math.max(this.maxCols || 26, this.getLastColumn()); }
+  insertColumnsAfter(_after, n) { this.maxCols = this.getMaxColumns() + n; }
   getRange(r, c, nr = 1, nc = 1) {
     if (r < 1 || c < 1 || nr < 1 || nc < 1) throw new Error(`範圍錯誤 ${r},${c},${nr},${nc}`);
     if (r + nr - 1 > this.getMaxRows()) throw new Error('超出試算表列數範圍');
@@ -114,6 +116,11 @@ class MockSpreadsheet {
 }
 
 function b64url(obj) { return Buffer.from(JSON.stringify(obj)).toString('base64url'); }
+
+function seededRandom(seed) {
+  let x = seed >>> 0;
+  return () => { x = (x + 0x6D2B79F5) >>> 0; let t = x; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
 
 function createEnv(opts = {}) {
   const owner = opts.owner || 'owner.test@gmail.com';
@@ -180,6 +187,8 @@ function createEnv(opts = {}) {
       newTrigger: () => ({ timeBased: () => ({ everyMinutes: () => ({ create: () => {} }) }) }),
       deleteTrigger: () => {},
     },
+    // 測試資料用固定的亂數種子：每次跑出一樣的資料，測試結果才不會時好時壞
+    Math: Object.assign(Object.create(Math), { random: seededRandom(opts.seed || 20261215) }),
     Logger: { log: (s) => logs.push(s) },
     LOCAL_SOURCES: opts.localSources,
     console: { error: (...a) => logs.push('ERR ' + a.join(' ')), log: console.log },
@@ -188,7 +197,7 @@ function createEnv(opts = {}) {
   const code = fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Code.gs'), 'utf8');
   const names = Object.keys(env);
   const exportsList = ['doPost', 'doGet', 'setup', 'createDemoData', 'syncAll_', 'syncNow', 'clearTestData', 'readOrders_',
-    'normEmail_', 'initialPayStatus_', 'amountCheck_', 'parsePay_', 'parseLast5_', 'qtyOf_', 'unitPrice_', 'keyedHash_', 'sha256_', 'zhNum_', 'parseFormTime_', 'parseAdjust_', 'maskName_', 'maskPhone_', 'F', 'ORDER_FIELDS', 'SHEETS', 'autoSync', 'installAutoSync', 'applyLocalSources', 'moveProductOrders_'];
+    'normEmail_', 'initialPayStatus_', 'amountCheck_', 'parsePay_', 'parseLast5_', 'qtyOf_', 'unitPrice_', 'keyedHash_', 'sha256_', 'zhNum_', 'parseFormTime_', 'parseAdjust_', 'maskName_', 'maskPhone_', 'F', 'ORDER_FIELDS', 'SHEETS', 'autoSync', 'installAutoSync', 'applyLocalSources', 'moveProductOrders_', 'cleanHaomaiNo_'];
   // eslint-disable-next-line no-new-func
   const factory = new Function(...names, code + '\nreturn {' + exportsList.join(',') + '};');
   const gas = factory(...names.map((k) => env[k]));

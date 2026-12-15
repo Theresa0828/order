@@ -3,13 +3,13 @@
   'use strict';
   if (window.APP_CONFIG && window.APP_CONFIG.API_URL) return;
 
-  const KEY = 'gb_mock_v5';
+  const KEY = 'gb_mock_v6';
   const ADMINS = ['admin@demo.tw'];
   const FIELDS = ['orderId', 'product', 'productName', 'sourceRow', 'formTime', 'rawEmail', 'email', 'name', 'phone', 'variant', 'qty', 'amount',
     'payLast5', 'payAmount', 'payTime', 'expected', 'payRaw', 'social', 'notify', 'store', 'buyerNote', 'payStatus', 'shipStatus', 'noteCustomer', 'noteInternal',
-    'amountCheck', 'changed', 'sourceMissing', 'importedAt', 'updatedAt', 'updatedBy', 'version'];
+    'amountCheck', 'changed', 'sourceMissing', 'importedAt', 'updatedAt', 'updatedBy', 'version', 'haomaiNo', 'haomaiAt'];
   const LABELS = {
-    payStatus: '對帳狀態', shipStatus: '好賣+出貨狀態', noteCustomer: '給消費者備註', noteInternal: '內部備註', email: '查詢Email', changed: '內容已變動',
+    payStatus: '對帳狀態', shipStatus: '好賣+出貨狀態', haomaiNo: '好賣+訂單編號', noteCustomer: '給消費者備註', noteInternal: '內部備註', email: '查詢Email', changed: '內容已變動',
   };
   const PAY = ['未匯款', '待對帳', '下單成功', '金額有誤', '已取消', '已退款'];
   const SHIP = ['等開好賣+', '請到好賣+下單', '已在好賣+下單', '已出貨', '缺貨'];
@@ -79,6 +79,7 @@
     rows.filter((r) => r[F.product] === 'C').slice(0, 15).forEach((r, i) => {
       r[F.payStatus] = '下單成功';
       r[F.shipStatus] = i < 4 ? '已出貨' : i < 9 ? '已在好賣+下單' : '請到好賣+下單';
+      if (i < 11) { r[F.haomaiNo] = 'HM' + (2612150 + i); r[F.haomaiAt] = now(); } // 前幾筆已回報好賣+訂單編號（示範消費者的 C-0012 還沒回報）
     });
     // A 團對帳到一半
     rows.filter((r) => r[F.product] === 'A').slice(0, 12).forEach((r) => { if (r[F.payLast5]) r[F.payStatus] = '下單成功'; });
@@ -112,10 +113,23 @@
       orderId: r[F.orderId], productName: r[F.productName], formTime: String(r[F.formTime]).slice(0, 10), variant: r[F.variant], qty: r[F.qty],
       amount: r[F.amount], expected: r[F.expected], payLast5: r[F.payLast5], payStatus: r[F.payStatus], shipStatus: r[F.shipStatus],
       haomaiUrl: r[F.shipStatus] === '請到好賣+下單' ? (db.haomai[r[F.product]] || '') : '',
-      noteCustomer: r[F.noteCustomer], name: maskName(r[F.name]), phone: maskPhone(r[F.phone]), updatedAt: r[F.updatedAt],
+      noteCustomer: r[F.noteCustomer], haomaiNo: r[F.haomaiNo] || '', name: maskName(r[F.name]), phone: maskPhone(r[F.phone]), updatedAt: r[F.updatedAt],
     };
   }
   const fails = {};
+
+  function reportHaomai(db, r, raw, who) {
+    if (!r) return err('FORBIDDEN', '這筆不是你的訂單');
+    const no = String(raw || '').replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/\s+/g, '').replace(/^#/, '');
+    if (!/^[A-Za-z0-9_-]{4,40}$/.test(no)) return err('BAD_REQUEST', '好賣+訂單編號要 4～40 個英文或數字，請照好賣+上的編號填');
+    if (r[F.payStatus] !== '下單成功' || r[F.shipStatus] !== '請到好賣+下單') return err('STATE', '團主已經確認好賣+訂單，要修改請私訊團主');
+    if (r[F.haomaiNo] !== no) {
+      db.log.push([now(), who, '消費者回報', r[F.orderId], '好賣+訂單編號', r[F.haomaiNo] || '', no]);
+      r[F.haomaiNo] = no; r[F.haomaiAt] = now(); r[F.version]++; r[F.updatedAt] = now(); r[F.updatedBy] = who;
+      save(db);
+    }
+    return { ok: true, order: publicOrder(r, db) };
+  }
 
   async function handle(req) {
     await new Promise((r) => setTimeout(r, 200));
@@ -133,6 +147,14 @@
       }
       return { ok: true, phone: maskPhone(p), settings: settings0, orders: mine.map((r) => publicOrder(r, db)) };
     }
+    if (req.action === 'reportHaomai' && !req.token) {
+      const p = String(req.phone || '').replace(/\D/g, '');
+      const l = String(req.last5 || '').replace(/\D/g, '');
+      const db = load();
+      const mine = db.rows.filter((r) => String(r[F.phone]) === p);
+      if (!mine.some((r) => String(r[F.payLast5]).split('/').includes(l))) return err('NOT_FOUND', '電話或末五碼對不上');
+      return reportHaomai(db, mine.find((r) => r[F.orderId] === req.orderId), req.haomaiNo, '消費者（電話 ' + maskPhone(p) + '）');
+    }
     const tok = String(req.token || '');
     if (!tok.startsWith('mock:')) return err('AUTH', '請重新登入');
     const email = tok.slice(5);
@@ -140,6 +162,9 @@
     const isAdmin = ADMINS.includes(email);
     const settings = { title: '一滴成島', notice: '', contact: 'LINE 私訊團主' };
 
+    if (req.action === 'reportHaomai') {
+      return reportHaomai(db, db.rows.find((r) => r[F.orderId] === req.orderId && normEmail(r[F.email]) === normEmail(email)), req.haomaiNo, '消費者（' + email + '）');
+    }
     if (req.action === 'myOrders') {
       const ne = normEmail(email);
       const orders = db.rows.filter((r) => normEmail(r[F.email]) === ne).map((r) => publicOrder(r, db));
