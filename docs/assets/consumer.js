@@ -14,11 +14,13 @@
   let byPhone = null;
 
   function showSignIn(message) {
+    const prev = byPhone; // 查詢失敗時保留剛剛打的號碼，不用重打
     byPhone = null;
     clear(view);
     const btnBox = h('div');
     const phone = h('input', { type: 'tel', inputmode: 'numeric', autocomplete: 'tel', placeholder: '下單時的手機', maxlength: 13, 'aria-label': '下單時的手機' });
     const last5 = h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', placeholder: '匯款末五碼', maxlength: 5, 'aria-label': '匯款末五碼' });
+    if (prev) { phone.value = prev.phone; last5.value = prev.last5; }
     const go = (e) => {
       e.preventDefault();
       const p = phone.value.replace(/\D/g, '');
@@ -100,6 +102,12 @@
     return h('div', { class: 'thumb', style: 'background:' + THUMB[i], 'aria-hidden': 'true' }, String(o.productName || code).slice(0, 1));
   }
 
+  // 款式＋數量；沒有款式（例：虎爺只填組數）就寫「數量 2」，不要只剩「×2」
+  function itemText(o) {
+    if (!o.variant) return o.qty !== '' && o.qty !== undefined ? '數量 ' + o.qty : '';
+    return o.variant + (o.qty !== '' && o.qty !== undefined ? ' ×' + o.qty : '');
+  }
+
   function orderCard(o) {
     const pr = progress(o);
     const [mc, title, sub] = pr.msg;
@@ -109,7 +117,7 @@
         thumb(o),
         h('div', { class: 'grow' },
           h('div', { class: 'pn' }, o.productName),
-          h('div', { class: 'sub' }, [o.orderId, [o.variant, o.qty !== '' ? '×' + o.qty : ''].filter(Boolean).join(' ')].filter(Boolean).join(' ・ '))),
+          h('div', { class: 'sub' }, [o.orderId, itemText(o)].filter(Boolean).join(' ・ '))),
         h('div', { class: 'side' }, h('span', { class: 'pill ' + pr.pill[1] }, pr.pill[0]), h('div', { class: 'amt' }, money(o.amount))),
         h('span', { class: 'chev', 'aria-hidden': 'true' })),
       h('div', { class: 'co-body' },
@@ -117,7 +125,7 @@
         h('div', { class: 'msg ' + mc }, title, sub ? h('small', null, sub) : null,
           pr.link ? h('a', { class: 'btn go big full', href: pr.link, target: '_blank', rel: 'noopener noreferrer' }, '前往好賣+下單 ›') : null),
         o.noteCustomer ? h('div', { class: 'note' }, '團主：' + o.noteCustomer) : null,
-        h('div', { class: 'line' }, h('span', null, [o.variant, o.qty !== '' ? '×' + o.qty : ''].filter(Boolean).join(' ') || o.productName), h('b', null, money(o.amount))),
+        h('div', { class: 'line' }, h('span', null, itemText(o) || o.productName), h('b', null, money(o.amount))),
         h('div', { class: 'chips' },
           h('span', { class: 'chip' }, '匯款末五碼 ', h('b', { class: 'mono' }, o.payLast5 || '還沒填')),
           o.expected !== '' && o.expected !== undefined && o.expected !== o.amount ? h('span', { class: 'chip' }, '應匯 ', h('b', null, money(o.expected))) : null,

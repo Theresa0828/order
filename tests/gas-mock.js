@@ -137,6 +137,7 @@ function createEnv(opts = {}) {
     },
     Utilities: {
       DigestAlgorithm: { SHA_256: 'sha256' },
+      getUuid: () => crypto.randomUUID(),
       Charset: { UTF_8: 'utf8' },
       computeDigest: (alg, s) => Array.from(crypto.createHash(alg).update(String(s), 'utf8').digest()).map((b) => (b > 127 ? b - 256 : b)),
       formatDate: (d, _tz, p) => fmt(d, p),
@@ -185,7 +186,7 @@ function createEnv(opts = {}) {
   const code = fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Code.gs'), 'utf8');
   const names = Object.keys(env);
   const exportsList = ['doPost', 'doGet', 'setup', 'createDemoData', 'syncAll_', 'syncNow', 'clearTestData', 'readOrders_',
-    'normEmail_', 'initialPayStatus_', 'amountCheck_', 'parsePay_', 'parseLast5_', 'qtyOf_', 'unitPrice_', 'parseFormTime_', 'parseAdjust_', 'maskName_', 'maskPhone_', 'F', 'ORDER_FIELDS', 'SHEETS', 'autoSync', 'installAutoSync'];
+    'normEmail_', 'initialPayStatus_', 'amountCheck_', 'parsePay_', 'parseLast5_', 'qtyOf_', 'unitPrice_', 'keyedHash_', 'sha256_', 'zhNum_', 'parseFormTime_', 'parseAdjust_', 'maskName_', 'maskPhone_', 'F', 'ORDER_FIELDS', 'SHEETS', 'autoSync', 'installAutoSync'];
   // eslint-disable-next-line no-new-func
   const factory = new Function(...names, code + '\nreturn {' + exportsList.join(',') + '};');
   const gas = factory(...names.map((k) => env[k]));

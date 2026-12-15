@@ -6,6 +6,11 @@
   // 試用版會把兩個頁面並排，各自用不同的示範帳號登入，所以登入資料分開存
   const PAGE = /admin/.test(location.pathname) ? 'admin' : 'consumer';
   const DEMO_USER = MOCK && CFG.DEMO_USERS ? CFG.DEMO_USERS[PAGE] : '';
+  // 防點擊劫持：正式頁面不能被別的網站用 iframe 包起來（試用版本來就是用 iframe 並排）
+  if (!CFG.DEMO_USERS && window.top !== window.self) {
+    document.documentElement.style.display = 'none';
+    try { window.top.location = window.location.href; } catch (e) { /* 被擋就維持空白 */ }
+  }
   const TOKEN_KEY = DEMO_USER ? 'gb_id_token_' + PAGE : 'gb_id_token';
   const SVG = 'http://www.w3.org/2000/svg';
 
@@ -210,7 +215,9 @@
         throw new Error('連線失敗，請檢查網路後再試一次');
       }
       if (!r.ok) throw new Error('伺服器忙碌中（' + r.status + '），請稍後再試');
-      res = await r.json();
+      try { res = await r.json(); } catch (e) {
+        throw new Error('伺服器回應不正確，請稍後再試；一直這樣請私訊團主'); // 例：Google 用量超過時回傳的是網頁，不是資料
+      }
     }
     if (!res.ok) {
       const e = new Error(res.message || '發生錯誤');
@@ -222,7 +229,7 @@
   }
 
   function resetDemo() {
-    ls.del('gb_mock_v4');
+    ls.del('gb_mock_v5');
     try { sessionStorage.clear(); } catch (e) { /* ignore */ }
     if (DEMO_USER) ss.set(TOKEN_KEY, 'mock:' + DEMO_USER);
     location.reload();

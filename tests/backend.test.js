@@ -428,11 +428,52 @@ test('虎爺表單格式：單價寫在標題、組數用填的、兩個 Email �
     assert.strictEqual(r[F.amount], r[F.qty] * 150, r[F.orderId]);
     assert.strictEqual(r[F.expected], r[F.qty] * 150 - 16);
     assert.ok(r[F.rawEmail].includes('@'), '兩個 Email 欄取有填的那個');
-    assert.strictEqual(r[F.variant], '虎爺紅色春聯');
+    assert.strictEqual(r[F.variant], '', '款式和團名一樣時不重複顯示');
     assert.strictEqual(r[F.store], '');
   });
   assert.ok(d.some((r) => String(r[F.amountCheck]).startsWith('不符')), '有忘記扣 21 的會被標出來');
   assert.ok(d.filter((r) => r[F.payAmount] !== '').every((r) => r[F.payAmount] >= 134), '括號裡的說明數字不能算進匯款金額');
+});
+
+test('奇怪的數量和匯款填法：中文數字、乘法、看不懂就留空不算成 0 元', () => {
+  [['兩組', 2], ['三組', 3], ['十組', 10], ['十二組', 12], ['二十組', 20]].forEach(([v, n]) => assert.strictEqual(gas.qtyOf_(v, 150), n, v));
+  assert.strictEqual(gas.parsePay_('150*2+5-21'), 284);
+  assert.strictEqual(gas.parsePay_('150x3+5-21'), 434);
+  assert.strictEqual(gas.parsePay_('150*2+5-21=284'), 284);
+  assert.strictEqual(gas.parsePay_('434+900,共匯款兩次'), 1334);
+  appendResponse('D', { 時間戳記: new Date(), 電子郵件: 'odd.qty@gmail.com', 名字: '測試', 電話: '0911222333', '訂購數量（1組5張$150）\n請填組數': '看照片' });
+  appendResponse('D', { 時間戳記: new Date(), 電子郵件: 'zh.qty@gmail.com', 名字: '測試', 電話: '0911222444', '訂購數量（1組5張$150）\n請填組數': '兩組' });
+  sync();
+  const d = ordersOf('D');
+  const odd = d.find((r) => r[F.rawEmail] === 'odd.qty@gmail.com');
+  assert.strictEqual(odd[F.qty], '');
+  assert.strictEqual(odd[F.amount], '');
+  assert.strictEqual(odd[F.expected], '', '看不懂數量時不能算出負的應匯金額');
+  assert.ok(odd[F.payRaw].includes('數量填「看照片」'));
+  const zh = d.find((r) => r[F.rawEmail] === 'zh.qty@gmail.com');
+  assert.strictEqual(zh[F.amount], 300);
+  assert.strictEqual(zh[F.expected], 284);
+});
+
+test('表單的「全家門市」題目被改名：這團停止更新，不會默默漏掉新訂單的門市', () => {
+  const ci = colOf('A', '全家門市及門市店號');
+  assert.ok(ci > 0);
+  const sh = srcSheet('A');
+  const old = sh.getRange(1, ci).getValues()[0][0];
+  sh.getRange(1, ci).setValue('取貨門市（請填全家）');
+  const before = ordersOf('A').map((r) => r[F.store]).join();
+  const res = call(owner, 'sync', {});
+  const a = res.report.find((r) => r.product === 'A');
+  assert.strictEqual(a.ok, false);
+  assert.ok(a.message.includes('全家門市'), a.message);
+  assert.strictEqual(ordersOf('A').map((r) => r[F.store]).join(), before, '門市資料不能被清掉');
+  sh.getRange(1, ci).setValue(old);
+  assert.strictEqual(sync().A.ok, true);
+});
+
+test('電話雜湊有祕密鹽：同一支電話的快取鍵不等於單純 SHA-256', () => {
+  assert.notStrictEqual(gas.keyedHash_('0912345678'), gas.sha256_('0912345678'));
+  assert.strictEqual(gas.keyedHash_('0912345678'), gas.keyedHash_('0912345678'));
 });
 
 test('沒有 Gmail：用電話＋末五碼查詢，不用登入；只回傳該電話的訂單，個資遮蔽', () => {

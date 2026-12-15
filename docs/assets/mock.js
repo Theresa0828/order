@@ -3,7 +3,7 @@
   'use strict';
   if (window.APP_CONFIG && window.APP_CONFIG.API_URL) return;
 
-  const KEY = 'gb_mock_v4';
+  const KEY = 'gb_mock_v5';
   const ADMINS = ['admin@demo.tw'];
   const FIELDS = ['orderId', 'product', 'productName', 'sourceRow', 'formTime', 'rawEmail', 'email', 'name', 'phone', 'variant', 'qty', 'amount',
     'payLast5', 'payAmount', 'payTime', 'expected', 'payRaw', 'social', 'notify', 'store', 'buyerNote', 'payStatus', 'shipStatus', 'noteCustomer', 'noteInternal',
@@ -19,7 +19,7 @@
     { code: 'A', name: '刺青吊飾', opts: [['一組10條', 450], ['一組20條', 900], ['一組30條', 1350]] },
     { code: 'B', name: '最短的捷徑就是繞遠路吊飾', opts: [['單個', 220], ['三個', 600]] },
     { code: 'C', name: '最短的捷徑就是繞遠路手環', opts: [['S', 350], ['M', 350], ['L', 380]] },
-    { code: 'D', name: '虎爺紅色春聯', opts: [['單張', 120], ['一組三張', 300]] },
+    { code: 'D', name: '虎爺紅色春聯', unit: 150 }, // 真實表單：填組數，1組5張 $150，沒有門市題
     { code: 'E', name: '機甲吊飾', opts: [['銀色', 250], ['黑色', 250], ['金色', 280]] },
   ];
   const F = {}; FIELDS.forEach((f, i) => { F[f] = i; });
@@ -48,7 +48,8 @@
     const giv = '怡君雅婷家豪志明淑芬冠宇宜蓁承恩佳穎俊傑詩涵柏翰';
     const name = sur[ri(sur.length)] + giv[ri(giv.length)] + giv[ri(giv.length)];
     const email = 'buyer' + pad(i, 3) + p.code.toLowerCase() + '@' + ['gmail.com', 'gmail.com', 'gmail.com', 'yahoo.com.tw'][ri(4)];
-    const [opt, amount] = p.opts[ri(p.opts.length)];
+    const n = p.unit ? 1 + ri(3) : 1;
+    const [opt, amount] = p.unit ? ['', n * p.unit] : p.opts[ri(p.opts.length)];
     const expected = amount + ADJUST;
     const last5 = rnd() < 0.95 ? pad(ri(100000), 5) : '';
     const x = rnd();
@@ -59,9 +60,9 @@
       [F.orderId]: p.code + '-' + pad(i + 1, 4), [F.product]: p.code, [F.productName]: p.name, [F.sourceRow]: i + 2,
       [F.formTime]: '2026-12-' + pad(Math.min(1 + Math.floor(i / 4), 14), 2) + ' ' + pad(9 + ri(12), 2) + ':' + pad(ri(60), 2) + ':00',
       [F.rawEmail]: email, [F.email]: email, [F.name]: name, [F.phone]: '09' + pad(ri(100000000), 8),
-      [F.variant]: opt, [F.qty]: 1, [F.amount]: amount, [F.payLast5]: last5, [F.payAmount]: payAmount, [F.expected]: expected, [F.payRaw]: payRaw,
+      [F.variant]: opt, [F.qty]: n, [F.amount]: amount, [F.payLast5]: last5, [F.payAmount]: payAmount, [F.expected]: expected, [F.payRaw]: payRaw,
       [F.social]: ['mei', 'yu', 'chen', 'lin', 'hsu', 'tsai'][ri(6)] + '_' + pad(ri(1000), 3), [F.notify]: rnd() < 0.75 ? 'Threads' : 'LINE',
-      [F.store]: '全家' + ['中山', '信義', '板橋文化', '台中公益', '高雄民族'][ri(5)] + '店 ' + pad(ri(1000000), 6),
+      [F.store]: p.unit ? '' : '全家' + ['中山', '信義', '板橋文化', '台中公益', '高雄民族'][ri(5)] + '店 ' + pad(ri(1000000), 6),
       [F.buyerNote]: rnd() < 0.12 ? '想跟朋友一起寄' : '',
       [F.payStatus]: last5 ? '待對帳' : '未匯款', [F.shipStatus]: '等開好賣+',
       [F.amountCheck]: payAmount === '' ? '未填' : payAmount === expected ? '相符' : '不符（多 ' + (payAmount - expected) + '）',

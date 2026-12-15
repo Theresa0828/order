@@ -6,3 +6,6 @@ apps-script/Sources.local.gs
 .clasprc.json
 demo/dist/
 node_modules/
+.env
+.env.*
+*.log

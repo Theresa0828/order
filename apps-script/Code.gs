@@ -230,7 +230,7 @@ function readAdmins_() {
 function apiMyOrders_(email) {
   var ne = normEmail_(email);
   var cache = CacheService.getScriptCache();
-  var key = 'q' + getDataVersion_() + '_' + sha256_(ne).slice(0, 32);
+  var key = 'q' + getDataVersion_() + '_' + keyedHash_(ne).slice(0, 32);
   var hit = cache.get(key);
   var orders;
   if (hit) {
@@ -262,13 +262,13 @@ function apiLookup_(phone, last5) {
   var l = toHalf_(last5).replace(/\D/g, '');
   if (!/^09\d{8}$/.test(p) || !/^\d{5}$/.test(l)) throw userErr_('BAD_REQUEST', '請輸入 10 碼手機號碼和 5 碼匯款末五碼');
   var cache = CacheService.getScriptCache();
-  var fk = 'lf_' + sha256_(p).slice(0, 24);
+  var fk = 'lf_' + keyedHash_(p).slice(0, 24);
   var fails = Number(cache.get(fk) || 0);
   var gfails = Number(cache.get('lf_all') || 0);
   if (fails >= 5) throw userErr_('LIMIT', '這支電話試太多次了，請 1 小時後再試，或私訊團主');
   if (gfails >= 300) throw userErr_('LIMIT', '查詢的人太多，請稍後再試，或改用 Gmail 登入');
 
-  var key = 'p' + getDataVersion_() + '_' + sha256_(p).slice(0, 32);
+  var key = 'p' + getDataVersion_() + '_' + keyedHash_(p).slice(0, 32);
   var hit = cache.get(key);
   var orders;
   if (hit) {
@@ -605,7 +605,9 @@ function syncProduct_(src, t, ctx) {
     try {
       cols[k] = names.map(function (n) { return findCol_(header, n, src.name); });
     } catch (e) {
-      if (!OPTIONAL_MAP[k]) throw e;
+      // 選填題目：這張表單本來就沒有才略過；以前讀到過資料、現在找不到，代表題目被改名，要停下來
+      var hadData = t.rows.some(function (r) { return r[F.product] === src.code && String(r[F[k]]) !== ''; });
+      if (!OPTIONAL_MAP[k] || hadData) throw e;
     }
   });
   if (!cols.rawEmail) throw userErr_('CONFIG', '「' + src.name + '」必須設定「欄:Email」');
@@ -629,6 +631,7 @@ function syncProduct_(src, t, ctx) {
     }
     rep.sourceCount++;
     var data = extractRaw_(cols, header, vals[ri], disp[ri], src.adjust);
+    if (data.variant === src.name) data.variant = ''; // 款式題只填了團名（例：虎爺紅色春聯），不重複顯示
     if (idx === undefined) { plan.adds.push({ row: rowNo, data: data }); continue; }
 
     var r = t.rows[idx];
@@ -837,10 +840,16 @@ function extractRaw_(cols, header, vals, disp, adjust) {
         d[k] = raw[k];
     }
   });
+  // 數量看不懂（例：填「看照片」）→ 數量和金額留空，提醒團主，不要算出 0 元或負的應匯金額
+  var notes = [];
+  if (raw.qty && !d.qty) {
+    d.qty = '';
+    if (cols.amount && String(cols.amount) === String(cols.qty)) d.amount = '';
+    notes.push('數量填「' + raw.qty.slice(0, 40) + '」');
+  }
   // 應匯金額 = 訂購金額 + 匯款加減
   d.expected = d.amount === '' ? '' : d.amount + (adjust || 0);
   // 消費者填得不標準時，保留原文給團主看
-  var notes = [];
   if (raw.payAmount && !/^\d+$/.test(raw.payAmount)) notes.push('匯款金額填「' + raw.payAmount + '」');
   if (raw.payLast5 && !/^\d{1,5}$/.test(raw.payLast5)) notes.push('末五碼填「' + raw.payLast5 + '」');
   d.payRaw = notes.join('；').slice(0, 300);
@@ -851,9 +860,19 @@ function extractRaw_(cols, header, vals, disp, adjust) {
 function unitPrice_(h) { var m = toHalf_(h).replace(/,/g, '').match(/\$\s*(\d+)/); return m ? Number(m[1]) : 0; }
 /** 「2」「2組」「1組5張」（標題有單價時取第一個數字）→ 組數；選項文字 → 選了幾個 */
 function qtyOf_(v, unit) {
+  v = zhNum_(String(v));
   if (isPlainNum_(v)) return parseNum_(v);
-  if (unit || /^\d+\s*(組|個|張|條|份|套|盒|包)\s*$/.test(v)) { var m = String(v).match(/\d+/); return m ? Number(m[0]) : 0; }
+  if (unit || /^\d+\s*(組|個|張|條|份|套|盒|包)\s*$/.test(v)) { var m = v.match(/\d+/); return m ? Number(m[0]) : 0; }
   return splitOpts_(v).length;
+}
+/** 「兩組」「十二組」→「2組」「12組」 */
+function zhNum_(v) {
+  var D = { 零: 0, 〇: 0, 一: 1, 壹: 1, 二: 2, 兩: 2, 貳: 2, 三: 3, 參: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+  return v.replace(/[零〇一壹二兩貳三參四五六七八九十]+/g, function (w) {
+    if (w.indexOf('十') < 0) return w.split('').map(function (c) { return D[c]; }).join('');
+    var p = w.split('十');
+    return String((p[0] ? D[p[0]] || 0 : 1) * 10 + (p[1] ? D[p[1]] || 0 : 0));
+  });
 }
 
 function isPlainNum_(v) { return /^\$?\s*\d+(\.\d+)?\s*元?$/.test(String(v).replace(/,/g, '')); }
@@ -867,9 +886,14 @@ function parsePay_(s) {
   s = toHalf_(s).replace(/[,，]/g, '');
   if (s.indexOf('=') >= 0) s = s.slice(s.lastIndexOf('=') + 1);
   s = s.replace(/[（(][^）)]*[）)]/g, ' '); // 括號裡是說明文字，例：305(忘記扣21元)
-  var m = s.replace(/[^\d+\-]/g, ' ').match(/[+\-]?\s*\d+/g);
-  if (!m) return '';
-  return m.reduce(function (t, x) { return t + Number(x.replace(/\s+/g, '')); }, 0);
+  s = s.replace(/[x×X＊]/g, '*').replace(/[^\d+\-*]/g, ' ');
+  // 先乘後加：「150*2+5-21」→ 300+5-21
+  var terms = s.match(/[+\-]?\s*\d+(\s*\*\s*\d+)*/g);
+  if (!terms) return '';
+  return terms.reduce(function (t, x) {
+    var sign = /^\s*-/.test(x) ? -1 : 1;
+    return t + sign * x.replace(/[+\-\s]/g, '').split('*').reduce(function (a, b) { return a * Number(b); }, 1);
+  }, 0);
 }
 
 /** 末五碼：抓出 5 位數字（多筆用 / 分開）；試算表把 01234 變成數字 1234 時補回 0 */
@@ -1117,6 +1141,14 @@ function pad_(n, w) { var s = String(n); while (s.length < w) s = '0' + s; retur
 function padB64_(s) { while (s.length % 4) s += '='; return s; }
 function fmtTime_(d) { return Utilities.formatDate(d, TZ, 'yyyy-MM-dd HH:mm:ss'); }
 function nowStr_() { return fmtTime_(new Date()); }
+
+/** 加了祕密鹽的雜湊：電話只有 1 億種可能，單純 SHA-256 可以被暴力還原 */
+function keyedHash_(s) {
+  var props = PropertiesService.getScriptProperties();
+  var salt = props.getProperty('HASH_SALT');
+  if (!salt) { salt = Utilities.getUuid() + Utilities.getUuid(); props.setProperty('HASH_SALT', salt); }
+  return sha256_(salt + '|' + s);
+}
 
 function sha256_(s) {
   var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(s), Utilities.Charset.UTF_8);
