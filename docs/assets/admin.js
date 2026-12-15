@@ -187,6 +187,7 @@
 
   // ============ 畫面 ============
   let body; // 會隨操作更新的區塊（搜尋框以外）
+  let doneBox = null; // ① 對帳的「✓ 已對好帳」，放在「找人」上方，搜尋時一起更新
 
   function render() {
     clear(root);
@@ -213,6 +214,8 @@
       tile('pay', '1', '對帳', count(STAGE.pay)),
       tile('hm', '2', '好賣+', count(STAGE.hm)),
       tile('ship', '3', '出貨', count(STAGE.ship))));
+    doneBox = S.view === 'pay' ? h('div', { class: 'done-box' }) : null;
+    if (doneBox) root.appendChild(doneBox);
     root.appendChild(h('div', { class: 'findall' },
       h('button', { class: 'btn' + (S.view === 'all' ? ' on' : ''), onclick: () => go('all') }, '👤 找人・看他的全部訂單')));
 
@@ -340,14 +343,18 @@
     }
   }
 
-  function more(title, rows, opt, open, emptyText) {
+  function more(title, rows, opt, open, emptyText, target) {
+    const box = target || body;
     if (!rows.length) {
-      if (emptyText) body.appendChild(h('details', { class: 'more' }, h('summary', null, title + '（0）'), h('div', { class: 'fine pad' }, emptyText)));
-      return;
+      if (!emptyText) return null;
+      const d0 = h('details', { class: 'more' }, h('summary', null, title + '（0）'), h('div', { class: 'fine pad' }, emptyText));
+      box.appendChild(d0);
+      return d0;
     }
     const d = h('details', { class: 'more', open: !!open }, h('summary', null, title + '（' + rows.length + '）'));
     rows.slice(0, 200).forEach((o) => d.appendChild(card(o, typeof opt === 'function' ? opt(o) : opt)));
-    body.appendChild(d);
+    box.appendChild(d);
+    return d;
   }
 
   const byTime = (a, b) => String(a.formTime).localeCompare(String(b.formTime));
@@ -370,14 +377,18 @@
         ['✓ 對到了', 'go big', () => act(o, { payStatus: '下單成功' }, (o.name || o.orderId) + ' 下單成功')],
         ['金額不對', 'sm', () => act(o, { payStatus: '金額有誤' }, (o.name || o.orderId) + ' 移到「要處理」')],
       ],
-    }), q ? (done.length ? '「' + q + '」已經對好帳了 ↓' : '找不到「' + q + '」') : '全部對完了！');
+    }), q ? (done.length ? '「' + q + '」已經對好帳了，在上面「✓ 已對好帳」' : '找不到「' + q + '」') : '全部對完了！');
     more('沒填後五碼', pick((o) => o.payStatus === '未匯款'), (o) => ({
       key: 'name+5', actions: [['✓ 對到了', 'go', () => act(o, { payStatus: '下單成功' }, (o.name || o.orderId) + ' 下單成功')]],
     }));
-    more('✓ 已對好帳', done, (o) => ({
-      key: 'last5', dim: true, flags: [h('span', { class: 'pill green' }, '下單成功')],
-      actions: [['改回待對帳', 'sm', () => act(o, { payStatus: '待對帳' }, (o.name || o.orderId) + ' 改回待對帳')]],
-    }), !!q && done.length > 0, '按「✓ 對到了」的人會在這裡，可以搜尋、改回待對帳');
+    if (doneBox) {
+      clear(doneBox);
+      const d = more('✓ 已對好帳', done, (o) => ({
+        key: 'last5', dim: true, flags: [h('span', { class: 'pill green' }, '下單成功')],
+        actions: [['改回待對帳', 'sm', () => act(o, { payStatus: '待對帳' }, (o.name || o.orderId) + ' 改回待對帳')]],
+      }), (!!q && done.length > 0) || S.doneOpen, '按「✓ 對到了」的人會在這裡，可以搜尋、改回待對帳', doneBox);
+      if (d) d.addEventListener('toggle', () => { S.doneOpen = d.open; });
+    }
   }
 
   // ---------- ② 好賣+ ----------
