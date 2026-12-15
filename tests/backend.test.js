@@ -532,6 +532,43 @@ test('applyLocalSources：只改回應試算表和啟用，好賣+連結和匯�
   assert.ok(done.some((d) => d.startsWith('Z：')), '不存在的代碼會說明略過');
 });
 
+test('moveProductOrders_：整批改到別團，編號和狀態跟著走，再同步不會重複', () => {
+  const S = createEnv();
+  S.gas.setup();
+  S.setSetting('GOOGLE_CLIENT_ID', S.CLIENT_ID);
+  S.gas.createDemoData();
+  S.gas.syncAll_('t', { force: false, accept: [] });
+  const F = S.gas.F;
+  const bRows = S.gas.readOrders_().rows.filter((r) => r[F.product] === 'B');
+  assert.ok(bRows.length > 0);
+  // 標一筆已對帳，確認狀態跟著走
+  const sampleId = bRows[0][F.orderId];
+  const ver = bRows[0][F.version];
+  assert.ok(S.call(S.owner, 'update', { changes: [{ orderId: sampleId, version: ver, fields: { payStatus: '下單成功' } }] }).ok);
+  // 目標團已經有訂單 → 拒絕，什麼都不改
+  assert.throws(() => S.gas.moveProductOrders_('B', 'C'), /已經有/);
+  assert.strictEqual(S.gas.readOrders_().rows.filter((r) => r[F.product] === 'B').length, bRows.length);
+
+  const n = S.gas.moveProductOrders_('B', 'F', '刺青吊飾');
+  assert.strictEqual(n, bRows.length);
+  const after = S.gas.readOrders_().rows;
+  assert.strictEqual(after.filter((r) => r[F.product] === 'B').length, 0);
+  const fRows = after.filter((r) => r[F.product] === 'F');
+  assert.strictEqual(fRows.length, bRows.length);
+  assert.ok(fRows.every((r) => /^F-\d{4}$/.test(r[F.orderId]) && r[F.productName] === '刺青吊飾'));
+  const moved = fRows.find((r) => r[F.orderId] === 'F' + sampleId.slice(1));
+  assert.strictEqual(moved[F.payStatus], '下單成功', '對帳狀態保留');
+
+  // 「產品來源」把同一張回應表改成 F 再同步：一筆都不新增、不變動
+  const src = S.master.getSheetByName('產品來源');
+  const v = src.getDataRange().getValues();
+  src.getRange(v.findIndex((r) => r[0] === 'B') + 1, 1).setValue('F');
+  const rep = S.gas.syncAll_('t', { force: false, accept: [] }).find((r) => r.product === 'F');
+  assert.ok(rep.ok, rep.message);
+  assert.strictEqual(rep.added, 0);
+  assert.strictEqual(rep.changed, 0);
+});
+
 const clearWindows = () => [...E.cache.keys()].filter((k) => /^(tokfail|lfall)_/.test(k)).forEach((k) => E.cache.delete(k));
 const withTime = (offsetMs, fn) => { const real = Date.now; Date.now = () => real() + offsetMs; try { return fn(); } finally { Date.now = real; } };
 

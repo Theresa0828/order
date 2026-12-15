@@ -1183,7 +1183,7 @@ var DEFAULT_PRODUCTS = [
   ['B', '最短的捷徑就是繞遠路吊飾'],
   ['C', '最短的捷徑就是繞遠路手環'],
   ['D', '虎爺紅色春聯'],
-  ['E', '機甲吊飾'],
+  ['E', '機甲手環'],
 ];
 
 /** 第一次使用：建立所有工作表（已存在的工作表不會被覆蓋） */
@@ -1267,6 +1267,46 @@ function applyLocalSources() {
     bumpDataVersion_();
     done.forEach(function (d) { Logger.log(d); });
     return done;
+  });
+}
+
+/**
+ * 回應試算表對錯團時使用：把 fromCode 的訂單整批改到 toCode（訂單編號 B-0012 → A-0012）。
+ * 目標團必須還沒有任何訂單；對帳、出貨狀態和備註都保留。改完要再把「產品來源」設定正確再同步。
+ */
+function moveProductOrders_(fromCode, toCode, toName) {
+  fromCode = String(fromCode).toUpperCase(); toCode = String(toCode).toUpperCase();
+  if (!/^[A-Z0-9]+$/.test(fromCode) || !/^[A-Z0-9]+$/.test(toCode) || fromCode === toCode) throw new Error('產品代碼不正確');
+  return withLock_(function () {
+    var t = readOrders_();
+    var from = [], hasTo = 0;
+    t.rows.forEach(function (r, i) {
+      if (r[F.product] === fromCode) from.push(i);
+      if (r[F.product] === toCode) hasTo++;
+    });
+    if (hasTo) throw new Error(toCode + ' 已經有 ' + hasTo + ' 筆訂單，不能合併，已停止（沒有改任何資料）');
+    if (!from.length) return 0;
+    var touched = {}, now = nowStr_(), user = Session.getEffectiveUser().getEmail();
+    from.forEach(function (i) {
+      var r = t.rows[i];
+      var newId = toCode + String(r[F.orderId]).slice(fromCode.length);
+      if (t.byId[newId] !== undefined) throw new Error('訂單編號 ' + newId + ' 已存在，已停止（沒有改任何資料）');
+    });
+    from.forEach(function (i) {
+      var r = t.rows[i];
+      r[F.orderId] = toCode + String(r[F.orderId]).slice(fromCode.length);
+      r[F.product] = toCode;
+      if (toName) r[F.productName] = toName;
+      r[F.version] = Number(r[F.version]) + 1;
+      r[F.updatedAt] = now;
+      r[F.updatedBy] = user;
+      touched[i] = 1;
+    });
+    writeOrders_(t, touched);
+    appendLog_([[now, user, '改到別團', fromCode + '-* → ' + toCode + '-*', '產品代碼', fromCode, toCode + '（' + from.length + ' 筆）']]);
+    bumpDataVersion_();
+    Logger.log(fromCode + ' 的 ' + from.length + ' 筆訂單已改到 ' + toCode);
+    return from.length;
   });
 }
 
