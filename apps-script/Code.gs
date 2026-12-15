@@ -1,0 +1,1345 @@
+/**
+ * 團購對帳出貨系統 — Google Apps Script 後端
+ *
+ * 放在「團購管理總表」試算表的 擴充功能 → Apps Script。
+ *   1. 第一次使用：執行 setup()
+ *   2. 想先用假資料測試：執行 createDemoData()
+ *   3. 自動同步（每 10 分鐘）：執行 installAutoSync()
+ *
+ * 安全設計重點：
+ *   - 每個請求都要附 Google 登入憑證（ID token），伺服器向 Google 驗證後才知道是誰。
+ *   - 消費者只拿得到「查詢Email」等於自己 Google 帳號的訂單，姓名電話會遮蔽。
+ *   - 後台只開放「管理員」工作表裡的 email。
+ *   - 所有寫入都上鎖（LockService），並用「版本」欄位防止兩個人互相覆蓋。
+ *   - 同步只會「新增」或「標記變動」，永遠不刪除訂單、不動對帳／出貨狀態。
+ */
+
+// ============================================================
+// 常數
+// ============================================================
+
+var SHEETS = {
+  SOURCES: '產品來源',
+  ORDERS: '訂單',
+  ADMINS: '管理員',
+  LOG: '修改紀錄',
+  SETTINGS: '設定',
+};
+
+// 流程：填表單＋匯款＋回報後五碼 → 團主對帳（下單成功）→ 開好賣+ → 消費者到好賣+下單 → 出貨
+var PAY_STATUS = ['未匯款', '待對帳', '下單成功', '金額有誤', '已取消', '已退款'];
+var SHIP_STATUS = ['等開好賣+', '請到好賣+下單', '已在好賣+下單', '已出貨', '缺貨'];
+
+// 「訂單」工作表的欄位（順序固定，程式會檢查標題列，避免有人插入欄位造成錯位）
+var ORDER_FIELDS = [
+  ['orderId', '訂單編號'],
+  ['product', '產品代碼'],
+  ['productName', '產品名稱'],
+  ['sourceRow', '來源列號'],
+  ['formTime', '表單時間'],
+  ['rawEmail', '表單Email'],
+  ['email', '查詢Email'],
+  ['name', '姓名'],
+  ['phone', '電話'],
+  ['variant', '款式'],
+  ['qty', '數量'],
+  ['amount', '應付金額'],
+  ['payLast5', '匯款末五碼'],
+  ['payAmount', '匯款金額'],
+  ['payTime', '匯款時間'],
+  ['expected', '應匯金額'],
+  ['payRaw', '匯款填寫原文'],
+  ['social', '社群帳號'],
+  ['notify', '通知方式'],
+  ['store', '全家門市'],
+  ['buyerNote', '消費者備註'],
+  ['payStatus', '對帳狀態'],
+  ['shipStatus', '好賣+出貨狀態'],
+  ['noteCustomer', '給消費者備註'],
+  ['noteInternal', '內部備註'],
+  ['amountCheck', '金額比對'],
+  ['changed', '內容已變動'],
+  ['sourceMissing', '來源已消失'],
+  ['importedAt', '匯入時間'],
+  ['updatedAt', '最後更新時間'],
+  ['updatedBy', '最後更新者'],
+  ['version', '版本'],
+];
+var F = {};
+var FIELD_LABEL = {};
+ORDER_FIELDS.forEach(function (f, i) { F[f[0]] = i; FIELD_LABEL[f[0]] = f[1]; });
+var NUM_FIELDS = { sourceRow: 1, qty: 1, amount: 1, payAmount: 1, expected: 1, version: 1 };
+
+// 從表單回應讀進來的欄位（同步時比對是否變動）
+var RAW_FIELDS = ['formTime', 'rawEmail', 'name', 'phone', 'variant', 'qty', 'amount', 'payLast5', 'payAmount', 'payTime',
+  'social', 'notify', 'store', 'buyerNote', 'expected', 'payRaw'];
+
+// 「產品來源」工作表：每個系統欄位對應到表單的哪個標題
+// 預設值照「飄帶吊飾訂購表單」的題目。標題很長時只要填開頭幾個字（例如「匯款金額」），
+// 多個欄位用 | 分隔。表單沒有這題就留空。
+var MAP_COLS = [
+  ['formTime', '欄:時間', '時間戳記'],
+  ['rawEmail', '欄:Email', '電子郵件地址|電子郵件'], // 兩題都有時用第一個有填的（虎爺表單有兩個 Email 欄）
+  ['name', '欄:姓名', '名字'],
+  ['phone', '欄:電話', '電話'],
+  ['variant', '欄:款式', '第 3 欄|訂購數量'],
+  ['qty', '欄:數量', '訂購數量'],       // 「2組」→ 2；選項文字（例：一組10條 450）→ 選了幾個選項
+  ['amount', '欄:總金額', '訂購數量'],  // 標題有單價（例：1組5張$150）→ 組數×單價；選項文字 → 最後的數字加總
+  ['payLast5', '欄:匯款末五碼', '匯款末五碼'],
+  ['payAmount', '欄:匯款金額', '匯款金額'], // 可以是「434」或「450+5-21=434」
+  ['payTime', '欄:匯款時間', ''],
+  ['social', '欄:社群帳號', '脆帳號/LINE'],
+  ['notify', '欄:通知方式', '【出貨通知】'],
+  ['store', '欄:取貨門市', '全家門市'],
+  ['buyerNote', '欄:消費者備註', '備註或特殊需求'],
+];
+// 匯款加減：應匯金額 = 訂購金額 + 這一格（例：+5-21 = 包材 5 元、開賣場折 21 元）
+var SOURCE_BASE_HEAD = ['產品代碼', '產品名稱', '回應試算表ID或網址', '工作表名稱', '啟用', '好賣+連結', '匯款加減'];
+var DEFAULT_ADJUST = '+5-21';
+// 這些題目不是每張表單都有：找不到就略過，不算錯誤
+var OPTIONAL_MAP = { payTime: 1, social: 1, notify: 1, store: 1, buyerNote: 1 };
+
+// 後台可以修改的欄位
+var EDITABLE = {
+  payStatus: 1, shipStatus: 1, noteCustomer: 1, noteInternal: 1, email: 1, changed: 1,
+};
+
+var TZ = 'Asia/Taipei';
+
+// ============================================================
+// 網頁入口
+// ============================================================
+
+function doGet() {
+  return ContentService.createTextOutput('團購對帳系統 API 運作中').setMimeType(ContentService.MimeType.TEXT);
+}
+
+function doPost(e) {
+  var out;
+  try {
+    var body = e && e.postData && e.postData.contents;
+    if (!body || body.length > 2000000) throw userErr_('BAD_REQUEST', '請求格式錯誤');
+    var req = JSON.parse(body);
+    out = route_(req);
+  } catch (err) {
+    if (err && err.userMessage) {
+      out = { ok: false, error: err.code, message: err.userMessage };
+    } else {
+      console.error(err && err.stack ? err.stack : err);
+      out = { ok: false, error: 'SERVER', message: '系統發生錯誤，請稍後再試' };
+    }
+  }
+  return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function route_(req) {
+  var action = String(req.action || '');
+  if (action === 'lookup') return apiLookup_(req.phone, req.last5); // 沒有 Gmail 的消費者
+  var email = verifyIdToken_(req.token);
+
+  if (action === 'myOrders') return apiMyOrders_(email);
+
+  if (!isAdmin_(email)) throw userErr_('FORBIDDEN', '此帳號沒有後台權限');
+  switch (action) {
+    case 'adminList': return apiAdminList_(email);
+    case 'sync': return apiSync_(email, req);
+    case 'update': return apiUpdate_(email, req.changes);
+    case 'log': return apiLog_(req.orderId, req.limit);
+    case 'setHaomai': return apiSetHaomai_(email, req.product, req.url);
+    default: throw userErr_('BAD_REQUEST', '未知的操作');
+  }
+}
+
+// ============================================================
+// 身分驗證
+// ============================================================
+
+function verifyIdToken_(token) {
+  token = String(token || '');
+  if (!token || token.length > 4096 || token.split('.').length !== 3) {
+    throw userErr_('AUTH', '請重新登入');
+  }
+  var clientId = getSetting_('GOOGLE_CLIENT_ID');
+  if (!clientId) throw userErr_('SETUP', '系統尚未設定 GOOGLE_CLIENT_ID');
+
+  // 先在本機解開檢查 aud / exp，明顯無效的就不必向 Google 查詢
+  var payload;
+  try {
+    var part = token.split('.')[1];
+    payload = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(padB64_(part))).getDataAsString());
+  } catch (e) {
+    throw userErr_('AUTH', '請重新登入');
+  }
+  var nowSec = Math.floor(Date.now() / 1000);
+  if (payload.aud !== clientId || !payload.exp || Number(payload.exp) < nowSec) {
+    throw userErr_('AUTH', '登入已過期，請重新登入');
+  }
+
+  var cache = CacheService.getScriptCache();
+  var key = 'tok_' + sha256_(token);
+  var hit = cache.get(key);
+  if (hit === '-') throw userErr_('AUTH', '請重新登入');
+  if (hit) return hit;
+
+  var res = UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(token), {
+    muteHttpExceptions: true,
+  });
+  if (res.getResponseCode() !== 200) {
+    cache.put(key, '-', 300);
+    throw userErr_('AUTH', '請重新登入');
+  }
+  var info = JSON.parse(res.getContentText());
+  var issOk = info.iss === 'accounts.google.com' || info.iss === 'https://accounts.google.com';
+  var verified = info.email_verified === true || info.email_verified === 'true';
+  if (info.aud !== clientId || !issOk || !verified || !info.email || Number(info.exp) < nowSec) {
+    cache.put(key, '-', 300);
+    throw userErr_('AUTH', '請重新登入');
+  }
+  var email = String(info.email).toLowerCase();
+  var ttl = Math.min(3500, Number(info.exp) - nowSec - 30);
+  if (ttl > 60) cache.put(key, email, ttl);
+  return email;
+}
+
+function isAdmin_(email) {
+  var ne = normEmail_(email);
+  return readAdmins_().some(function (a) { return a.enabled && normEmail_(a.email) === ne; });
+}
+
+function readAdmins_() {
+  var cache = CacheService.getScriptCache();
+  var hit = cache.get('admins');
+  if (hit) return JSON.parse(hit);
+  var sh = sheet_(SHEETS.ADMINS);
+  var v = sh.getDataRange().getValues().slice(1);
+  var list = v.filter(function (r) { return String(r[0]).trim(); }).map(function (r) {
+    return {
+      email: String(r[0]).trim().toLowerCase(),
+      name: String(r[1] || '').trim(),
+      enabled: !/^(否|n|no|false|0|停用)$/i.test(String(r[2]).trim()),
+    };
+  });
+  cache.put('admins', JSON.stringify(list), 60);
+  return list;
+}
+
+// ============================================================
+// 消費者查詢
+// ============================================================
+
+function apiMyOrders_(email) {
+  var ne = normEmail_(email);
+  var cache = CacheService.getScriptCache();
+  var key = 'q' + getDataVersion_() + '_' + sha256_(ne).slice(0, 32);
+  var hit = cache.get(key);
+  var orders;
+  if (hit) {
+    orders = JSON.parse(hit);
+  } else {
+    var t = readOrders_();
+    var hm = haomaiMap_();
+    orders = t.rows
+      .filter(function (r) { return r[F.orderId] && normEmail_(r[F.email]) === ne; })
+      .map(function (r) { return publicOrder_(r, hm); });
+    var s = JSON.stringify(orders);
+    if (s.length < 90000) cache.put(key, s, 600);
+  }
+  return {
+    ok: true,
+    email: email,
+    isAdmin: isAdmin_(email),
+    settings: publicSettings_(),
+    orders: orders,
+  };
+}
+
+/**
+ * 沒有 Gmail 的消費者：用下單電話＋匯款末五碼查詢。
+ * 兩個都對才回傳；同一支電話錯 5 次鎖 1 小時，全站錯太多次也會暫停，避免有人亂猜。
+ */
+function apiLookup_(phone, last5) {
+  var p = normPhone_(phone);
+  var l = toHalf_(last5).replace(/\D/g, '');
+  if (!/^09\d{8}$/.test(p) || !/^\d{5}$/.test(l)) throw userErr_('BAD_REQUEST', '請輸入 10 碼手機號碼和 5 碼匯款末五碼');
+  var cache = CacheService.getScriptCache();
+  var fk = 'lf_' + sha256_(p).slice(0, 24);
+  var fails = Number(cache.get(fk) || 0);
+  var gfails = Number(cache.get('lf_all') || 0);
+  if (fails >= 5) throw userErr_('LIMIT', '這支電話試太多次了，請 1 小時後再試，或私訊團主');
+  if (gfails >= 300) throw userErr_('LIMIT', '查詢的人太多，請稍後再試，或改用 Gmail 登入');
+
+  var key = 'p' + getDataVersion_() + '_' + sha256_(p).slice(0, 32);
+  var hit = cache.get(key);
+  var orders;
+  if (hit) {
+    orders = JSON.parse(hit);
+  } else {
+    var t = readOrders_();
+    var hm = haomaiMap_();
+    orders = t.rows
+      .filter(function (r) { return r[F.orderId] && normPhone_(r[F.phone]) === p; })
+      .map(function (r) { return publicOrder_(r, hm); });
+    var s = JSON.stringify(orders);
+    if (s.length < 90000) cache.put(key, s, 600);
+  }
+  var match = orders.some(function (o) { return String(o.payLast5).split('/').indexOf(l) >= 0; });
+  if (!match) {
+    cache.put(fk, String(fails + 1), 3600);
+    cache.put('lf_all', String(gfails + 1), 3600);
+    throw userErr_('NOT_FOUND', '電話或末五碼對不上，請確認是下單時填的（這支電話還能試 ' + (4 - fails) + ' 次）');
+  }
+  return { ok: true, phone: maskPhone_(p), settings: publicSettings_(), orders: orders };
+}
+
+function publicOrder_(r, hm) {
+  return {
+    orderId: r[F.orderId],
+    productName: r[F.productName],
+    formTime: String(r[F.formTime]).slice(0, 10),
+    variant: r[F.variant],
+    qty: r[F.qty],
+    amount: r[F.amount],
+    expected: r[F.expected], // 應匯金額（含包材、賣場折抵），讓消費者核對
+    payLast5: String(r[F.payLast5]), // 消費者自己的後五碼，讓他確認有沒有填錯
+    payStatus: r[F.payStatus],
+    shipStatus: r[F.shipStatus],
+    haomaiUrl: r[F.shipStatus] === '請到好賣+下單' ? ((hm || {})[r[F.product]] || '') : '',
+    noteCustomer: r[F.noteCustomer],
+    name: maskName_(r[F.name]),
+    phone: maskPhone_(r[F.phone]),
+    updatedAt: r[F.updatedAt],
+  };
+}
+
+function maskName_(name) {
+  var s = String(name || '').trim();
+  var chars = Array.from(s);
+  if (chars.length <= 1) return s;
+  if (chars.length === 2) return chars[0] + '○';
+  return chars[0] + chars.slice(1, -1).map(function () { return '○'; }).join('') + chars[chars.length - 1];
+}
+
+function maskPhone_(phone) {
+  var d = String(phone || '').replace(/\D/g, '');
+  if (d.length < 7) return d ? '***' : '';
+  return d.slice(0, 4) + '-***-' + d.slice(-3);
+}
+
+// ============================================================
+// 後台：列表、更新、紀錄
+// ============================================================
+
+function apiAdminList_(email) {
+  var t = readOrders_();
+  var products = [];
+  try {
+    products = readSources_().map(function (s) { return { code: s.code, name: s.name, enabled: s.enabled, haomaiUrl: s.haomaiUrl }; });
+  } catch (e) {
+    products = [];
+  }
+  var last = PropertiesService.getScriptProperties().getProperty('LAST_SYNC');
+  return {
+    ok: true,
+    user: email,
+    fields: ORDER_FIELDS.map(function (f) { return f[0]; }),
+    labels: FIELD_LABEL,
+    rows: t.rows.filter(function (r) { return r[F.orderId]; }),
+    products: products,
+    payStatus: PAY_STATUS,
+    shipStatus: SHIP_STATUS,
+    lastSync: last ? JSON.parse(last) : null,
+    settings: publicSettings_(),
+  };
+}
+
+function apiUpdate_(user, changes) {
+  if (!Array.isArray(changes) || !changes.length) throw userErr_('BAD_REQUEST', '沒有要更新的資料');
+  if (changes.length > 5000) throw userErr_('BAD_REQUEST', '一次最多更新 5000 筆');
+
+  // 先檢查所有輸入，有任何一筆不合法就整批不寫
+  var clean = changes.map(function (c) {
+    if (!c || typeof c.orderId !== 'string' || !c.fields || typeof c.fields !== 'object') {
+      throw userErr_('BAD_REQUEST', '更新資料格式錯誤');
+    }
+    var fields = {};
+    Object.keys(c.fields).forEach(function (k) {
+      if (!EDITABLE[k]) throw userErr_('BAD_REQUEST', '欄位「' + k + '」不能修改');
+      fields[k] = sanitizeField_(k, c.fields[k]);
+    });
+    return { orderId: c.orderId, version: Number(c.version), fields: fields };
+  });
+
+  return withLock_(function () {
+    var t = readOrders_();
+    var hm = haomaiMap_();
+    var now = nowStr_();
+    var touched = {};
+    var logs = [];
+    var results = [];
+    clean.forEach(function (c) {
+      var i = t.byId[c.orderId];
+      if (i === undefined) { results.push({ orderId: c.orderId, ok: false, reason: 'NOT_FOUND' }); return; }
+      var row = t.rows[i];
+      if (Number(row[F.version]) !== c.version) {
+        results.push({ orderId: c.orderId, ok: false, reason: 'CONFLICT' });
+        return;
+      }
+      var any = false;
+      Object.keys(c.fields).forEach(function (k) {
+        var nv = c.fields[k];
+        var old = String(row[F[k]]);
+        if (old !== nv) {
+          row[F[k]] = nv;
+          logs.push([now, user, '後台修改', c.orderId, FIELD_LABEL[k], old, nv]);
+          any = true;
+        }
+      });
+      // 好賣+已經開好的團：對帳完成後直接進到「請到好賣+下單」
+      if (any && c.fields.shipStatus === undefined && row[F.payStatus] === '下單成功' &&
+          row[F.shipStatus] === '等開好賣+' && hm[row[F.product]]) {
+        row[F.shipStatus] = '請到好賣+下單';
+        logs.push([now, user, '自動：好賣+已開', c.orderId, FIELD_LABEL.shipStatus, '等開好賣+', '請到好賣+下單']);
+      }
+      if (any) {
+        row[F.version] = Number(row[F.version]) + 1;
+        row[F.updatedAt] = now;
+        row[F.updatedBy] = user;
+        touched[i] = 1;
+      }
+      results.push({ orderId: c.orderId, ok: true });
+    });
+    writeOrders_(t, touched);
+    appendLog_(logs);
+    if (logs.length) bumpDataVersion_();
+    var rows = Object.keys(touched).map(function (i) { return t.rows[Number(i)]; });
+    return { ok: true, results: results, rows: rows };
+  });
+}
+
+function sanitizeField_(k, v) {
+  v = v === null || v === undefined ? '' : String(v);
+  v = v.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim();
+  switch (k) {
+    case 'payStatus':
+      if (PAY_STATUS.indexOf(v) < 0) throw userErr_('BAD_REQUEST', '對帳狀態不正確：' + v);
+      return v;
+    case 'shipStatus':
+      if (SHIP_STATUS.indexOf(v) < 0) throw userErr_('BAD_REQUEST', '出貨狀態不正確：' + v);
+      return v;
+    case 'email':
+      v = toHalf_(v).replace(/\s+/g, '').toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) throw userErr_('BAD_REQUEST', 'Email 格式不正確：' + v);
+      return v;
+    case 'changed':
+      if (v !== '') throw userErr_('BAD_REQUEST', '「內容已變動」只能清除');
+      return '';
+    default:
+      if (v.length > 500) throw userErr_('BAD_REQUEST', '備註最多 500 字');
+      return v;
+  }
+}
+
+function apiLog_(orderId, limit) {
+  limit = Math.min(Math.max(Number(limit) || 300, 1), 2000);
+  var sh = sheet_(SHEETS.LOG);
+  var last = sh.getLastRow();
+  if (last < 2) return { ok: true, entries: [] };
+  var scan = orderId ? Math.min(last - 1, 20000) : Math.min(last - 1, limit);
+  var vals = sh.getRange(last - scan + 1, 1, scan, 7).getValues();
+  var entries = vals.map(function (r) {
+    return r.map(function (x) { return x instanceof Date ? fmtTime_(x) : String(x); });
+  });
+  if (orderId) entries = entries.filter(function (r) { return r[3] === String(orderId); });
+  entries.reverse();
+  return { ok: true, entries: entries.slice(0, limit) };
+}
+
+/**
+ * 團主貼上好賣+連結：存到「產品來源」，並把這一團所有「下單成功、等開好賣+」的訂單改成「請到好賣+下單」。
+ * url 留空 = 清除連結（已經改過的訂單不會改回去）。
+ */
+function apiSetHaomai_(user, product, url) {
+  product = String(product || '').trim().toUpperCase();
+  url = toHalf_(String(url || '')).trim();
+  if (url && (!/^https:\/\/[^\s<>"']+$/.test(url) || url.length > 500)) {
+    throw userErr_('BAD_REQUEST', '好賣+連結要是 https:// 開頭的網址');
+  }
+  return withLock_(function () {
+    var sh = sheet_(SHEETS.SOURCES);
+    var v = sh.getDataRange().getValues();
+    var head = v[0].map(function (h) { return String(h).trim(); });
+    var codeCol = head.indexOf('產品代碼');
+    var urlCol = head.indexOf('好賣+連結');
+    if (urlCol < 0) throw userErr_('SETUP', '「產品來源」缺少「好賣+連結」欄位');
+    var rowNo = -1;
+    for (var i = 1; i < v.length; i++) {
+      if (String(v[i][codeCol]).trim().toUpperCase() === product) { rowNo = i + 1; break; }
+    }
+    if (rowNo < 0) throw userErr_('BAD_REQUEST', '找不到這個團');
+    var old = String(v[rowNo - 1][urlCol] || '');
+    sh.getRange(rowNo, urlCol + 1).setValue(safeCell_(url));
+
+    var now = nowStr_();
+    var logs = [[now, user, '設定好賣+連結', '', '', old, product + '：' + (url || '（清除）')]];
+    var t = readOrders_();
+    var touched = {};
+    if (url) {
+      t.rows.forEach(function (r, idx) {
+        if (r[F.product] === product && r[F.payStatus] === '下單成功' && r[F.shipStatus] === '等開好賣+') {
+          r[F.shipStatus] = '請到好賣+下單';
+          bumpRow_(r, now, user);
+          touched[idx] = 1;
+          logs.push([now, user, '好賣+已開', r[F.orderId], FIELD_LABEL.shipStatus, '等開好賣+', '請到好賣+下單']);
+        }
+      });
+    }
+    writeOrders_(t, touched);
+    appendLog_(logs);
+    bumpDataVersion_();
+    var rows = Object.keys(touched).map(function (i) { return t.rows[Number(i)]; });
+    return { ok: true, advanced: rows.length, rows: rows };
+  });
+}
+
+function haomaiMap_() {
+  var m = {};
+  try {
+    readSources_().forEach(function (s) { if (s.haomaiUrl) m[s.code] = s.haomaiUrl; });
+  } catch (e) { /* 產品來源有問題時，不影響查詢 */ }
+  return m;
+}
+
+// ============================================================
+// 同步：把表單回應匯入「訂單」
+// ============================================================
+
+function apiSync_(user, req) {
+  var accept = Array.isArray(req.accept) ? req.accept.map(String) : [];
+  var report = syncAll_(user, { force: !!req.force, accept: accept });
+  return { ok: true, report: report };
+}
+
+/** 自動同步（由觸發器呼叫） */
+function autoSync() {
+  try {
+    syncAll_('自動同步', { force: false, accept: [] });
+  } catch (e) {
+    PropertiesService.getScriptProperties().setProperty('LAST_SYNC', JSON.stringify({
+      time: nowStr_(), by: '自動同步', error: e.userMessage || String(e), report: [],
+    }));
+  }
+}
+
+function syncAll_(user, opts) {
+  return withLock_(function () {
+    var sources = readSources_().filter(function (s) { return s.enabled; });
+    var t = readOrders_();
+    var ctx = { user: user, force: !!opts.force, accept: opts.accept || [], touched: {}, logs: [], now: nowStr_() };
+    var report = sources.map(function (src) {
+      try {
+        return syncProduct_(src, t, ctx);
+      } catch (e) {
+        if (!e.userMessage) console.error(e && e.stack ? e.stack : e);
+        return { product: src.code, productName: src.name, ok: false, message: e.userMessage || ('發生錯誤：' + e) };
+      }
+    });
+
+    var wrote = Object.keys(ctx.touched).length > 0;
+    if (wrote) {
+      writeOrders_(t, ctx.touched);
+      appendLog_(ctx.logs);
+      bumpDataVersion_();
+      SpreadsheetApp.flush();
+    }
+
+    // 寫完後重新從試算表讀一次，逐一核對筆數
+    var t2 = wrote ? readOrders_() : t;
+    var counts = {};
+    t2.rows.forEach(function (r) {
+      if (!r[F.orderId] || r[F.sourceMissing] === '是') return;
+      counts[r[F.product]] = (counts[r[F.product]] || 0) + 1;
+    });
+    report.forEach(function (rep) {
+      rep.systemCount = counts[rep.product] || 0;
+      rep.verified = rep.ok && rep.systemCount === rep.sourceCount;
+    });
+
+    PropertiesService.getScriptProperties().setProperty('LAST_SYNC', JSON.stringify({
+      time: ctx.now, by: user, report: report.map(function (r) {
+        var c = {}; Object.keys(r).forEach(function (k) { if (k !== 'identity') c[k] = r[k]; }); return c;
+      }),
+    }));
+    return report;
+  });
+}
+
+function syncProduct_(src, t, ctx) {
+  var rep = {
+    product: src.code, productName: src.name, ok: false, blocked: false,
+    sourceCount: 0, systemCount: 0, added: 0, changed: 0, missing: 0, restored: 0,
+    message: '', identity: [],
+  };
+
+  var ssId = extractId_(src.ref);
+  if (!ssId) throw userErr_('CONFIG', '「' + src.name + '」還沒有填回應試算表 ID');
+  var ss;
+  try {
+    ss = SpreadsheetApp.openById(ssId);
+  } catch (e) {
+    throw userErr_('CONFIG', '打不開「' + src.name + '」的回應試算表，請確認 ID 正確，而且已共用給系統的 Google 帳號');
+  }
+  var sh = src.sheetName ? ss.getSheetByName(src.sheetName) : ss.getSheets()[0];
+  if (!sh) throw userErr_('CONFIG', '「' + src.name + '」找不到工作表「' + src.sheetName + '」');
+
+  var range = sh.getDataRange();
+  var vals = range.getValues();
+  var disp = range.getDisplayValues();
+  if (!vals.length) throw userErr_('CONFIG', '「' + src.name + '」的回應表是空的（連標題列都沒有）');
+  var header = disp[0].map(function (h) { return String(h).trim(); });
+
+  // 找出每個系統欄位對應的表單欄
+  var cols = {};
+  Object.keys(src.map).forEach(function (k) {
+    var names = String(src.map[k] || '').split('|').map(function (s) { return s.trim(); }).filter(String);
+    if (!names.length) return;
+    try {
+      cols[k] = names.map(function (n) { return findCol_(header, n, src.name); });
+    } catch (e) {
+      if (!OPTIONAL_MAP[k]) throw e;
+    }
+  });
+  if (!cols.rawEmail) throw userErr_('CONFIG', '「' + src.name + '」必須設定「欄:Email」');
+
+  // 這個產品已經匯入的訂單（以來源列號對應）
+  var existing = {};
+  var knownCount = 0;
+  t.rows.forEach(function (r, i) {
+    if (r[F.product] === src.code && r[F.orderId]) { existing[r[F.sourceRow]] = i; knownCount++; }
+  });
+
+  var plan = { adds: [], changes: [], missing: [], restored: [], identity: [] };
+  var lastSourceRow = vals.length; // 試算表列號（含標題）
+  for (var ri = 1; ri < vals.length; ri++) {
+    var rowNo = ri + 1;
+    var empty = disp[ri].every(function (x) { return String(x).trim() === ''; });
+    var idx = existing[rowNo];
+    if (empty) {
+      if (idx !== undefined && t.rows[idx][F.sourceMissing] !== '是') plan.missing.push(idx);
+      continue;
+    }
+    rep.sourceCount++;
+    var data = extractRaw_(cols, header, vals[ri], disp[ri], src.adjust);
+    if (idx === undefined) { plan.adds.push({ row: rowNo, data: data }); continue; }
+
+    var r = t.rows[idx];
+    if (r[F.sourceMissing] === '是') plan.restored.push(idx);
+    var diffs = [];
+    RAW_FIELDS.forEach(function (k) {
+      if (!cols[k] && k !== 'expected' && k !== 'payRaw') return; // 應匯金額、匯款原文是算出來的，一起比對
+      if (String(r[F[k]]) !== String(data[k])) diffs.push([k, r[F[k]], data[k]]);
+    });
+    if (!diffs.length) continue;
+    plan.changes.push({ idx: idx, diffs: diffs, data: data });
+
+    // 身分檢查：Email 變了，或時間往回跑（表單修改只會讓時間變晚）→ 很可能是有人排序或刪除了列
+    var oldE = normEmail_(r[F.rawEmail]);
+    var newE = normEmail_(data.rawEmail);
+    var timeBack = cols.formTime && r[F.formTime] && data.formTime && String(data.formTime) < String(r[F.formTime]);
+    if (oldE !== newE || timeBack) {
+      plan.identity.push({
+        orderId: r[F.orderId], row: rowNo,
+        oldEmail: r[F.rawEmail], newEmail: data.rawEmail,
+        oldTime: r[F.formTime], newTime: data.formTime,
+        oldName: r[F.name], newName: data.name,
+      });
+    }
+  }
+  Object.keys(existing).forEach(function (rowNo) {
+    if (Number(rowNo) > lastSourceRow) {
+      var i = existing[rowNo];
+      if (t.rows[i][F.sourceMissing] !== '是') plan.missing.push(i);
+    }
+  });
+
+  // ---- 安全檢查：有疑慮就整個產品都不寫入 ----
+  var problems = [];
+  var unaccepted = plan.identity.filter(function (x) { return ctx.accept.indexOf(x.orderId) < 0; });
+  if (unaccepted.length) {
+    rep.identity = unaccepted;
+    problems.push(unaccepted.length + ' 筆訂單的 Email 或時間和原本不同，可能有人排序、刪除或插入了回應表的列（' +
+      unaccepted.slice(0, 5).map(function (x) { return x.orderId; }).join('、') + (unaccepted.length > 5 ? '…' : '') + '）');
+  }
+  var changeLimit = Math.max(10, Math.ceil(knownCount * 0.05));
+  if (plan.changes.length > changeLimit && !ctx.force) {
+    problems.push('一次有 ' + plan.changes.length + ' 筆內容變動，超過安全上限 ' + changeLimit + ' 筆');
+  }
+  if (plan.missing.length && !ctx.force) {
+    problems.push(plan.missing.length + ' 筆已匯入的訂單在回應表中消失了');
+  }
+  if (problems.length) {
+    rep.blocked = true;
+    rep.canForce = !unaccepted.length;
+    rep.message = '已暫停同步這個產品，沒有寫入任何資料。' + problems.join('；') + '。';
+    rep.changed = plan.changes.length;
+    rep.missing = plan.missing.length;
+    rep.added = plan.adds.length;
+    return rep;
+  }
+
+  // ---- 套用 ----
+  var now = ctx.now;
+  var user = ctx.user;
+  var n = ORDER_FIELDS.length;
+
+  plan.adds.sort(function (a, b) { return a.row - b.row; });
+  var addedIds = [];
+  plan.adds.forEach(function (a) {
+    var id = src.code + '-' + pad_(a.row - 1, 4);
+    if (t.byId[id] !== undefined) throw userErr_('SCHEMA', '訂單編號 ' + id + ' 已存在但對應不到來源列，請聯絡維護者');
+    var row = [];
+    for (var c = 0; c < n; c++) row.push('');
+    row[F.orderId] = id;
+    row[F.product] = src.code;
+    row[F.productName] = src.name;
+    row[F.sourceRow] = a.row;
+    RAW_FIELDS.forEach(function (k) { row[F[k]] = a.data[k]; });
+    row[F.email] = a.data.rawEmail;
+    row[F.payStatus] = initialPayStatus_(a.data);
+    row[F.shipStatus] = SHIP_STATUS[0];
+    row[F.amountCheck] = checkOf_(a.data);
+    row[F.importedAt] = now;
+    row[F.updatedAt] = now;
+    row[F.updatedBy] = user;
+    row[F.version] = 1;
+    t.rows.push(row);
+    var i = t.rows.length - 1;
+    t.byId[id] = i;
+    ctx.touched[i] = 1;
+    addedIds.push(id);
+  });
+  if (addedIds.length) {
+    ctx.logs.push([now, user, '同步新增', '', '', '',
+      src.name + ' 新增 ' + addedIds.length + ' 筆（' + addedIds[0] + (addedIds.length > 1 ? ' ～ ' + addedIds[addedIds.length - 1] : '') + '）']);
+  }
+
+  plan.changes.forEach(function (ch) {
+    var r = t.rows[ch.idx];
+    var oldRawNorm = normEmail_(r[F.rawEmail]);
+    ch.diffs.forEach(function (d) {
+      ctx.logs.push([now, user, '同步：表單內容變動', r[F.orderId], FIELD_LABEL[d[0]], String(d[1]), String(d[2])]);
+      r[F[d[0]]] = d[2];
+    });
+    // 查詢Email 若沒被後台改過，就跟著表單更新
+    if (normEmail_(r[F.email]) === oldRawNorm && normEmail_(r[F.rawEmail]) !== oldRawNorm) {
+      ctx.logs.push([now, user, '同步：表單內容變動', r[F.orderId], FIELD_LABEL.email, r[F.email], r[F.rawEmail]]);
+      r[F.email] = r[F.rawEmail];
+    }
+    r[F.amountCheck] = checkOf_({ expected: r[F.expected], amount: r[F.amount], payAmount: r[F.payAmount] });
+    r[F.changed] = '是';
+    bumpRow_(r, now, user);
+    ctx.touched[ch.idx] = 1;
+  });
+
+  plan.missing.forEach(function (i) {
+    var r = t.rows[i];
+    r[F.sourceMissing] = '是';
+    r[F.changed] = '是';
+    ctx.logs.push([now, user, '同步：來源已消失', r[F.orderId], FIELD_LABEL.sourceMissing, '', '是']);
+    bumpRow_(r, now, user);
+    ctx.touched[i] = 1;
+  });
+
+  plan.restored.forEach(function (i) {
+    var r = t.rows[i];
+    r[F.sourceMissing] = '';
+    ctx.logs.push([now, user, '同步：來源恢復', r[F.orderId], FIELD_LABEL.sourceMissing, '是', '']);
+    bumpRow_(r, now, user);
+    ctx.touched[i] = 1;
+  });
+
+  rep.ok = true;
+  rep.added = plan.adds.length;
+  rep.changed = plan.changes.length;
+  rep.missing = plan.missing.length;
+  rep.restored = plan.restored.length;
+  rep.identity = [];
+  return rep;
+}
+
+/** 找表單欄位：先找完全一樣的標題，找不到再找「開頭一樣」且只有一個的標題 */
+function findCol_(header, n, srcName) {
+  var idx = header.indexOf(n);
+  if (idx >= 0) return idx;
+  var squash = function (x) { return String(x).replace(/\s+/g, ''); };
+  var want = squash(n);
+  var hits = [];
+  header.forEach(function (h, i) { if (want && squash(h).indexOf(want) === 0) hits.push(i); });
+  if (hits.length === 1) return hits[0];
+  if (hits.length > 1) throw userErr_('CONFIG', '「' + srcName + '」有 ' + hits.length + ' 個欄位都是「' + n + '」開頭，請在「產品來源」多打幾個字');
+  throw userErr_('CONFIG', '「' + srcName + '」的回應表找不到欄位「' + n + '」，請到「產品來源」更新欄位標題');
+}
+
+function bumpRow_(r, now, user) {
+  r[F.version] = Number(r[F.version] || 0) + 1;
+  r[F.updatedAt] = now;
+  r[F.updatedBy] = user;
+}
+
+function extractRaw_(cols, header, vals, disp, adjust) {
+  var d = {};
+  var raw = {};
+  RAW_FIELDS.forEach(function (k) {
+    var idxs = cols[k];
+    if (!idxs) { d[k] = ''; return; }
+    if (k === 'formTime') {
+      var v = vals[idxs[0]];
+      d[k] = v instanceof Date && !isNaN(v.getTime()) ? fmtTime_(v) : parseFormTime_(disp[idxs[0]]);
+      return;
+    }
+    var parts = idxs.map(function (c) {
+      return { h: header[c], v: toHalf_(String(disp[c])).trim(), n: typeof vals[c] === 'number', priced: (cols.amount || []).indexOf(c) >= 0 };
+    }).filter(function (p) { return p.v !== ''; });
+    raw[k] = parts.map(function (p) { return p.v; }).join(' ');
+    switch (k) {
+      case 'qty':
+        d[k] = parts.length ? parts.reduce(function (t, p) { return t + qtyOf_(p.v, unitPrice_(p.h)); }, 0) : '';
+        break;
+      case 'amount':
+        d[k] = parts.length ? parts.reduce(function (t, p) {
+          var unit = unitPrice_(p.h);
+          if (unit) return t + qtyOf_(p.v, unit) * unit; // 例：標題「訂購數量（1組5張$150）」、填「2組」→ 300
+          return t + (isPlainNum_(p.v) ? parseNum_(p.v) : splitOpts_(p.v).reduce(function (s2, o) { return s2 + lastNum_(o); }, 0));
+        }, 0) : '';
+        break;
+      case 'payAmount':
+        d[k] = parts.length ? parsePay_(raw[k]) : '';
+        break;
+      case 'variant':
+        d[k] = parts.map(function (p) {
+          if (unitPrice_(p.h)) return ''; // 「填組數」的題目是數量，不是款式
+          if (isPlainNum_(p.v)) return p.v === '0' ? '' : p.h + '：' + p.v; // 每個款式一題填數量
+          return p.priced ? splitOpts_(p.v).map(stripPrice_).join('、') : p.v; // 有價格的選項才拿掉價格
+        }).filter(String).join('・');
+        break;
+      case 'rawEmail':
+        d[k] = parts.length ? parts[0].v.replace(/\s+/g, '').toLowerCase() : '';
+        break;
+      case 'phone':
+        d[k] = normPhone_(parts.map(function (p) { return p.v; }).join(''));
+        break;
+      case 'payLast5':
+        d[k] = parts.length ? parseLast5_(parts[0].v, parts[0].n) : '';
+        break;
+      case 'buyerNote':
+        d[k] = raw[k].slice(0, 500);
+        break;
+      default:
+        d[k] = raw[k];
+    }
+  });
+  // 應匯金額 = 訂購金額 + 匯款加減
+  d.expected = d.amount === '' ? '' : d.amount + (adjust || 0);
+  // 消費者填得不標準時，保留原文給團主看
+  var notes = [];
+  if (raw.payAmount && !/^\d+$/.test(raw.payAmount)) notes.push('匯款金額填「' + raw.payAmount + '」');
+  if (raw.payLast5 && !/^\d{1,5}$/.test(raw.payLast5)) notes.push('末五碼填「' + raw.payLast5 + '」');
+  d.payRaw = notes.join('；').slice(0, 300);
+  return d;
+}
+
+/** 題目標題裡寫的單價，例：「訂購數量（1組5張$150）請填組數」→ 150 */
+function unitPrice_(h) { var m = toHalf_(h).replace(/,/g, '').match(/\$\s*(\d+)/); return m ? Number(m[1]) : 0; }
+/** 「2」「2組」「1組5張」（標題有單價時取第一個數字）→ 組數；選項文字 → 選了幾個 */
+function qtyOf_(v, unit) {
+  if (isPlainNum_(v)) return parseNum_(v);
+  if (unit || /^\d+\s*(組|個|張|條|份|套|盒|包)\s*$/.test(v)) { var m = String(v).match(/\d+/); return m ? Number(m[0]) : 0; }
+  return splitOpts_(v).length;
+}
+
+function isPlainNum_(v) { return /^\$?\s*\d+(\.\d+)?\s*元?$/.test(String(v).replace(/,/g, '')); }
+/** Google 表單核取方塊的多個答案用「, 」分隔 */
+function splitOpts_(v) { return String(v).split(/,\s+/).map(function (x) { return x.trim(); }).filter(String); }
+function lastNum_(o) { var m = String(o).replace(/,/g, '').match(/(\d+)(?!.*\d)/); return m ? Number(m[1]) : 0; }
+function stripPrice_(o) { var x = String(o).replace(/\s*\$?\s*\d+\s*元?\s*$/, '').trim(); return x || String(o); }
+
+/** 「450+5-21=434」→ 434；「434+900,共匯款兩次」→ 1334；「$450」→ 450 */
+function parsePay_(s) {
+  s = toHalf_(s).replace(/[,，]/g, '');
+  if (s.indexOf('=') >= 0) s = s.slice(s.lastIndexOf('=') + 1);
+  s = s.replace(/[（(][^）)]*[）)]/g, ' '); // 括號裡是說明文字，例：305(忘記扣21元)
+  var m = s.replace(/[^\d+\-]/g, ' ').match(/[+\-]?\s*\d+/g);
+  if (!m) return '';
+  return m.reduce(function (t, x) { return t + Number(x.replace(/\s+/g, '')); }, 0);
+}
+
+/** 末五碼：抓出 5 位數字（多筆用 / 分開）；試算表把 01234 變成數字 1234 時補回 0 */
+function parseLast5_(v, isNum) {
+  var s = toHalf_(v).replace(/\s+/g, '');
+  if (isNum && /^\d{1,5}$/.test(s)) return pad_(s, 5);
+  var runs = s.match(/\d+/g) || [];
+  var five = runs.filter(function (x) { return x.length === 5; });
+  if (five.length) return five.filter(function (x, i) { return five.indexOf(x) === i; }).join('/');
+  if (/^\d{1,4}$/.test(s)) return pad_(s, 5);
+  return s.slice(0, 40);
+}
+
+/** 試算表顯示的「2026/12/13 上午 10:01:00」→ 2026-12-13 10:01:00（用來比對時間先後） */
+function parseFormTime_(s) {
+  s = String(s || '').trim();
+  var m = s.match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})\s*(上午|下午)?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+  if (!m) return s;
+  var h = Number(m[5]);
+  if (m[4] === '下午' && h < 12) h += 12;
+  if (m[4] === '上午' && h === 12) h = 0;
+  return m[1] + '-' + pad_(m[2], 2) + '-' + pad_(m[3], 2) + ' ' + pad_(h, 2) + ':' + m[6] + ':' + (m[7] || '00');
+}
+
+function initialPayStatus_(d) {
+  var hasPay = String(d.payLast5 || '') !== '' || (d.payAmount !== '' && d.payAmount !== undefined);
+  // 金額對不上也先是「待對帳」：消費者自己算的數字常有誤，團主看過銀行入帳再決定（後台會標出對不上的）
+  return hasPay ? '待對帳' : '未匯款';
+}
+
+function checkOf_(d) {
+  return amountCheck_(d.expected !== '' && d.expected !== undefined ? d.expected : d.amount, d.payAmount);
+}
+
+function amountCheck_(amount, payAmount) {
+  if (payAmount === '' || payAmount === null || payAmount === undefined) return '未填';
+  if (amount === '' || amount === null || amount === undefined) return '無應付金額';
+  var diff = Number(payAmount) - Number(amount);
+  if (diff === 0) return '相符';
+  return '不符（' + (diff > 0 ? '多 ' : '少 ') + Math.abs(diff) + '）';
+}
+
+// ============================================================
+// 讀寫「訂單」工作表
+// ============================================================
+
+function readOrders_() {
+  var sh = sheet_(SHEETS.ORDERS);
+  var n = ORDER_FIELDS.length;
+  var header = sh.getRange(1, 1, 1, n).getValues()[0];
+  ORDER_FIELDS.forEach(function (f, i) {
+    if (String(header[i]).trim() !== f[1]) {
+      throw userErr_('SCHEMA', '「訂單」工作表的欄位被改動了（第 ' + (i + 1) + ' 欄應該是「' + f[1] + '」），為避免資料錯亂已停止。');
+    }
+  });
+  var last = sh.getLastRow();
+  var rows = last > 1 ? sh.getRange(2, 1, last - 1, n).getValues() : [];
+  var byId = {};
+  rows.forEach(function (r, i) {
+    for (var c = 0; c < n; c++) {
+      var k = ORDER_FIELDS[c][0];
+      var v = r[c];
+      if (NUM_FIELDS[k]) r[c] = (v === '' || v === null) ? '' : Number(v);
+      else r[c] = v instanceof Date ? fmtTime_(v) : String(v === null ? '' : v);
+    }
+    var id = r[F.orderId];
+    if (id) {
+      if (byId[id] !== undefined) throw userErr_('SCHEMA', '「訂單」工作表中訂單編號重複：' + id);
+      byId[id] = i;
+    }
+  });
+  return { sh: sh, rows: rows, byId: byId };
+}
+
+function writeOrders_(t, touched) {
+  var idx = Object.keys(touched).map(Number).sort(function (a, b) { return a - b; });
+  if (!idx.length) return;
+  var lo = idx[0], hi = idx[idx.length - 1];
+  var block = t.rows.slice(lo, hi + 1).map(safeRow_);
+  ensureRows_(t.sh, hi + 2);
+  t.sh.getRange(lo + 2, 1, block.length, ORDER_FIELDS.length).setValues(block);
+}
+
+function appendLog_(entries) {
+  if (!entries.length) return;
+  var sh = sheet_(SHEETS.LOG);
+  var start = sh.getLastRow() + 1;
+  ensureRows_(sh, start + entries.length - 1);
+  sh.getRange(start, 1, entries.length, 7).setValues(entries.map(safeRow_));
+}
+
+function ensureRows_(sh, lastNeeded) {
+  var max = sh.getMaxRows();
+  if (lastNeeded > max) sh.insertRowsAfter(max, lastNeeded - max + 100);
+}
+
+// 所有文字前面加 '，試算表就一定當成純文字（保留電話開頭的 0，也防止公式注入）
+function safeRow_(r) { return r.map(safeCell_); }
+function safeCell_(v) {
+  if (typeof v === 'number') return v;
+  if (v === null || v === undefined) return '';
+  v = String(v);
+  return v === '' ? '' : "'" + v;
+}
+
+// ============================================================
+// 設定、產品來源
+// ============================================================
+
+function readSources_() {
+  var sh = sheet_(SHEETS.SOURCES);
+  var v = sh.getDataRange().getValues();
+  if (!v.length) throw userErr_('SETUP', '「產品來源」工作表是空的');
+  var head = v[0].map(function (h) { return String(h).trim(); });
+  var col = {};
+  head.forEach(function (h, i) { col[h] = i; });
+  SOURCE_BASE_HEAD.forEach(function (h) {
+    if (col[h] === undefined) throw userErr_('SETUP', '「產品來源」缺少欄位「' + h + '」');
+  });
+  var seen = {};
+  return v.slice(1).filter(function (r) { return String(r[col['產品代碼']]).trim(); }).map(function (r) {
+    var code = String(r[col['產品代碼']]).trim().toUpperCase();
+    if (!/^[A-Z0-9]{1,6}$/.test(code)) throw userErr_('SETUP', '產品代碼只能用英文或數字（1～6 字）：' + code);
+    if (seen[code]) throw userErr_('SETUP', '產品代碼重複：' + code);
+    seen[code] = 1;
+    var map = {};
+    MAP_COLS.forEach(function (m) {
+      map[m[0]] = col[m[1]] === undefined ? '' : String(r[col[m[1]]] || '').trim();
+    });
+    return {
+      code: code,
+      name: String(r[col['產品名稱']]).trim() || code,
+      ref: String(r[col['回應試算表ID或網址']]).trim(),
+      sheetName: String(r[col['工作表名稱']]).trim(),
+      enabled: !/^(否|n|no|false|0|停用)$/i.test(String(r[col['啟用']]).trim()),
+      haomaiUrl: String(r[col['好賣+連結']] || '').trim(),
+      adjust: parseAdjust_(r[col['匯款加減']]),
+      map: map,
+    };
+  });
+}
+
+/** 「+5-21」→ -16；空白 → 0 */
+function parseAdjust_(v) {
+  var s = toHalf_(String(v === null || v === undefined ? '' : v)).replace(/\s+/g, '');
+  if (!s) return 0;
+  if (!/^[+\-]?\d+([+\-]\d+)*$/.test(s)) throw userErr_('SETUP', '「產品來源」的匯款加減要像 +5-21 這樣填：' + s);
+  return (s.match(/[+\-]?\d+/g) || []).reduce(function (t, x) { return t + Number(x); }, 0);
+}
+
+function readSettings_() {
+  var cache = CacheService.getScriptCache();
+  var hit = cache.get('settings');
+  if (hit) return JSON.parse(hit);
+  var v = sheet_(SHEETS.SETTINGS).getDataRange().getValues().slice(1);
+  var s = {};
+  v.forEach(function (r) { var k = String(r[0]).trim(); if (k) s[k] = String(r[1] === null ? '' : r[1]).trim(); });
+  cache.put('settings', JSON.stringify(s), 120);
+  return s;
+}
+
+function getSetting_(k) { return readSettings_()[k] || ''; }
+
+function publicSettings_() {
+  var s = readSettings_();
+  return { title: s['系統名稱'] || '團購訂單查詢', notice: s['公告'] || '', contact: s['聯絡方式'] || '' };
+}
+
+function getDataVersion_() {
+  return PropertiesService.getScriptProperties().getProperty('DATA_VERSION') || '0';
+}
+function bumpDataVersion_() {
+  PropertiesService.getScriptProperties().setProperty('DATA_VERSION', String(Date.now()));
+}
+
+// ============================================================
+// 工具
+// ============================================================
+
+function ss_() {
+  var id = PropertiesService.getScriptProperties().getProperty('SS_ID');
+  return id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
+}
+
+function sheet_(name) {
+  var sh = ss_().getSheetByName(name);
+  if (!sh) throw userErr_('SETUP', '找不到工作表「' + name + '」，請先執行 setup()');
+  return sh;
+}
+
+function withLock_(fn) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw userErr_('BUSY', '系統正在處理其他操作，請稍後再試');
+  try {
+    return fn();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function userErr_(code, msg) {
+  var e = new Error(msg);
+  e.code = code;
+  e.userMessage = msg;
+  return e;
+}
+
+/** 全形英數轉半形 */
+function toHalf_(s) {
+  return String(s || '')
+    .replace(/[！-～]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); })
+    .replace(/　/g, ' ');
+}
+
+/** Email 比對用：小寫、Gmail 忽略點和 + 後綴 */
+function normEmail_(e) {
+  e = toHalf_(e).replace(/\s+/g, '').toLowerCase();
+  var m = e.match(/^([^@]+)@(gmail\.com|googlemail\.com)$/);
+  if (m) return m[1].split('+')[0].replace(/\./g, '') + '@gmail.com';
+  return e;
+}
+
+function normPhone_(p) {
+  var d = toHalf_(p).replace(/\D/g, '');
+  if (d.indexOf('886') === 0 && d.length === 12) d = '0' + d.slice(3);
+  if (d.length === 9 && d.charAt(0) === '9') d = '0' + d;
+  return d;
+}
+
+function parseNum_(s) {
+  s = toHalf_(s).replace(/[,，\s]/g, '');
+  var m = s.match(/-?\d+(\.\d+)?/);
+  return m ? Number(m[0]) : '';
+}
+
+function extractId_(ref) {
+  ref = String(ref || '').trim();
+  if (!ref) return '';
+  var m = ref.match(/\/d\/([a-zA-Z0-9_-]{20,})/);
+  if (m) return m[1];
+  return /^[a-zA-Z0-9_-]{20,}$/.test(ref) ? ref : '';
+}
+
+function pad_(n, w) { var s = String(n); while (s.length < w) s = '0' + s; return s; }
+function padB64_(s) { while (s.length % 4) s += '='; return s; }
+function fmtTime_(d) { return Utilities.formatDate(d, TZ, 'yyyy-MM-dd HH:mm:ss'); }
+function nowStr_() { return fmtTime_(new Date()); }
+
+function sha256_(s) {
+  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(s), Utilities.Charset.UTF_8);
+  return bytes.map(function (b) { var v = (b + 256) % 256; return (v < 16 ? '0' : '') + v.toString(16); }).join('');
+}
+
+// ============================================================
+// 安裝與維護（在 Apps Script 編輯器中手動執行）
+// ============================================================
+
+var DEFAULT_PRODUCTS = [
+  ['A', '刺青吊飾'],
+  ['B', '最短的捷徑就是繞遠路吊飾'],
+  ['C', '最短的捷徑就是繞遠路手環'],
+  ['D', '虎爺紅色春聯'],
+  ['E', '機甲吊飾'],
+];
+
+/** 第一次使用：建立所有工作表（已存在的工作表不會被覆蓋） */
+function setup() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) throw new Error('請從「團購管理總表」試算表的 擴充功能 → Apps Script 開啟後再執行 setup');
+  PropertiesService.getScriptProperties().setProperty('SS_ID', ss.getId());
+  var owner = Session.getEffectiveUser().getEmail();
+
+  ensureSheet_(ss, SHEETS.SETTINGS, ['項目', '內容', '說明'], [
+    ['GOOGLE_CLIENT_ID', '', '在 Google Cloud 建立的 OAuth 用戶端 ID（見部署教學）'],
+    ['系統名稱', '一滴成島', '顯示在網頁標題'],
+    ['公告', '', '顯示在消費者查詢頁最上方，例如出貨時間'],
+    ['聯絡方式', '', '消費者查不到訂單時顯示，例如 LINE 官方帳號 ID'],
+  ]);
+  ensureSheet_(ss, SHEETS.ADMINS, ['Email', '名稱', '啟用'], [[owner, '團購主', '是']]);
+  ensureSheet_(ss, SHEETS.SOURCES, SOURCE_BASE_HEAD.concat(MAP_COLS.map(function (m) { return m[1]; })),
+    // 真實的團名和回應試算表放在 Sources.local.gs（不會上傳 GitHub）；沒有就用預設名稱
+    (typeof LOCAL_SOURCES !== 'undefined' && LOCAL_SOURCES.length ? LOCAL_SOURCES : DEFAULT_PRODUCTS).map(function (p) {
+      return [p[0], p[1], p[2] || '', '', '是', '', DEFAULT_ADJUST].concat(MAP_COLS.map(function (m) { return m[2]; }));
+    }));
+  var orders = ensureSheet_(ss, SHEETS.ORDERS, ORDER_FIELDS.map(function (f) { return f[1]; }), []);
+  var log = ensureSheet_(ss, SHEETS.LOG, ['時間', '操作者', '動作', '訂單編號', '欄位', '舊值', '新值'], []);
+
+  [orders, log].forEach(function (sh) {
+    if (!sh.getProtections(SpreadsheetApp.ProtectionType.SHEET).length) {
+      sh.protect().setDescription('請從後台網頁修改，不要直接編輯').setWarningOnly(true);
+    }
+  });
+
+  ['工作表1', 'Sheet1'].forEach(function (n) {
+    var s = ss.getSheetByName(n);
+    if (s && s.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(s);
+  });
+
+  readOrders_(); // 檢查「訂單」欄位正確
+  Logger.log('setup 完成。管理員：' + owner);
+}
+
+function ensureSheet_(ss, name, header, rows) {
+  var sh = ss.getSheetByName(name);
+  if (sh) return sh;
+  sh = ss.insertSheet(name);
+  var data = [header].concat(rows);
+  sh.getRange(1, 1, data.length, header.length).setValues(data.map(safeRow_));
+  sh.setFrozenRows(1);
+  sh.getRange(1, 1, 1, header.length).setFontWeight('bold').setBackground('#eef2f7');
+  return sh;
+}
+
+/** 開啟自動同步（每 10 分鐘） */
+function installAutoSync() {
+  removeAutoSync();
+  ScriptApp.newTrigger('autoSync').timeBased().everyMinutes(10).create();
+  Logger.log('已開啟每 10 分鐘自動同步');
+}
+
+function removeAutoSync() {
+  ScriptApp.getProjectTriggers().forEach(function (tr) {
+    if (tr.getHandlerFunction() === 'autoSync') ScriptApp.deleteTrigger(tr);
+  });
+}
+
+/** 手動同步一次（在編輯器中執行，結果看「執行記錄」） */
+function syncNow() {
+  var report = syncAll_(Session.getEffectiveUser().getEmail(), { force: false, accept: [] });
+  report.forEach(function (r) {
+    Logger.log(r.productName + '：' + (r.ok ? '完成' : '未完成') + '｜表單 ' + r.sourceCount + ' 筆，系統 ' + r.systemCount +
+      ' 筆，新增 ' + r.added + '，變動 ' + r.changed + (r.verified ? '｜筆數一致' : '｜筆數不一致或未同步') + (r.message ? '｜' + r.message : ''));
+  });
+}
+
+// ============================================================
+// 測試資料
+// ============================================================
+
+// 測試回應表的標題，和真實的「飄帶吊飾訂購表單」一樣（含長標題、空白的「分數」欄）
+var DEMO_HEAD = [
+  '時間戳記', '電子郵件地址', '分數', '第 3 欄', '訂購數量', '名字', '脆帳號/LINE', '電話',
+  '匯款金額：\n**訂購金額+5(包材費)-21(開賣場)=實際轉帳金額**',
+  '匯款末五碼： (匯款後請再次通知小編~以便確認收件資訊)*',
+  '【出貨通知】\n**請務必幫小編填寫正確~~以便訂單確認及出貨通知**',
+  '全家門市及門市店號', '備註或特殊需求',
+];
+// 「虎爺紅色春聯」表單：兩個 Email 欄、組數用填的、單價寫在標題、沒有門市和備註
+var DEMO_HEAD_TIGER = [
+  '時間戳記', '電子郵件地址', '電子郵件', '第 3 欄', '訂購數量（1組5張$150）\n請填組數', '名字', '脆帳號/LINE', '電話',
+  '匯款金額\n**訂購金額+5(包材費)-21(開賣場)=實際轉帳金額**',
+  '匯款末五碼： (匯款後請再次通知小編~以便確認收件資訊)**',
+  '【出貨通知】\n**請務必幫小編填寫正確~~以便訂單確認及出貨通知**',
+];
+var DEMO = {
+  A: { item: '刺青吊飾', opts: [['一組10條', 450], ['一組20條', 900], ['一組30條', 1350]] },
+  B: { item: '繞遠路吊飾', opts: [['單個', 220], ['三個', 600]] },
+  C: { item: '繞遠路手環', opts: [['S', 350], ['M', 350], ['L', 380]] },
+  D: { item: '虎爺紅色春聯', unit: 150 },
+  E: { item: '機甲吊飾', opts: [['銀色', 250], ['黑色', 250], ['金色', 280]] },
+};
+
+/**
+ * 產生 5 張假的表單回應試算表（每張 500 筆，格式和真實表單一樣），並填入「產品來源」。
+ * 只會填「回應試算表ID」還是空白的產品，不會動到已設定好的真實來源。
+ * 你自己的 email 會出現在幾筆訂單裡，方便測試消費者查詢頁。
+ */
+function createDemoData() {
+  var perProduct = 500;
+  var owner = Session.getEffectiveUser().getEmail();
+  var sh = sheet_(SHEETS.SOURCES);
+  var v = sh.getDataRange().getValues();
+  var head = v[0].map(function (h) { return String(h).trim(); });
+  var refCol = head.indexOf('回應試算表ID或網址');
+  var props = PropertiesService.getScriptProperties();
+  var demoIds = JSON.parse(props.getProperty('DEMO_IDS') || '[]');
+  var sources = readSources_();
+  var made = 0;
+
+  sources.forEach(function (src, si) {
+    if (src.ref) return;
+    var conf = DEMO[src.code] || { item: src.name, opts: [['標準款', 200]] };
+    var file = SpreadsheetApp.create('【測試】' + src.name + ' 表單回應');
+    var rs = file.getSheets()[0];
+    var rows = [];
+    var base = new Date();
+    base.setDate(base.getDate() - 14);
+    var head = conf.unit ? DEMO_HEAD_TIGER : DEMO_HEAD;
+    for (var i = 0; i < perProduct; i++) {
+      var d = conf.unit ? fakeTigerOrder_(conf, i, src.code, src.adjust) : fakeOrder_(conf, i, src.code, src.adjust);
+      if ((src.code === 'A' && i === 2) || (src.code === 'B' && i === 9) || (src.code === 'C' && i === 19)) d[conf.unit ? 2 : 1] = owner;
+      d[0] = new Date(base.getTime() + i * 37 * 60000 + si * 1000);
+      rows.push(d.map(function (x) { return x instanceof Date || typeof x === 'number' ? x : safeCell_(x); }));
+    }
+    rs.getRange(1, 1, 1, head.length).setValues([head]);
+    rs.getRange(2, 1, rows.length, head.length).setValues(rows);
+    sh.getRange(si + 2, refCol + 1).setValue(file.getId());
+    demoIds.push(file.getId());
+    made++;
+  });
+  props.setProperty('DEMO_IDS', JSON.stringify(demoIds));
+  Logger.log('已建立 ' + made + ' 張測試回應表。接著在後台按「更新訂單」，或執行 syncNow()');
+}
+
+/** 一列假的表單回應（照 DEMO_HEAD 的順序），包含消費者常見的各種填法 */
+function fakeOrder_(conf, i, code, adjust) {
+  var sur = '陳林黃張李王吳劉蔡楊許鄭謝洪郭邱曾廖賴徐周葉蘇莊呂江何蕭羅高';
+  var giv = '怡君雅婷家豪志明淑芬冠宇宜蓁承恩佳穎俊傑詩涵柏翰欣怡宗翰雅雯彥廷思妤';
+  var r = function (n) { return Math.floor(Math.random() * n); };
+  var name = sur.charAt(r(sur.length)) + giv.charAt(r(giv.length)) + giv.charAt(r(giv.length));
+  var domains = ['gmail.com', 'gmail.com', 'gmail.com', 'yahoo.com.tw', 'hotmail.com', 'icloud.com'];
+  var email = 'test' + code.toLowerCase() + pad_(i + 1, 4) + '@' + domains[r(domains.length)];
+  var picks = [conf.opts[r(conf.opts.length)]];
+  if (Math.random() < 0.04 && conf.opts.length > 1) picks = conf.opts.slice(0, 2); // 複選
+  var amount = picks.reduce(function (t, o) { return t + o[1]; }, 0);
+  var expected = amount + (adjust || 0);
+  var opt = picks.map(function (o, k) { return o[0] + ' ' + (k % 2 ? '$' : '') + o[1]; }).join(', ');
+  var paid = Math.random() < 0.95;
+  var x = Math.random();
+  var pay = !paid ? '' : x < 0.7 ? String(expected) : x < 0.85 ? amount + '+5-21=' + expected : x < 0.93 ? String(amount + 5) : '$' + expected;
+  var l5 = pad_(r(100000), 5);
+  var last5 = !paid ? '' : Math.random() < 0.95 ? l5 : '末五碼：' + l5;
+  return [
+    '', email, '', conf.item, opt, name, 'user_' + code.toLowerCase() + (i + 1), '09' + pad_(r(100000000), 8),
+    pay, last5, Math.random() < 0.75 ? 'Threads' : 'LINE',
+    '全家' + ['中山', '信義', '板橋文化', '台中公益', '高雄民族'][r(5)] + '店 ' + pad_(r(1000000), 6),
+    Math.random() < 0.15 ? '想跟朋友一起寄' : '',
+  ];
+}
+
+/** 一列假的「虎爺」格式回應：組數用填的（1、2組、1組5張） */
+function fakeTigerOrder_(conf, i, code, adjust) {
+  var base = fakeOrder_({ item: conf.item, opts: [['x', 0]] }, i, code, adjust);
+  var r = function (n) { return Math.floor(Math.random() * n); };
+  var n = 1 + r(3);
+  var expected = n * conf.unit + (adjust || 0);
+  var x = Math.random();
+  var paid = base[9] !== '';
+  var pay = !paid ? '' : x < 0.75 ? String(expected) : x < 0.88 ? conf.unit + '*' + n + '+5-21=' + expected : x < 0.94 ? String(expected + 5) : expected + 21 + '(忘記扣21元)';
+  return [
+    '', Math.random() < 0.2 ? base[1] : '', base[1], conf.item, ['' + n, n + '組', n + '組5張'][r(3)], base[5], base[6], base[7],
+    pay, base[9], base[10],
+  ];
+}
+
+/**
+ * 測試完要換成真實資料時執行：清空「訂單」與「修改紀錄」，並清掉「產品來源」裡的測試 ID。
+ * 只有在所有產品來源都是 createDemoData 建立的測試表時才會執行，避免誤刪真實訂單。
+ */
+function clearTestData() {
+  var props = PropertiesService.getScriptProperties();
+  var demoIds = JSON.parse(props.getProperty('DEMO_IDS') || '[]');
+  var sources = readSources_();
+  var real = sources.filter(function (s) { return s.ref && demoIds.indexOf(extractId_(s.ref)) < 0; });
+  if (real.length) {
+    throw new Error('「產品來源」中有非測試的回應表（' + real.map(function (s) { return s.name; }).join('、') + '），為避免刪除真實訂單，已停止。');
+  }
+  withLock_(function () {
+    var o = sheet_(SHEETS.ORDERS);
+    if (o.getLastRow() > 1) o.getRange(2, 1, o.getLastRow() - 1, o.getLastColumn()).clearContent();
+    var l = sheet_(SHEETS.LOG);
+    if (l.getLastRow() > 1) l.getRange(2, 1, l.getLastRow() - 1, l.getLastColumn()).clearContent();
+    var sh = sheet_(SHEETS.SOURCES);
+    var v = sh.getDataRange().getValues();
+    var refCol = v[0].map(function (h) { return String(h).trim(); }).indexOf('回應試算表ID或網址');
+    for (var i = 1; i < v.length; i++) {
+      if (demoIds.indexOf(extractId_(v[i][refCol])) >= 0) sh.getRange(i + 1, refCol + 1).setValue('');
+    }
+    props.deleteProperty('LAST_SYNC');
+    bumpDataVersion_();
+  });
+  Logger.log('測試資料已清除。雲端硬碟中的【測試】回應表可以手動刪除。');
+}

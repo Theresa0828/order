@@ -1,0 +1,218 @@
+// 預覽模式用的假後端（只在 config.js 的 API_URL 留空時使用）。資料存在這台電腦的瀏覽器裡。
+(function () {
+  'use strict';
+  if (window.APP_CONFIG && window.APP_CONFIG.API_URL) return;
+
+  const KEY = 'gb_mock_v4';
+  const ADMINS = ['admin@demo.tw'];
+  const FIELDS = ['orderId', 'product', 'productName', 'sourceRow', 'formTime', 'rawEmail', 'email', 'name', 'phone', 'variant', 'qty', 'amount',
+    'payLast5', 'payAmount', 'payTime', 'expected', 'payRaw', 'social', 'notify', 'store', 'buyerNote', 'payStatus', 'shipStatus', 'noteCustomer', 'noteInternal',
+    'amountCheck', 'changed', 'sourceMissing', 'importedAt', 'updatedAt', 'updatedBy', 'version'];
+  const LABELS = {
+    payStatus: '對帳狀態', shipStatus: '好賣+出貨狀態', noteCustomer: '給消費者備註', noteInternal: '內部備註', email: '查詢Email', changed: '內容已變動',
+  };
+  const PAY = ['未匯款', '待對帳', '下單成功', '金額有誤', '已取消', '已退款'];
+  const SHIP = ['等開好賣+', '請到好賣+下單', '已在好賣+下單', '已出貨', '缺貨'];
+  // 和真實表單一樣：選項文字帶價格，應匯 = 訂購金額 +5（包材）-21（開賣場）
+  const ADJUST = -16;
+  const PRODUCTS = [
+    { code: 'A', name: '刺青吊飾', opts: [['一組10條', 450], ['一組20條', 900], ['一組30條', 1350]] },
+    { code: 'B', name: '最短的捷徑就是繞遠路吊飾', opts: [['單個', 220], ['三個', 600]] },
+    { code: 'C', name: '最短的捷徑就是繞遠路手環', opts: [['S', 350], ['M', 350], ['L', 380]] },
+    { code: 'D', name: '虎爺紅色春聯', opts: [['單張', 120], ['一組三張', 300]] },
+    { code: 'E', name: '機甲吊飾', opts: [['銀色', 250], ['黑色', 250], ['金色', 280]] },
+  ];
+  const F = {}; FIELDS.forEach((f, i) => { F[f] = i; });
+
+  let seed = 20261215;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const ri = (n) => Math.floor(rnd() * n);
+  const pad = (n, w) => String(n).padStart(w, '0');
+  const now = () => { const t = new Date(Date.now() + 8 * 3600e3).toISOString(); return t.slice(0, 10) + ' ' + t.slice(11, 19); };
+
+  function normEmail(e) {
+    e = String(e || '').replace(/\s+/g, '').toLowerCase();
+    const m = e.match(/^([^@]+)@(gmail\.com|googlemail\.com)$/);
+    return m ? m[1].split('+')[0].replace(/\./g, '') + '@gmail.com' : e;
+  }
+  function maskName(s) {
+    const c = Array.from(String(s || ''));
+    if (c.length <= 1) return c.join('');
+    if (c.length === 2) return c[0] + '○';
+    return c[0] + c.slice(1, -1).map(() => '○').join('') + c[c.length - 1];
+  }
+  function maskPhone(p) { const d = String(p || '').replace(/\D/g, ''); return d.length < 7 ? (d ? '***' : '') : d.slice(0, 4) + '-***-' + d.slice(-3); }
+
+  function fakeRow(p, i) {
+    const sur = '陳林黃張李王吳劉蔡楊許鄭謝洪郭邱曾廖賴徐';
+    const giv = '怡君雅婷家豪志明淑芬冠宇宜蓁承恩佳穎俊傑詩涵柏翰';
+    const name = sur[ri(sur.length)] + giv[ri(giv.length)] + giv[ri(giv.length)];
+    const email = 'buyer' + pad(i, 3) + p.code.toLowerCase() + '@' + ['gmail.com', 'gmail.com', 'gmail.com', 'yahoo.com.tw'][ri(4)];
+    const [opt, amount] = p.opts[ri(p.opts.length)];
+    const expected = amount + ADJUST;
+    const last5 = rnd() < 0.95 ? pad(ri(100000), 5) : '';
+    const x = rnd();
+    const payAmount = !last5 ? '' : x < 0.86 ? expected : amount + 5; // 少數人忘了扣 21
+    const payRaw = last5 && x > 0.7 && x < 0.86 ? '匯款金額填「' + amount + '+5-21=' + expected + '」' : '';
+    const r = new Array(FIELDS.length).fill('');
+    Object.assign(r, {
+      [F.orderId]: p.code + '-' + pad(i + 1, 4), [F.product]: p.code, [F.productName]: p.name, [F.sourceRow]: i + 2,
+      [F.formTime]: '2026-12-' + pad(Math.min(1 + Math.floor(i / 4), 14), 2) + ' ' + pad(9 + ri(12), 2) + ':' + pad(ri(60), 2) + ':00',
+      [F.rawEmail]: email, [F.email]: email, [F.name]: name, [F.phone]: '09' + pad(ri(100000000), 8),
+      [F.variant]: opt, [F.qty]: 1, [F.amount]: amount, [F.payLast5]: last5, [F.payAmount]: payAmount, [F.expected]: expected, [F.payRaw]: payRaw,
+      [F.social]: ['mei', 'yu', 'chen', 'lin', 'hsu', 'tsai'][ri(6)] + '_' + pad(ri(1000), 3), [F.notify]: rnd() < 0.75 ? 'Threads' : 'LINE',
+      [F.store]: '全家' + ['中山', '信義', '板橋文化', '台中公益', '高雄民族'][ri(5)] + '店 ' + pad(ri(1000000), 6),
+      [F.buyerNote]: rnd() < 0.12 ? '想跟朋友一起寄' : '',
+      [F.payStatus]: last5 ? '待對帳' : '未匯款', [F.shipStatus]: '等開好賣+',
+      [F.amountCheck]: payAmount === '' ? '未填' : payAmount === expected ? '相符' : '不符（多 ' + (payAmount - expected) + '）',
+      [F.importedAt]: now(), [F.updatedAt]: now(), [F.updatedBy]: '自動更新', [F.version]: 1,
+    });
+    return r;
+  }
+
+  function seedDb() {
+    const rows = [];
+    PRODUCTS.forEach((p) => { for (let i = 0; i < 40; i++) rows.push(fakeRow(p, i)); });
+    const set = (id, o) => { const r = rows.find((x) => x[F.orderId] === id); Object.keys(o).forEach((k) => { r[F[k]] = o[k]; }); return r; };
+    // C 團已經開好賣+：前 15 筆已對帳，部分已下單、已出貨
+    rows.filter((r) => r[F.product] === 'C').slice(0, 15).forEach((r, i) => {
+      r[F.payStatus] = '下單成功';
+      r[F.shipStatus] = i < 4 ? '已出貨' : i < 9 ? '已在好賣+下單' : '請到好賣+下單';
+    });
+    // A 團對帳到一半
+    rows.filter((r) => r[F.product] === 'A').slice(0, 12).forEach((r) => { if (r[F.payLast5]) r[F.payStatus] = '下單成功'; });
+    // 示範消費者 demo.buyer@gmail.com：四筆在不同階段
+    const demo = { rawEmail: 'demo.buyer@gmail.com', email: 'demo.buyer@gmail.com', name: '林佳穎', phone: '0957641327', social: 'jiaying.lin' };
+    set('A-0020', Object.assign({}, demo, { payLast5: '24680', payStatus: '待對帳', payAmount: 434, variant: '一組10條', amount: 450, expected: 434, amountCheck: '相符' }));
+    set('B-0006', Object.assign({}, demo, { payLast5: '24680', payStatus: '下單成功' }));
+    set('C-0012', Object.assign({}, demo, { payLast5: '24680' }));
+    set('D-0009', Object.assign({}, demo, { payLast5: '13579', payStatus: '金額有誤', noteCustomer: '少匯 50 元，補匯後在記事本留言告訴我，謝謝！' }));
+    // 沒有 Gmail 的消費者：用電話＋末五碼查
+    set('E-0007', { rawEmail: 'mei.chen@yahoo.com.tw', email: 'mei.chen@yahoo.com.tw', name: '陳美玲', phone: '0912345678', payLast5: '11223', social: 'meimei_chen' });
+    set('B-0015', { payStatus: '金額有誤', noteCustomer: '多匯 100 元，出貨時退' });
+    set('E-0004', { changed: '是' });
+    return {
+      rows,
+      haomai: { C: 'https://example.com/haomai/C' },
+      log: [[now(), '自動更新', '同步新增', '', '', '', '預覽資料 200 筆']],
+      nextRow: { A: 42, B: 42, C: 42, D: 42, E: 42 },
+    };
+  }
+
+  function load() {
+    try { const s = JSON.parse(GB.ls.get(KEY)); if (s && s.rows) return s; } catch (e) { /* ignore */ }
+    const s = seedDb(); save(s); return s;
+  }
+  function save(s) { GB.ls.set(KEY, JSON.stringify(s)); }
+  function err(code, message) { return { ok: false, error: code, message }; }
+
+  function publicOrder(r, db) {
+    return {
+      orderId: r[F.orderId], productName: r[F.productName], formTime: String(r[F.formTime]).slice(0, 10), variant: r[F.variant], qty: r[F.qty],
+      amount: r[F.amount], expected: r[F.expected], payLast5: r[F.payLast5], payStatus: r[F.payStatus], shipStatus: r[F.shipStatus],
+      haomaiUrl: r[F.shipStatus] === '請到好賣+下單' ? (db.haomai[r[F.product]] || '') : '',
+      noteCustomer: r[F.noteCustomer], name: maskName(r[F.name]), phone: maskPhone(r[F.phone]), updatedAt: r[F.updatedAt],
+    };
+  }
+  const fails = {};
+
+  async function handle(req) {
+    await new Promise((r) => setTimeout(r, 200));
+    const settings0 = { title: '一滴成島', notice: '', contact: 'LINE 私訊團主' };
+    if (req.action === 'lookup') {
+      const p = String(req.phone || '').replace(/\D/g, '');
+      const l = String(req.last5 || '').replace(/\D/g, '');
+      if (!/^09\d{8}$/.test(p) || !/^\d{5}$/.test(l)) return err('BAD_REQUEST', '請輸入 10 碼手機號碼和 5 碼匯款末五碼');
+      if ((fails[p] || 0) >= 5) return err('LIMIT', '這支電話試太多次了，請 1 小時後再試，或私訊團主');
+      const db = load();
+      const mine = db.rows.filter((r) => String(r[F.phone]) === p);
+      if (!mine.some((r) => String(r[F.payLast5]).split('/').includes(l))) {
+        fails[p] = (fails[p] || 0) + 1;
+        return err('NOT_FOUND', '電話或末五碼對不上，請確認是下單時填的（這支電話還能試 ' + (5 - fails[p]) + ' 次）');
+      }
+      return { ok: true, phone: maskPhone(p), settings: settings0, orders: mine.map((r) => publicOrder(r, db)) };
+    }
+    const tok = String(req.token || '');
+    if (!tok.startsWith('mock:')) return err('AUTH', '請重新登入');
+    const email = tok.slice(5);
+    const db = load();
+    const isAdmin = ADMINS.includes(email);
+    const settings = { title: '一滴成島', notice: '', contact: 'LINE 私訊團主' };
+
+    if (req.action === 'myOrders') {
+      const ne = normEmail(email);
+      const orders = db.rows.filter((r) => normEmail(r[F.email]) === ne).map((r) => publicOrder(r, db));
+      return { ok: true, email, isAdmin, settings, orders };
+    }
+    if (!isAdmin) return err('FORBIDDEN', '這個帳號不是團主');
+
+    if (req.action === 'adminList') {
+      return {
+        ok: true, user: email, fields: FIELDS, labels: LABELS, rows: db.rows,
+        products: PRODUCTS.map((p) => ({ code: p.code, name: p.name, enabled: true, haomaiUrl: db.haomai[p.code] || '' })),
+        payStatus: PAY, shipStatus: SHIP, lastSync: db.lastSync || null, settings,
+      };
+    }
+    if (req.action === 'update') {
+      for (const c of req.changes || []) {
+        if ('payStatus' in c.fields && !PAY.includes(c.fields.payStatus)) return err('BAD_REQUEST', '對帳狀態不正確');
+        if ('shipStatus' in c.fields && !SHIP.includes(c.fields.shipStatus)) return err('BAD_REQUEST', '出貨狀態不正確');
+      }
+      const results = [];
+      const changed = [];
+      (req.changes || []).forEach((c) => {
+        const r = db.rows.find((x) => x[F.orderId] === c.orderId);
+        if (!r) { results.push({ orderId: c.orderId, ok: false, reason: 'NOT_FOUND' }); return; }
+        if (r[F.version] !== c.version) { results.push({ orderId: c.orderId, ok: false, reason: 'CONFLICT' }); return; }
+        let any = false;
+        Object.keys(c.fields).forEach((k) => {
+          const v = String(c.fields[k]).trim();
+          if (String(r[F[k]]) !== v) { db.log.push([now(), email, '後台修改', c.orderId, LABELS[k] || k, String(r[F[k]]), v]); r[F[k]] = v; any = true; }
+        });
+        if (any && !('shipStatus' in c.fields) && r[F.payStatus] === '下單成功' && r[F.shipStatus] === '等開好賣+' && db.haomai[r[F.product]]) {
+          r[F.shipStatus] = '請到好賣+下單';
+          db.log.push([now(), email, '自動：好賣+已開', c.orderId, LABELS.shipStatus, '等開好賣+', '請到好賣+下單']);
+        }
+        if (any) { r[F.version]++; r[F.updatedAt] = now(); r[F.updatedBy] = email; changed.push(r); }
+        results.push({ orderId: c.orderId, ok: true });
+      });
+      save(db);
+      return { ok: true, results, rows: changed };
+    }
+    if (req.action === 'setHaomai') {
+      const url = String(req.url || '').trim();
+      if (url && !/^https:\/\//.test(url)) return err('BAD_REQUEST', '好賣+連結要是 https:// 開頭的網址');
+      db.haomai[req.product] = url;
+      const rows = [];
+      if (url) {
+        db.rows.forEach((r) => {
+          if (r[F.product] === req.product && r[F.payStatus] === '下單成功' && r[F.shipStatus] === '等開好賣+') {
+            r[F.shipStatus] = '請到好賣+下單'; r[F.version]++; r[F.updatedAt] = now(); rows.push(r);
+          }
+        });
+      }
+      db.log.push([now(), email, '設定好賣+連結', '', '', '', req.product + '：' + url]);
+      save(db);
+      return { ok: true, advanced: rows.length, rows };
+    }
+    if (req.action === 'sync') {
+      const report = PRODUCTS.map((p) => {
+        const add = ri(3);
+        for (let k = 0; k < add; k++) { db.rows.push(fakeRow(p, db.nextRow[p.code] - 2)); db.nextRow[p.code]++; }
+        const count = db.rows.filter((r) => r[F.product] === p.code && r[F.sourceMissing] !== '是').length;
+        return { product: p.code, productName: p.name, ok: true, blocked: false, sourceCount: count, systemCount: count, added: add, changed: 0, missing: 0, restored: 0, verified: true, message: '', identity: [] };
+      });
+      db.lastSync = { time: now(), by: email, report };
+      save(db);
+      return { ok: true, report };
+    }
+    if (req.action === 'log') {
+      let e = db.log.slice().reverse();
+      if (req.orderId) e = e.filter((x) => x[3] === req.orderId);
+      return { ok: true, entries: e.slice(0, req.limit || 300) };
+    }
+    return err('BAD_REQUEST', '未知的操作');
+  }
+
+  window.MockAPI = { handle };
+})();

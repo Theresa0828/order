@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>一滴成島 團購系統試用</title>
+<meta name="claude:search" content="團購對帳與出貨系統的試用頁，用假資料展示團主後台和消費者查詢頁。團主用匯款後五碼對帳、開好賣+、標記出貨，消費者用手機查自己的訂單進度。橘色、淺藍與奶油色的手作風格，兩個手機畫面並排。">
+<style>
+:root{color-scheme:light;--o:#E5763A;--os:#FBE3D3;--b:#7FB6D3;--bs:#DDEEF6;--ink:#2F2C2A;--cream:#FFF8EE;--mut:#6D6762}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--cream);color:var(--ink);font:16px/1.55 "Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;overflow-x:clip}
+.checker{height:14px;background:repeating-linear-gradient(90deg,var(--o) 0 18px,var(--b) 18px 36px)}
+header{max-width:1240px;margin:0 auto;padding:22px 16px 6px;display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 24px}
+.brand{display:flex;align-items:center;gap:8px;font-weight:900;font-size:20px;letter-spacing:2px}
+.brand svg{width:22px;height:29px}
+h1{font-size:clamp(28px,5vw,44px);line-height:1.1;margin:6px 0 0;font-weight:900;flex:1 1 420px}
+.fine{color:var(--mut);font-size:15px;margin:0;flex:1 1 300px}
+.reset{font:inherit;font-weight:800;background:#fff;border:2.5px solid var(--ink);border-radius:12px;box-shadow:2px 2px 0 var(--ink);padding:10px 16px;cursor:pointer;min-height:44px}
+.reset:active{transform:translate(2px,2px);box-shadow:none}
+.tabs{display:none;gap:8px;padding:12px 16px 0;max-width:1240px;margin:0 auto}
+.tabs button{flex:1;font:inherit;font-weight:900;font-size:17px;border:2.5px solid var(--ink);border-radius:99px;background:#fff;padding:10px;min-height:48px;cursor:pointer}
+.tabs button[aria-selected=true]{background:var(--ink);color:var(--cream)}
+main{max-width:1240px;margin:0 auto;padding:16px;display:flex;justify-content:center;gap:40px;align-items:flex-start}
+.phone{flex:0 1 410px;display:flex;flex-direction:column;gap:10px}
+.phone h2{margin:0;font-size:19px;font-weight:900;display:flex;align-items:center;gap:8px}
+.phone h2 span{background:var(--o);border:2px solid var(--ink);border-radius:99px;font-size:13px;padding:1px 10px}
+.phone.c h2 span{background:var(--b)}
+.frame{border:3px solid var(--ink);border-radius:34px;box-shadow:5px 5px 0 var(--ink);background:var(--ink);padding:10px;overflow:hidden}
+iframe{display:block;width:100%;height:760px;border:0;border-radius:24px;background:var(--cream)}
+.try{max-width:1240px;margin:8px auto 0;padding:0 16px 40px}
+.try h3{font-size:22px;margin:16px 0 12px;font-weight:900}
+.try ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+.try li{background:#fff;border:2.5px solid var(--ink);border-radius:18px;box-shadow:3px 3px 0 var(--ink);padding:16px 18px}
+.try li b.n{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--o);border:2px solid var(--ink);margin-right:6px}
+.try li:nth-child(2) b.n{background:var(--b)}
+.try li:nth-child(3) b.n{background:var(--os)}
+.try li p{margin:8px 0 0;color:var(--mut)}
+code{font-family:ui-monospace,Consolas,monospace;background:var(--bs);border-radius:6px;padding:1px 6px;color:var(--ink);font-weight:700}
+@media(max-width:900px){
+  .tabs{display:flex}
+  main{display:block;padding-top:12px}
+  .phone{display:none}.phone.on{display:flex}
+  .phone h2{display:none}
+  .frame{border-radius:22px;padding:6px;box-shadow:3px 3px 0 var(--ink)}
+  iframe{height:calc(100svh - 150px);min-height:600px;border-radius:16px}
+}
+</style>
+</head>
+<body>
+<div class="checker"></div>
+<header>
+  <div style="flex-basis:100%"><div class="brand"><svg viewBox="0 0 30 40" aria-hidden="true"><defs><linearGradient id="dg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7FD0F7"/><stop offset="1" stop-color="#1E86D6"/></linearGradient></defs><path d="M15 1C15 1 2 18 2 26a13 13 0 0 0 26 0C28 18 15 1 15 1z" fill="url(#dg)"/></svg>一滴成島</div></div>
+  <h1>團購對帳系統・試用</h1>
+  <p class="fine">全部是假資料，隨便按。在團主後台按完，消費者畫面會跟著變。</p>
+  <button class="reset" id="reset" type="button">↺ 重來一次</button>
+</header>
+<div class="tabs" role="tablist">
+  <button role="tab" id="t-a" aria-selected="true" data-k="a">團主後台</button>
+  <button role="tab" id="t-c" aria-selected="false" data-k="c">消費者看到的</button>
+</div>
+<main>
+  <section class="phone a on" id="p-a">
+    <h2>團主後台 <span>團主、幫手用</span></h2>
+    <div class="frame"><iframe src="admin.html" title="團主後台"></iframe></div>
+  </section>
+  <section class="phone c" id="p-c">
+    <h2>消費者查詢頁 <span>用 Gmail 登入</span></h2>
+    <div class="frame"><iframe src="consumer.html" title="消費者查詢頁"></iframe></div>
+  </section>
+</main>
+<section class="try">
+  <h3>試試看這三件事</h3>
+  <ol>
+    <li><b class="n">1</b><b>對帳</b><p>在 ① 對帳輸入後五碼 <code>24680</code>，按「✓ 對到了」。消費者的刺青吊飾就會變成「下單成功」。</p></li>
+    <li><b class="n">2</b><b>開好賣+</b><p>按 ② 好賣+，選「刺青吊飾」，貼上任何 <code>https://</code> 連結按「開好了」。所有下單成功的人都會看到好賣+按鈕。</p></li>
+    <li><b class="n">3</b><b>找人</b><p>按「👤 找人」輸入 <code>林佳穎</code>，一張卡片看到她在 5 團的所有訂單和合計金額。</p></li>
+  </ol>
+  <p class="fine" style="margin-top:18px">沒有 Gmail 的人：在消費者畫面按「登出」，用下方的「電話＋末五碼」查詢（試試 <code>0912345678</code>＋<code>11223</code>）。・<a href="privacy.html">隱私權政策</a></p>
+</section>
+<script>
+{
+  const pick = (k) => {
+    for (const x of ['a', 'c']) {
+      document.getElementById('t-' + x).setAttribute('aria-selected', String(x === k));
+      document.getElementById('p-' + x).classList.toggle('on', x === k);
+    }
+  };
+  document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => pick(b.dataset.k)));
+  document.getElementById('reset').addEventListener('click', () => {
+    try { localStorage.removeItem('gb_mock_v4'); sessionStorage.clear(); } catch (e) { /* 儲存空間被封鎖時，重新載入就會重來 */ }
+    document.querySelectorAll('iframe').forEach((f) => { f.src = f.getAttribute('src'); });
+  });
+}
+</script>
+</body>
+</html>

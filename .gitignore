@@ -1,0 +1,8 @@
+# 個資與本機設定：不要上傳
+*.csv
+*.xlsx
+apps-script/Sources.local.gs
+.clasp.json
+.clasprc.json
+demo/dist/
+node_modules/

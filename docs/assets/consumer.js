@@ -1,0 +1,199 @@
+// 消費者查詢頁
+(function () {
+  'use strict';
+  const { h, clear, money } = window.GB;
+  const $ = (s) => document.querySelector(s);
+
+  if (GB.handleInAppBrowser()) return;
+  GB.mockBanner();
+  $('#brand').prepend(GB.drop());
+
+  const view = $('#view');
+
+  // 沒有 Gmail 的人用電話＋末五碼查（只存在這個分頁的記憶體，關掉就忘記）
+  let byPhone = null;
+
+  function showSignIn(message) {
+    byPhone = null;
+    clear(view);
+    const btnBox = h('div');
+    const phone = h('input', { type: 'tel', inputmode: 'numeric', autocomplete: 'tel', placeholder: '下單時的手機', maxlength: 13, 'aria-label': '下單時的手機' });
+    const last5 = h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', placeholder: '匯款末五碼', maxlength: 5, 'aria-label': '匯款末五碼' });
+    const go = (e) => {
+      e.preventDefault();
+      const p = phone.value.replace(/\D/g, '');
+      const l = last5.value.replace(/\D/g, '');
+      if (!/^09\d{8}$/.test(p)) { GB.toast('手機要 09 開頭、10 碼', true); phone.focus(); return; }
+      if (!/^\d{5}$/.test(l)) { GB.toast('末五碼要 5 個數字', true); last5.focus(); return; }
+      byPhone = { phone: p, last5: l };
+      load();
+    };
+    view.appendChild(h('div', { class: 'card signin' },
+      h('h2', null, '用下單時填的 Gmail 登入'),
+      message ? h('p', { class: 'fine err' }, message) : null,
+      btnBox,
+      h('div', { class: 'or' }, h('span', null, '沒有 Gmail')),
+      h('form', { class: 'phone-form', onsubmit: go },
+        phone, last5,
+        h('button', { class: 'btn big full', type: 'submit' }, '用電話＋末五碼查'),
+        GB.MOCK ? h('button', { class: 'btn sm', type: 'button', onclick: () => { phone.value = '0912345678'; last5.value = '11223'; } }, '試試：0912345678＋11223') : null),
+      h('p', { class: 'fine', style: 'margin-top:16px' }, '🔒 只看得到自己的訂單・', h('a', { href: 'privacy.html' }, '隱私權政策'))));
+    GB.renderSignIn(btnBox, load, {
+      mockSuggestions: [
+        { label: '試試：有 4 筆訂單的人', email: 'demo.buyer@gmail.com' },
+        { label: '試試：查不到訂單的人', email: 'nobody@gmail.com' },
+      ],
+    });
+  }
+
+  async function load(quiet) {
+    if (quiet !== true) clear(view).appendChild(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), '查詢中'));
+    let res;
+    try {
+      res = byPhone ? await GB.api('lookup', byPhone, true) : await GB.api('myOrders');
+    } catch (e) {
+      if (e.code === 'AUTH' || (byPhone && e.code !== 'SERVER')) return showSignIn(e.message);
+      clear(view).appendChild(h('div', { class: 'card empty-c' },
+        h('h2', null, '暫時查不到'), h('p', null, e.message),
+        h('button', { class: 'btn go', onclick: load }, '再試一次')));
+      return;
+    }
+    render(res);
+  }
+
+  // 每筆訂單目前停在哪一步（at 之前都已完成）：0 對帳、1 下單成功、2 好賣+下單、3 出貨、4 全部完成
+  // pill = 卡片右上角的狀態；tab = 屬於哪個分頁；todo = 需要消費者自己動手
+  function progress(o) {
+    const p = o.payStatus, s = o.shipStatus;
+    if (p === '已取消' || p === '已退款') return { closed: true, pill: [p, 'gray'], tab: 'all', msg: ['gray', '這筆訂單' + p] };
+    if (p === '金額有誤') return { at: 0, bad: true, todo: true, pill: ['金額不對', 'red'], tab: 'pay', msg: ['bad', '匯款金額不對', '請看下方團主的話，或私訊團主'] };
+    if (p === '未匯款') return { at: 0, todo: true, pill: ['還沒回報', 'gray'], tab: 'pay', msg: ['act', '還沒收到你的後五碼', '匯款後到這團的記事本／討論串留言「數量／後五碼」'] };
+    if (p === '待對帳') return { at: 0, pill: ['對帳中', 'b'], tab: 'pay', msg: ['wait', '⏳ 團主對帳中', '對帳需要時間，謝謝耐心等待'] };
+    if (s === '等開好賣+') return { at: 2, pill: ['下單成功', 'green'], tab: 'ok', msg: ['ok', '✓ 下單成功！', '好賣+開好會通知，再到好賣+下單'] };
+    if (s === '請到好賣+下單') return { at: 2, todo: true, pill: ['去好賣+下單', 'o'], tab: 'ok', msg: ['act', '👉 請到好賣+下單'], link: o.haomaiUrl };
+    if (s === '已在好賣+下單') return { at: 3, pill: ['等出貨', 'green'], tab: 'ok', msg: ['ok', '✓ 已收到你的好賣+訂單', '出貨會通知'] };
+    if (s === '缺貨') return { at: 3, bad: true, pill: ['缺貨', 'red'], tab: 'ok', msg: ['bad', '部分商品缺貨', '請看下方團主的話'] };
+    if (s === '已出貨') return { at: 4, pill: ['已出貨', 'green'], tab: 'shipped', msg: ['ok', '📦 已出貨', '請留意好賣+的取貨通知'] };
+    return { at: 1, pill: [p, 'gray'], tab: 'ok', msg: ['ok', p] };
+  }
+
+  const STEPS = ['對帳', '下單成功', '好賣+', '出貨'];
+  function track(pr) {
+    return h('div', { class: 'track', 'aria-label': '進度' }, STEPS.map((label, i) => {
+      let cls = 'st';
+      if (i < pr.at) cls += ' done';
+      else if (i === pr.at) cls += pr.bad ? ' bad' : ' now';
+      const mark = i < pr.at ? '✓' : (i === pr.at && pr.bad ? '!' : String(i + 1));
+      return h('div', { class: cls }, h('div', { class: 'dot' }, mark), label);
+    }));
+  }
+
+  const TABS = [['all', '全部'], ['pay', '對帳中'], ['ok', '下單成功'], ['shipped', '已出貨']];
+  const THUMB = ['#E5763A', '#7FB6D3', '#2F2C2A', '#D84A2B', '#1E86D6'];
+  let tab = 'all';
+  const opened = new Set();
+  let last = null;
+
+  function thumb(o) {
+    const code = String(o.orderId).split('-')[0] || '?';
+    const i = Math.abs(code.charCodeAt(0) - 65) % THUMB.length;
+    return h('div', { class: 'thumb', style: 'background:' + THUMB[i], 'aria-hidden': 'true' }, String(o.productName || code).slice(0, 1));
+  }
+
+  function orderCard(o) {
+    const pr = progress(o);
+    const [mc, title, sub] = pr.msg;
+    const d = h('details', { class: 'card co' + (pr.closed ? ' dim' : '') + (pr.todo ? ' todo' : ''), open: opened.has(o.orderId),
+      ontoggle: () => { if (d.open) opened.add(o.orderId); else opened.delete(o.orderId); } },
+      h('summary', null,
+        thumb(o),
+        h('div', { class: 'grow' },
+          h('div', { class: 'pn' }, o.productName),
+          h('div', { class: 'sub' }, [o.orderId, [o.variant, o.qty !== '' ? '×' + o.qty : ''].filter(Boolean).join(' ')].filter(Boolean).join(' ・ '))),
+        h('div', { class: 'side' }, h('span', { class: 'pill ' + pr.pill[1] }, pr.pill[0]), h('div', { class: 'amt' }, money(o.amount))),
+        h('span', { class: 'chev', 'aria-hidden': 'true' })),
+      h('div', { class: 'co-body' },
+        pr.closed ? null : track(pr),
+        h('div', { class: 'msg ' + mc }, title, sub ? h('small', null, sub) : null,
+          pr.link ? h('a', { class: 'btn go big full', href: pr.link, target: '_blank', rel: 'noopener noreferrer' }, '前往好賣+下單 ›') : null),
+        o.noteCustomer ? h('div', { class: 'note' }, '團主：' + o.noteCustomer) : null,
+        h('div', { class: 'line' }, h('span', null, [o.variant, o.qty !== '' ? '×' + o.qty : ''].filter(Boolean).join(' ') || o.productName), h('b', null, money(o.amount))),
+        h('div', { class: 'chips' },
+          h('span', { class: 'chip' }, '匯款末五碼 ', h('b', { class: 'mono' }, o.payLast5 || '還沒填')),
+          o.expected !== '' && o.expected !== undefined && o.expected !== o.amount ? h('span', { class: 'chip' }, '應匯 ', h('b', null, money(o.expected))) : null,
+          o.formTime ? h('span', { class: 'chip' }, '下單 ', h('b', null, String(o.formTime).slice(0, 10))) : null),
+        h('div', { class: 'who' }, [o.name, o.phone].filter(Boolean).join('・'))));
+    return d;
+  }
+
+  function render(res) {
+    if (res) last = res; else res = last;
+    const s = res.settings || {};
+    clear(view);
+    if (s.notice) view.appendChild(h('div', { class: 'notice' }, s.notice));
+
+    view.appendChild(h('div', { class: 'me' },
+      h('span', { class: 'grow' }, h('strong', null, res.email || res.phone)),
+      res.isAdmin ? h('a', { class: 'btn sm', href: 'admin.html' }, '後台') : null,
+      h('button', { class: 'btn sm', 'aria-label': '重新整理', onclick: () => load() }, '⟳'),
+      h('button', { class: 'btn ghost', onclick: () => { GB.signOut(); showSignIn(); } }, '登出')));
+
+    if (!res.orders.length) {
+      view.appendChild(h('div', { class: 'card empty-c' },
+        h('h2', null, '找不到這個帳號的訂單'),
+        h('ol', null,
+          h('li', null, '換成下單時填的 Gmail 登入'),
+          h('li', null, '下單時填的不是 Gmail → 私訊團主幫你綁定'),
+          h('li', null, '剛填完表單 → 過幾分鐘再查')),
+        s.contact ? h('p', null, '團主：', h('strong', null, s.contact)) : null,
+        h('button', { class: 'btn', onclick: () => { GB.signOut(); showSignIn(); } }, '換帳號登入')));
+      view.appendChild(h('p', { class: 'fine', style: 'text-align:center' }, h('a', { href: 'privacy.html' }, '隱私權政策')));
+      return;
+    }
+
+    const all = res.orders.map((o) => ({ o, pr: progress(o) }));
+    if (!last.seen) { // 第一次打開：要自己動手的、或只有一筆時，直接展開
+      last.seen = true;
+      all.forEach(({ o, pr }) => { if (pr.todo || all.length === 1) opened.add(o.orderId); });
+    }
+
+    const live = all.filter((x) => !x.pr.closed);
+    view.appendChild(h('div', { class: 'sum' },
+      h('div', null, h('b', null, live.length), ' 筆訂單'),
+      h('div', null, '合計 ', h('b', null, money(live.reduce((t, x) => t + (Number(x.o.amount) || 0), 0))))));
+
+    const todo = all.filter((x) => x.pr.todo);
+    if (todo.length) {
+      view.appendChild(h('button', { class: 'todo-bar', onclick: () => {
+        tab = 'all'; todo.forEach((x) => opened.add(x.o.orderId)); render();
+        const el = view.querySelector('.co.todo'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } }, '👉 有 ' + todo.length + ' 筆要你處理', h('span', null, '›')));
+    } else if (all.some((x) => x.o.payStatus === '待對帳')) {
+      view.appendChild(h('div', { class: 'waitbar' }, '⏳ 接著交給團主對帳', h('small', null, '對帳需要時間，謝謝大家耐心等待')));
+    }
+
+    const n = (k) => (k === 'all' ? all.length : all.filter((x) => x.pr.tab === k).length);
+    view.appendChild(h('div', { class: 'prod-tabs ctabs', role: 'tablist' }, TABS.map(([k, label]) => h('button', {
+      class: tab === k ? 'on' : '', role: 'tab', 'aria-selected': tab === k ? 'true' : 'false',
+      onclick: () => { tab = k; render(); },
+    }, label, h('span', { class: 'cnt' }, n(k))))));
+
+    const shown = all.filter((x) => tab === 'all' || x.pr.tab === tab);
+    if (!shown.length) view.appendChild(h('div', { class: 'card empty-c' }, h('p', null, '這裡沒有訂單')));
+    shown.forEach(({ o }) => view.appendChild(orderCard(o)));
+    view.appendChild(h('p', { class: 'fine', style: 'text-align:center' },
+      s.contact ? '有問題找團主：' + s.contact + '・' : '', h('a', { href: 'privacy.html' }, '隱私權政策')));
+  }
+
+  // 試用版：旁邊的團主後台改了資料，這裡馬上跟著更新
+  if (GB.DEMO_USER) {
+    let t;
+    window.addEventListener('storage', (e) => {
+      if (e.key && e.key.indexOf('gb_mock') !== 0) return;
+      clearTimeout(t);
+      t = setTimeout(() => { if (last) load(true); }, 150);
+    });
+  }
+
+  if (GB.getToken()) load(); else showSignIn();
+})();

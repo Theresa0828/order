@@ -1,0 +1,473 @@
+// 後端測試：node tests/backend.test.js
+'use strict';
+const assert = require('assert');
+const { createEnv } = require('./gas-mock');
+
+const results = [];
+function test(name, fn) {
+  try { fn(); results.push(['✔', name]); } catch (e) { results.push(['✘', name, e]); }
+}
+
+// ---------- 建立環境：setup + 5 張各 500 筆的測試回應表 ----------
+const E = createEnv();
+const { gas, call, owner } = E;
+gas.setup();
+E.setSetting('GOOGLE_CLIENT_ID', E.CLIENT_ID);
+gas.createDemoData();
+
+const F = gas.F;
+const sourceIds = () => {
+  const sh = E.master.getSheetByName('產品來源');
+  return sh.getDataRange().getValues().slice(1).map((r) => ({ code: r[0], id: r[2] }));
+};
+const srcSheet = (code) => E.files[sourceIds().find((s) => s.code === code).id].getSheets()[0];
+const orders = () => gas.readOrders_().rows;
+const ordersOf = (code) => orders().filter((r) => r[F.product] === code);
+const byId = (id) => orders().find((r) => r[F.orderId] === id);
+const sync = (payload = {}) => {
+  const res = call(owner, 'sync', payload);
+  assert.ok(res.ok, JSON.stringify(res));
+  return Object.fromEntries(res.report.map((r) => [r.product, r]));
+};
+const appendResponse = (code, values) => {
+  const sh = srcSheet(code);
+  const head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+  const row = head.map((h) => (values[h] === undefined ? '' : values[h]));
+  sh.getRange(sh.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+};
+const colOf = (code, header) => srcSheet(code).getRange(1, 1, 1, srcSheet(code).getLastColumn()).getValues()[0].indexOf(header) + 1;
+// 真實表單的長標題
+const H_PAY = '匯款金額：\n**訂購金額+5(包材費)-21(開賣場)=實際轉帳金額**';
+const H_L5 = '匯款末五碼： (匯款後請再次通知小編~以便確認收件資訊)*';
+const H_NOTIFY = '【出貨通知】\n**請務必幫小編填寫正確~~以便訂單確認及出貨通知**';
+const post = (body) => JSON.parse(gas.doPost({ postData: { contents: JSON.stringify(body) } }).getContent());
+
+test('setup 建立 5 個工作表，且不覆蓋已存在的工作表', () => {
+  const names = E.master.getSheets().map((s) => s.getName());
+  ['設定', '管理員', '產品來源', '訂單', '修改紀錄'].forEach((n) => assert.ok(names.includes(n), n));
+  E.master.getSheetByName('設定').getRange(3, 2).setValue('自訂名稱');
+  gas.setup();
+  assert.strictEqual(E.master.getSheetByName('設定').getRange(3, 2).getValues()[0][0], '自訂名稱');
+  E.master.getSheetByName('設定').getRange(3, 2).setValue('團購訂單查詢');
+});
+
+test('第一次同步：5 個產品各 500 筆，全部匯入且筆數核對一致', () => {
+  const rep = sync();
+  ['A', 'B', 'C', 'D', 'E'].forEach((c) => {
+    assert.strictEqual(rep[c].ok, true, c + ' ' + rep[c].message);
+    assert.strictEqual(rep[c].sourceCount, 500);
+    assert.strictEqual(rep[c].systemCount, 500);
+    assert.strictEqual(rep[c].added, 500);
+    assert.strictEqual(rep[c].verified, true);
+  });
+  const all = orders();
+  assert.strictEqual(all.length, 2500);
+  assert.strictEqual(new Set(all.map((r) => r[F.orderId])).size, 2500, '訂單編號不可重複');
+  assert.strictEqual(byId('A-0001')[F.sourceRow], 2);
+  assert.strictEqual(byId('E-0500')[F.sourceRow], 501);
+});
+
+test('電話開頭的 0、末五碼開頭的 0 都被完整保留', () => {
+  const all = orders();
+  assert.ok(all.every((r) => /^09\d{8}$/.test(r[F.phone])), '電話格式');
+  const z = all.filter((r) => r[F.payLast5] !== '');
+  assert.ok(z.every((r) => /^\d{5}$/.test(r[F.payLast5])), '末五碼應保留 5 碼');
+});
+
+test('重複同步不會重複匯入，也不會產生變動', () => {
+  const rep = sync();
+  Object.values(rep).forEach((r) => {
+    assert.strictEqual(r.added, 0);
+    assert.strictEqual(r.changed, 0);
+    assert.strictEqual(r.verified, true);
+  });
+  assert.strictEqual(orders().length, 2500);
+});
+
+test('匯入時自動判斷對帳狀態：有後五碼＝待對帳，沒有＝未匯款', () => {
+  orders().forEach((r) => {
+    assert.strictEqual(r[F.payStatus], r[F.payLast5] === '' ? '未匯款' : '待對帳');
+    assert.strictEqual(r[F.shipStatus], '等開好賣+');
+  });
+  assert.strictEqual(gas.initialPayStatus_({ payLast5: '12345', payAmount: 300, amount: 350 }), '待對帳', '金額對不上也先待對帳，由團主看銀行決定');
+  assert.strictEqual(gas.initialPayStatus_({ payLast5: '12345', payAmount: 350, amount: 350 }), '待對帳');
+  assert.strictEqual(gas.amountCheck_(350, 300), '不符（少 50）');
+  assert.strictEqual(gas.amountCheck_(350, ''), '未填');
+});
+
+test('消費者只看得到自己的訂單，姓名電話有遮蔽', () => {
+  const res = call(owner, 'myOrders');
+  assert.ok(res.ok);
+  assert.deepStrictEqual(res.orders.map((o) => o.orderId).sort(), ['A-0003', 'B-0010', 'C-0020']);
+  res.orders.forEach((o) => {
+    assert.ok(!('rawEmail' in o) && !('email' in o) && !('noteInternal' in o) && !('payAmount' in o) && !('updatedBy' in o), '不可回傳內部欄位');
+    assert.ok(o.payLast5 === '' || /^\d{5}$/.test(o.payLast5), '自己的後五碼要原樣回傳（保留開頭的 0）');
+    assert.ok(/^09\d{2}-\*\*\*-\d{3}$/.test(o.phone), o.phone);
+    assert.ok(o.name.includes('○'));
+  });
+  const other = call('someone.else@gmail.com', 'myOrders');
+  assert.strictEqual(other.orders.length, 0);
+});
+
+test('Gmail 的點、大小寫、+後綴不影響查詢', () => {
+  assert.strictEqual(call('OwnerTest@Gmail.com', 'myOrders').orders.length, 3);
+  assert.strictEqual(call('ownertest+abc@gmail.com', 'myOrders').orders.length, 3);
+});
+
+test('無效、偽造、過期、別的網站的憑證都會被拒絕', () => {
+  assert.strictEqual(call('', 'myOrders').error, 'AUTH');
+  assert.strictEqual(call(owner, 'myOrders', {}, { badSig: true }).error, 'AUTH');
+  assert.strictEqual(call(owner, 'myOrders', {}, { expIn: -10 }).error, 'AUTH');
+  assert.strictEqual(call(owner, 'myOrders', {}, { aud: 'other-site' }).error, 'AUTH');
+});
+
+test('非管理員不能使用任何後台功能', () => {
+  ['adminList', 'sync', 'update', 'log', 'setHaomai'].forEach((a) => {
+    assert.strictEqual(call('hacker@gmail.com', a, { changes: [] }).error, 'FORBIDDEN', a);
+  });
+});
+
+test('後台修改狀態：有版本檢查，兩人同時改同一筆不會互相覆蓋', () => {
+  const v = byId('A-0001')[F.version];
+  const r1 = call(owner, 'update', { changes: [{ orderId: 'A-0001', version: v, fields: { payStatus: '下單成功', noteCustomer: '已收到，謝謝' } }] });
+  assert.ok(r1.ok && r1.results[0].ok);
+  const r2 = call(owner, 'update', { changes: [{ orderId: 'A-0001', version: v, fields: { payStatus: '未匯款' } }] });
+  assert.strictEqual(r2.results[0].reason, 'CONFLICT');
+  assert.strictEqual(byId('A-0001')[F.payStatus], '下單成功');
+  assert.strictEqual(byId('A-0001')[F.version], v + 1);
+  const log = call(owner, 'log', { orderId: 'A-0001' });
+  assert.ok(log.entries.some((e) => e[2] === '後台修改' && e[4] === '對帳狀態' && e[6] === '下單成功' && e[1] === owner));
+});
+
+test('批次更新 300 筆一次完成，其他訂單不受影響', () => {
+  const before = orders();
+  const targets = before.filter((r) => r[F.product] === 'B').slice(0, 300);
+  const res = call(owner, 'update', {
+    changes: targets.map((r) => ({ orderId: r[F.orderId], version: r[F.version], fields: { shipStatus: '已出貨' } })),
+  });
+  assert.ok(res.results.every((x) => x.ok));
+  const after = orders();
+  assert.strictEqual(after.filter((r) => r[F.shipStatus] === '已出貨').length, 300);
+  after.forEach((r, i) => {
+    if (r[F.product] !== 'B') assert.deepStrictEqual(r, before[i]);
+  });
+});
+
+test('好賣+：貼上連結後，下單成功的人自動變成「請到好賣+下單」，消費者看得到連結', () => {
+  const bad = call(owner, 'setHaomai', { product: 'A', url: 'javascript:alert(1)' });
+  assert.strictEqual(bad.error, 'BAD_REQUEST');
+  const mine = () => call(owner, 'myOrders').orders.find((o) => o.orderId === 'A-0003');
+  const o3 = byId('A-0003');
+  call(owner, 'update', { changes: [{ orderId: 'A-0003', version: o3[F.version], fields: { payStatus: '下單成功' } }] });
+  assert.strictEqual(byId('A-0003')[F.shipStatus], '等開好賣+', '好賣+還沒開，不會自動前進');
+  assert.strictEqual(mine().haomaiUrl, '');
+  const res = call(owner, 'setHaomai', { product: 'A', url: 'https://example.com/haomai-a' });
+  assert.ok(res.ok);
+  assert.ok(res.advanced >= 2, '已下單成功的 A-0001、A-0003 都要前進');
+  assert.strictEqual(byId('A-0003')[F.shipStatus], '請到好賣+下單');
+  assert.strictEqual(byId('A-0001')[F.shipStatus], '請到好賣+下單');
+  assert.strictEqual(mine().haomaiUrl, 'https://example.com/haomai-a');
+  assert.ok(ordersOf('B').every((r) => r[F.shipStatus] !== '請到好賣+下單'), '別團不受影響');
+  // 好賣+開好之後才對帳的：自動直接到「請到好賣+下單」
+  const o5 = byId('A-0005');
+  call(owner, 'update', { changes: [{ orderId: 'A-0005', version: o5[F.version], fields: { payStatus: '下單成功' } }] });
+  assert.strictEqual(byId('A-0005')[F.shipStatus], '請到好賣+下單');
+  // 復原（兩個欄位一起改回去）不會又被自動推進
+  const o5b = byId('A-0005');
+  call(owner, 'update', { changes: [{ orderId: 'A-0005', version: o5b[F.version], fields: { payStatus: o5[F.payStatus], shipStatus: '等開好賣+' } }] });
+  assert.strictEqual(byId('A-0005')[F.payStatus], o5[F.payStatus]);
+  assert.strictEqual(byId('A-0005')[F.shipStatus], '等開好賣+');
+  // 消費者在好賣+下單 → 出貨
+  const o3b = byId('A-0003');
+  call(owner, 'update', { changes: [{ orderId: 'A-0003', version: o3b[F.version], fields: { shipStatus: '已在好賣+下單' } }] });
+  assert.strictEqual(mine().haomaiUrl, '', '已經下單就不再顯示連結');
+});
+
+test('不合法的狀態值整批拒絕，一筆都不寫入', () => {
+  const a = byId('C-0001'), b = byId('C-0002');
+  const res = call(owner, 'update', { changes: [
+    { orderId: 'C-0001', version: a[F.version], fields: { payStatus: '下單成功' } },
+    { orderId: 'C-0002', version: b[F.version], fields: { payStatus: '亂寫的狀態' } },
+  ] });
+  assert.strictEqual(res.error, 'BAD_REQUEST');
+  assert.strictEqual(byId('C-0001')[F.payStatus], a[F.payStatus]);
+  const res2 = call(owner, 'update', { changes: [{ orderId: 'C-0001', version: a[F.version], fields: { amount: 1 } }] });
+  assert.strictEqual(res2.error, 'BAD_REQUEST', '不能從後台改表單原始欄位');
+});
+
+test('消費者修改表單回應：內容更新並標記「內容已變動」，對帳狀態保留', () => {
+  const sh = srcSheet('A');
+  sh.getRange(2, colOf('A', '訂購數量')).setValue('一組10條 450, 一組20條 $900');
+  const t = new Date(); // 修改後時間會變晚
+  sh.getRange(2, colOf('A', '時間戳記')).setValue(t);
+  const rep = sync();
+  assert.strictEqual(rep.A.changed, 1);
+  assert.strictEqual(rep.A.verified, true);
+  const o = byId('A-0001');
+  assert.strictEqual(o[F.qty], 2);
+  assert.strictEqual(o[F.amount], 1350);
+  assert.strictEqual(o[F.expected], 1334);
+  assert.strictEqual(o[F.changed], '是');
+  assert.strictEqual(o[F.payStatus], '下單成功', '已對帳狀態不可被覆蓋');
+  assert.strictEqual(o[F.noteCustomer], '已收到，謝謝');
+  const log = call(owner, 'log', { orderId: 'A-0001' });
+  assert.ok(log.entries.some((e) => e[2] === '同步：表單內容變動' && e[4] === '數量' && e[6] === '2'));
+});
+
+test('新增回應：接續編號、筆數一致', () => {
+  for (let i = 0; i < 3; i++) {
+    appendResponse('B', { 時間戳記: new Date(), 電子郵件地址: `new${i}@gmail.com`, 名字: '新客人', 電話: "'0911222333", '第 3 欄': '繞遠路吊飾', 訂購數量: '單個 220' });
+  }
+  const rep = sync();
+  assert.strictEqual(rep.B.added, 3);
+  assert.strictEqual(rep.B.sourceCount, 503);
+  assert.strictEqual(rep.B.verified, true);
+  assert.ok(byId('B-0501') && byId('B-0502') && byId('B-0503'));
+  assert.strictEqual(byId('B-0501')[F.payStatus], '未匯款');
+});
+
+test('有人在回應表刪除中間一列：該產品暫停同步，一筆都不寫入，強制同步也不行', () => {
+  const sh = srcSheet('C');
+  const backup = sh.data.map((r) => r.slice());
+  const before = JSON.stringify(ordersOf('C'));
+  sh.data.splice(100, 1); // 刪掉第 101 列，後面全部往上移
+  const rep = sync();
+  assert.strictEqual(rep.C.ok, false);
+  assert.strictEqual(rep.C.blocked, true);
+  assert.strictEqual(rep.C.canForce, false);
+  assert.ok(rep.C.identity.length > 0);
+  assert.strictEqual(JSON.stringify(ordersOf('C')), before, 'C 的訂單不可有任何改變');
+  assert.strictEqual(rep.A.ok, true, '其他產品照常同步');
+  const forced = sync({ force: true });
+  assert.strictEqual(forced.C.ok, false);
+  assert.strictEqual(JSON.stringify(ordersOf('C')), before);
+  sh.data = backup; // 復原（例如用版本紀錄還原）
+  const rep2 = sync();
+  assert.strictEqual(rep2.C.ok, true);
+  assert.strictEqual(rep2.C.changed, 0);
+  assert.strictEqual(rep2.C.verified, true);
+});
+
+test('有人排序回應表：暫停同步，不寫入', () => {
+  const sh = srcSheet('D');
+  const backup = sh.data.map((r) => r.slice());
+  const before = JSON.stringify(ordersOf('D'));
+  const body = sh.data.slice(1);
+  const ec = colOf('D', '名字') - 1;
+  body.sort((a, b) => String(a[ec]).localeCompare(String(b[ec])) * -1);
+  sh.data = [sh.data[0]].concat(body);
+  const rep = sync();
+  assert.strictEqual(rep.D.blocked, true);
+  assert.strictEqual(JSON.stringify(ordersOf('D')), before);
+  sh.data = backup;
+  assert.strictEqual(sync().D.changed, 0);
+});
+
+test('回應被清空：預設暫停；確認後強制同步只標記「來源已消失」，不刪訂單', () => {
+  const sh = srcSheet('D');
+  const last = sh.getLastRow();
+  const width = sh.getLastColumn();
+  const backup = sh.getRange(last, 1, 1, width).getValues()[0];
+  sh.getRange(last, 1, 1, width).clearContent();
+  const rep = sync();
+  assert.strictEqual(rep.D.blocked, true);
+  assert.strictEqual(rep.D.canForce, true);
+  const forced = sync({ force: true });
+  assert.strictEqual(forced.D.ok, true);
+  assert.strictEqual(forced.D.missing, 1);
+  assert.strictEqual(forced.D.sourceCount, 499);
+  assert.strictEqual(forced.D.systemCount, 499);
+  assert.strictEqual(forced.D.verified, true);
+  assert.strictEqual(ordersOf('D').length, 500, '訂單不會被刪除');
+  assert.strictEqual(byId('D-0500')[F.sourceMissing], '是');
+  sh.getRange(last, 1, 1, width).setValues([backup.map((v) => (typeof v === 'string' ? "'" + v : v))]);
+  const rep3 = sync();
+  assert.strictEqual(rep3.D.restored, 1);
+  assert.strictEqual(byId('D-0500')[F.sourceMissing], '');
+});
+
+test('消費者改了 Email：需要團購主確認後才套用，並更新查詢 Email', () => {
+  const sh = srcSheet('A');
+  sh.getRange(11, colOf('A', '電子郵件地址')).setValue('fixed.typo@gmail.com');
+  const rep = sync();
+  assert.strictEqual(rep.A.blocked, true);
+  assert.deepStrictEqual(rep.A.identity.map((x) => x.orderId), ['A-0010']);
+  const rep2 = sync({ accept: ['A-0010'] });
+  assert.strictEqual(rep2.A.ok, true);
+  assert.strictEqual(byId('A-0010')[F.email], 'fixed.typo@gmail.com');
+  assert.strictEqual(call('fixedtypo@gmail.com', 'myOrders').orders.length, 1);
+});
+
+test('公式注入與特殊字元原樣存成文字', () => {
+  appendResponse('E', { 時間戳記: new Date(), 電子郵件地址: 'evil@gmail.com', 名字: "'=IMPORTRANGE(\"x\",\"A1\")", 電話: "'0987000111", '第 3 欄': "'+cmd", 訂購數量: '銀色 250' });
+  const rep = sync();
+  assert.strictEqual(rep.E.added, 1);
+  const o = byId('E-0501');
+  assert.strictEqual(o[F.name], '=IMPORTRANGE("x","A1")');
+  assert.strictEqual(o[F.variant], '+cmd・銀色');
+  assert.strictEqual(o[F.phone], '0987000111');
+  const raw = E.master.getSheetByName('訂單').data.flat();
+  assert.ok(!raw.some((v) => v && v.__formula), '訂單工作表不可出現公式');
+});
+
+test('後台把 Yahoo 信箱改成 Gmail 後，消費者馬上查得到（快取會更新）', () => {
+  const o = orders().find((r) => r[F.email].endsWith('@yahoo.com.tw'));
+  assert.ok(o);
+  assert.strictEqual(call('real.buyer@gmail.com', 'myOrders').orders.length, 0);
+  const res = call(owner, 'update', { changes: [{ orderId: o[F.orderId], version: o[F.version], fields: { email: 'Real.Buyer@gmail.com' } }] });
+  assert.ok(res.results[0].ok);
+  const mine = call('realbuyer@gmail.com', 'myOrders').orders;
+  assert.deepStrictEqual(mine.map((x) => x.orderId), [o[F.orderId]]);
+  assert.strictEqual(byId(o[F.orderId])[F.rawEmail], o[F.rawEmail], '原始表單 Email 保留');
+});
+
+test('同步不會把後台改過的查詢 Email 改回去', () => {
+  const o = orders().find((r) => r[F.email] === 'real.buyer@gmail.com');
+  sync();
+  assert.strictEqual(byId(o[F.orderId])[F.email], 'real.buyer@gmail.com');
+});
+
+test('有人在「訂單」工作表插入欄位：系統停止，不會錯位寫入', () => {
+  const sh = E.master.getSheetByName('訂單');
+  const backup = sh.data.map((r) => r.slice());
+  sh.data.forEach((r) => r.splice(3, 0, ''));
+  const res = call(owner, 'sync');
+  assert.strictEqual(res.error, 'SCHEMA');
+  sh.data = backup;
+});
+
+test('修改後的回應表欄位標題對不上：該產品回報錯誤，不寫入', () => {
+  const sh = srcSheet('B');
+  const c = colOf('B', '名字');
+  sh.getRange(1, c).setValue('訂購人名字');
+  const rep = sync();
+  assert.strictEqual(rep.B.ok, false);
+  assert.ok(rep.B.message.includes('找不到欄位「名字」'));
+  sh.getRange(1, c).setValue('名字');
+});
+
+test('最後總核對：每一列表單回應都恰好對應一筆訂單', () => {
+  const rep = sync();
+  ['A', 'B', 'C', 'D', 'E'].forEach((code) => {
+    const sh = srcSheet(code);
+    const nonEmpty = sh.getDataRange().getDisplayValues().slice(1).filter((r) => r.some((x) => x !== '')).length;
+    assert.strictEqual(rep[code].sourceCount, nonEmpty);
+    assert.strictEqual(rep[code].systemCount, nonEmpty);
+    assert.strictEqual(rep[code].verified, true);
+  });
+});
+
+test('clearTestData 在有真實來源時拒絕執行', () => {
+  const sh = E.master.getSheetByName('產品來源');
+  const old = sh.getRange(2, 3).getValues()[0][0];
+  sh.getRange(2, 3).setValue('REALSHEETID0000000000000000000');
+  assert.throws(() => gas.clearTestData(), /非測試/);
+  assert.strictEqual(orders().length > 0, true);
+  sh.getRange(2, 3).setValue(old);
+});
+
+test('真實表單的各種填法：匯款金額算式、末五碼夾文字、上午下午時間', () => {
+  [['434', 434], ['450+5-21=434', 434], ['$900+5-21=884', 884], ['（450+5）-21=434', 434], ['450元+5-21=434', 434],
+    ['434+900,共匯款兩次', 1334], ['450+5-21=434‧', 434], ['450+5-21= 434', 434], ['450+5-21=$434', 434], ['$450+$5-21=434', 434],
+    ['450+5=455', 455], ['１３３４', 1334], ['沒有數字', '']].forEach(([i, o]) => assert.strictEqual(gas.parsePay_(i), o, i));
+  [['12345', '12345'], ['（帳號123）54321', '54321'], ['末五碼： 12345', '12345'], ['12345 (12/13/10:30)', '12345'],
+    ['12345(67890)', '12345/67890'], ['12345已匯款', '12345'], ['０２４６８', '02468']].forEach(([i, o]) => assert.strictEqual(gas.parseLast5_(i, false), o, i));
+  assert.strictEqual(gas.parseLast5_('1234', true), '01234', '試算表吃掉開頭的 0 要補回來');
+  assert.strictEqual(gas.parseFormTime_('2026/12/13 上午 10:01:00'), '2026-12-13 10:01:00');
+  assert.strictEqual(gas.parseFormTime_('2026/12/13 下午 1:05:09'), '2026-12-13 13:05:09');
+  assert.strictEqual(gas.parseFormTime_('2026/12/13 上午 12:30:00'), '2026-12-13 00:30:00');
+  assert.strictEqual(gas.parseAdjust_('+5-21'), -16);
+  assert.strictEqual(gas.parseAdjust_(''), 0);
+});
+
+test('真實表單格式匯入：選項算數量和金額、應匯金額比對、保留原文、社群帳號與門市', () => {
+  appendResponse('A', {
+    時間戳記: new Date(), 電子郵件地址: 'shape.one@yahoo.com.tw', 名字: '形狀一', 'Threads帳號': '', '脆帳號/LINE': 'shape_one', 電話: 912000111,
+    '第 3 欄': '刺青吊飾', 訂購數量: '一組10條 450, 一組20條 $900, 一組30條 $1350',
+    [H_PAY]: '2700+5-21=2684', [H_L5]: "'（帳號末五碼）02468", [H_NOTIFY]: 'Threads', 全家門市及門市店號: '全家中山店 012345', 備註或特殊需求: '想一起寄',
+  });
+  appendResponse('A', {
+    時間戳記: new Date(), 電子郵件地址: 'shape.two@gmail.com', 名字: '形狀二', '脆帳號/LINE': 'line_two', 電話: "'0912000222",
+    '第 3 欄': '刺青吊飾', 訂購數量: '一組10條 450', [H_PAY]: 455, [H_L5]: 1357, [H_NOTIFY]: 'LINE', 全家門市及門市店號: '全家信義店 654321',
+  });
+  const rep = sync();
+  assert.strictEqual(rep.A.added, 2);
+  const [a, b] = ordersOf('A').slice(-2);
+  assert.strictEqual(a[F.qty], 3);
+  assert.strictEqual(a[F.amount], 2700);
+  assert.strictEqual(a[F.expected], 2684);
+  assert.strictEqual(a[F.payAmount], 2684);
+  assert.strictEqual(a[F.amountCheck], '相符');
+  assert.strictEqual(a[F.variant], '刺青吊飾・一組10條、一組20條、一組30條');
+  assert.strictEqual(a[F.payLast5], '02468');
+  assert.ok(a[F.payRaw].includes('末五碼填「(帳號末五碼)02468」'), a[F.payRaw]);
+  assert.ok(a[F.payRaw].includes('匯款金額填「2700+5-21=2684」'));
+  assert.strictEqual(a[F.phone], '0912000111', '試算表把電話變數字也要補回 0');
+  assert.strictEqual(a[F.social], 'shape_one');
+  assert.strictEqual(a[F.notify], 'Threads');
+  assert.strictEqual(a[F.store], '全家中山店 012345');
+  assert.strictEqual(a[F.buyerNote], '想一起寄');
+  assert.strictEqual(a[F.payStatus], '待對帳');
+  assert.strictEqual(b[F.amountCheck], '不符（多 21）');
+  assert.strictEqual(b[F.payStatus], '待對帳', '金額對不上先待對帳');
+  assert.strictEqual(b[F.payLast5], '01357');
+  assert.strictEqual(sync().A.changed, 0, '再同步一次不會誤判成有變動');
+});
+
+test('虎爺表單格式：單價寫在標題、組數用填的、兩個 Email 欄、沒有門市題也能匯入', () => {
+  assert.strictEqual(gas.unitPrice_('訂購數量（1組5張$150）\n請填組數'), 150);
+  assert.strictEqual(gas.unitPrice_('訂購數量'), 0);
+  [['1', 1], ['2組', 2], ['1組5張', 1], ['20組', 20], ['３', 3]].forEach(([v, n]) => assert.strictEqual(gas.qtyOf_(v.replace('３', '3'), 150), n, v));
+  assert.strictEqual(gas.qtyOf_('一組10條 450', 0), 1);
+  assert.strictEqual(gas.qtyOf_('一組10條 450, 一組20條 $900', 0), 2);
+  assert.strictEqual(gas.parsePay_('305(多轉的就不用退.忘記扣21元.）'), 305);
+  assert.strictEqual(gas.parsePay_('150*2+5-21=284 '), 284);
+  const d = ordersOf('D');
+  assert.strictEqual(d.length, 500);
+  d.forEach((r) => {
+    assert.strictEqual(r[F.amount], r[F.qty] * 150, r[F.orderId]);
+    assert.strictEqual(r[F.expected], r[F.qty] * 150 - 16);
+    assert.ok(r[F.rawEmail].includes('@'), '兩個 Email 欄取有填的那個');
+    assert.strictEqual(r[F.variant], '虎爺紅色春聯');
+    assert.strictEqual(r[F.store], '');
+  });
+  assert.ok(d.some((r) => String(r[F.amountCheck]).startsWith('不符')), '有忘記扣 21 的會被標出來');
+  assert.ok(d.filter((r) => r[F.payAmount] !== '').every((r) => r[F.payAmount] >= 134), '括號裡的說明數字不能算進匯款金額');
+});
+
+test('沒有 Gmail：用電話＋末五碼查詢，不用登入；只回傳該電話的訂單，個資遮蔽', () => {
+  const res = post({ action: 'lookup', phone: '0912-000-111', last5: '02468' });
+  assert.ok(res.ok, JSON.stringify(res));
+  assert.strictEqual(res.phone, '0912-***-111');
+  assert.strictEqual(res.orders.length, 1);
+  const o = res.orders[0];
+  assert.ok(!('store' in o) && !('social' in o) && !('email' in o) && !('buyerNote' in o), '門市、社群帳號、Email 不給消費者頁');
+  assert.strictEqual(o.name, '形○一');
+  assert.strictEqual(post({ action: 'lookup', phone: '0912000111', last5: '1234' }).error, 'BAD_REQUEST');
+  assert.strictEqual(post({ action: 'lookup', phone: '12345', last5: '02468' }).error, 'BAD_REQUEST');
+});
+
+test('電話＋末五碼猜錯 5 次就鎖住那支電話，猜對也不行', () => {
+  for (let i = 0; i < 5; i++) assert.strictEqual(post({ action: 'lookup', phone: '0912000222', last5: '9999' + i }).error, 'NOT_FOUND');
+  const locked = post({ action: 'lookup', phone: '0912000222', last5: '01357' });
+  assert.strictEqual(locked.error, 'LIMIT');
+  assert.ok(post({ action: 'lookup', phone: '0912000111', last5: '02468' }).ok, '別的電話不受影響');
+});
+
+test('遮蔽規則', () => {
+  assert.strictEqual(gas.maskName_('王小明'), '王○明');
+  assert.strictEqual(gas.maskName_('林一'), '林○');
+  assert.strictEqual(gas.maskName_('歐陽小明'), '歐○○明');
+  assert.strictEqual(gas.maskPhone_('0912345678'), '0912-***-678');
+});
+
+// ---------- 結果 ----------
+let fail = 0;
+results.forEach(([mark, name, err]) => {
+  console.log(mark + ' ' + name);
+  if (err) { fail++; console.log('   ' + (err.stack || err).split('\n').slice(0, 4).join('\n   ')); }
+});
+console.log(`\n${results.length - fail} / ${results.length} 通過`);
+const errs = E.logs.filter((l) => String(l).startsWith('ERR'));
+if (errs.length) console.log('伺服器錯誤紀錄：\n' + errs.join('\n'));
+process.exit(fail ? 1 : 0);
