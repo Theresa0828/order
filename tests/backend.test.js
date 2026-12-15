@@ -111,6 +111,36 @@ test('消費者只看得到自己的訂單，姓名電話有遮蔽', () => {
   assert.strictEqual(other.orders.length, 0);
 });
 
+test('Gmail 登入時，同手機但用其他 Email 下的訂單只回傳筆數，不回傳內容', () => {
+  const myPhone = byId('A-0003')[F.phone];
+  const before = call(owner, 'myOrders');
+  const t = gas.readOrders_();
+  const i = t.rows.findIndex((r) => gas.normEmail_(r[F.email]) !== gas.normEmail_(owner) && r[F.phone] !== myPhone);
+  const other = t.rows[i][F.orderId];
+  const oldPhone = t.rows[i][F.phone];
+  const oldPay = t.rows[i][F.payStatus];
+  const setPhone = (p) => { const tt = gas.readOrders_(); const j = tt.rows.findIndex((r) => r[F.orderId] === other); tt.rows[j][F.phone] = p; gas.writeOrders_(tt, { [j]: true }); gas.bumpDataVersion_(); };
+  try {
+    setPhone(myPhone);
+    const res = call(owner, 'myOrders');
+    assert.strictEqual(res.otherPhoneOrders, before.otherPhoneOrders + 1);
+    assert.deepStrictEqual(res.orders.map((o) => o.orderId).sort(), before.orders.map((o) => o.orderId).sort(), '只列自己 Email 的訂單');
+    assert.ok(!JSON.stringify(res).includes(other), '別的 Email 的訂單內容不能回傳');
+    // 取消的不算
+    call(owner, 'update', { changes: [{ orderId: other, version: byId(other)[F.version], fields: { payStatus: '已取消' } }] });
+    assert.strictEqual(call(owner, 'myOrders').otherPhoneOrders, before.otherPhoneOrders);
+    // 用電話＋末五碼查就看得到全部
+    const l5 = String(byId('A-0003')[F.payLast5]);
+    if (/^\d{5}$/.test(l5)) {
+      const ph = post({ action: 'lookup', phone: myPhone, last5: l5 });
+      assert.ok(ph.ok && ph.orders.some((o) => o.orderId === other), JSON.stringify(ph).slice(0, 200));
+    }
+  } finally {
+    setPhone(oldPhone);
+    call(owner, 'update', { changes: [{ orderId: other, version: byId(other)[F.version], fields: { payStatus: oldPay } }] });
+  }
+});
+
 test('Gmail 的點、大小寫、+後綴不影響查詢', () => {
   assert.strictEqual(call('OwnerTest@Gmail.com', 'myOrders').orders.length, 3);
   assert.strictEqual(call('ownertest+abc@gmail.com', 'myOrders').orders.length, 3);

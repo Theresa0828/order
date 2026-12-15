@@ -135,7 +135,7 @@
 
   async function handle(req) {
     await new Promise((r) => setTimeout(r, 200));
-    const settings0 = { title: '一滴成島', notice: '', contact: 'LINE 私訊團主' };
+    const settings0 = { title: '一滴成島', notice: '', contact: 'Threads @xiii__y' };
     if (req.action === 'lookup') {
       const p = String(req.phone || '').replace(/\D/g, '');
       const l = String(req.last5 || '').replace(/\D/g, '');
@@ -162,15 +162,17 @@
     const email = tok.slice(5);
     const db = load();
     const isAdmin = ADMINS.includes(email);
-    const settings = { title: '一滴成島', notice: '', contact: 'LINE 私訊團主' };
+    const settings = { title: '一滴成島', notice: '', contact: 'Threads @xiii__y' };
 
     if (req.action === 'reportHaomai') {
       return reportHaomai(db, db.rows.find((r) => r[F.orderId] === req.orderId && normEmail(r[F.email]) === normEmail(email)), req.haomaiNo, '消費者（' + email + '）');
     }
     if (req.action === 'myOrders') {
       const ne = normEmail(email);
-      const orders = db.rows.filter((r) => normEmail(r[F.email]) === ne).map((r) => publicOrder(r, db));
-      return { ok: true, email, isAdmin, settings, orders };
+      const mineRows = db.rows.filter((r) => normEmail(r[F.email]) === ne);
+      const phones = new Set(mineRows.map((r) => String(r[F.phone])).filter(Boolean));
+      const otherPhoneOrders = db.rows.filter((r) => phones.has(String(r[F.phone])) && normEmail(r[F.email]) !== ne && r[F.payStatus] !== '已取消' && r[F.payStatus] !== '已退款').length;
+      return { ok: true, email, isAdmin, settings, orders: mineRows.map((r) => publicOrder(r, db)), otherPhoneOrders };
     }
     if (!isAdmin) return err('FORBIDDEN', '這個帳號不是團主');
 

@@ -252,18 +252,24 @@ function readAdmins_() {
 function apiMyOrders_(email) {
   var ne = normEmail_(email);
   var cache = CacheService.getScriptCache();
-  var key = 'q' + getDataVersion_() + '_' + keyedHash_(ne).slice(0, 32);
+  var key = 'q2_' + getDataVersion_() + '_' + keyedHash_(ne).slice(0, 32);
   var hit = cache.get(key);
-  var orders;
+  var got;
   if (hit) {
-    orders = JSON.parse(hit);
+    got = JSON.parse(hit);
   } else {
     var t = readOrders_();
     var hm = haomaiMap_();
-    orders = t.rows
-      .filter(function (r) { return r[F.orderId] && normEmail_(r[F.email]) === ne; })
-      .map(function (r) { return publicOrder_(r, hm); });
-    var s = JSON.stringify(orders);
+    var mine = t.rows.filter(function (r) { return r[F.orderId] && normEmail_(r[F.email]) === ne; });
+    // 同一支手機、但用其他 Email 下的訂單：只回傳筆數，不回傳內容（要看內容得用電話＋末五碼查）
+    var phones = {};
+    mine.forEach(function (r) { var p = normPhone_(r[F.phone]); if (p) phones[p] = true; });
+    var others = t.rows.filter(function (r) {
+      return r[F.orderId] && phones[normPhone_(r[F.phone])] && normEmail_(r[F.email]) !== ne &&
+        r[F.payStatus] !== '已取消' && r[F.payStatus] !== '已退款';
+    }).length;
+    got = { orders: mine.map(function (r) { return publicOrder_(r, hm); }), otherPhoneOrders: others };
+    var s = JSON.stringify(got);
     if (s.length < 90000) cache.put(key, s, 600);
   }
   return {
@@ -271,7 +277,8 @@ function apiMyOrders_(email) {
     email: email,
     isAdmin: isAdmin_(email),
     settings: publicSettings_(),
-    orders: orders,
+    orders: got.orders,
+    otherPhoneOrders: got.otherPhoneOrders,
   };
 }
 

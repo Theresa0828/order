@@ -362,3 +362,12 @@ details.more[open] > summary { margin-bottom: 12px; }
 /* 同團共 N 筆：點了去看這個人的全部訂單 */
 .pill.same { font: inherit; font-size: 13px; font-weight: 800; color: var(--ink); cursor: pointer; min-height: 30px; }
 .pill.same:active { transform: translateY(1px); }
+
+/* 訂單問題聯絡 */
+.ask { margin-top: 12px; }
+.ask .btn { min-height: 46px; font-size: 16px; }
+.ask .fine { margin-top: 6px; text-align: center; }
+/* 同手機還有其他訂單 */
+.phone-hint { background: var(--b); }
+.phone-hint .ph-t { font-weight: 800; font-size: 16px; margin-bottom: 10px; }
+.phone-hint .phone-form { display: grid; gap: 8px; }

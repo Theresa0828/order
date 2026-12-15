@@ -165,6 +165,77 @@
     return h('form', { class: 'hm-form', onsubmit: submit }, input, btn);
   }
 
+  // 「訂單問題聯絡」：打開團主的聯絡方式，並把訂單編號複製好，貼上就能問
+  function contactLink(c) {
+    const url = c.match(/https?:\/\/\S+/);
+    if (url) return url[0];
+    const at = c.match(/@([A-Za-z0-9._]+)/);
+    if (!at) return '';
+    if (/threads/i.test(c)) return 'https://www.threads.com/@' + at[1];
+    if (/line/i.test(c)) return 'https://line.me/R/ti/p/@' + at[1];
+    if (/(^|\W)(ig|instagram)(\W|$)/i.test(c)) return 'https://www.instagram.com/' + at[1];
+    return '';
+  }
+  function contactBox(o) {
+    const c = String((last && last.settings && last.settings.contact) || '').trim();
+    if (!c) return null;
+    const link = contactLink(c);
+    const text = '我的訂單 ' + o.orderId + '（' + o.productName + '）有問題：';
+    const say = () => GB.toast('記得告訴團主訂單編號 ' + o.orderId);
+    const copy = () => { // 不能複製也沒關係，照樣打開聯絡方式
+      try {
+        navigator.clipboard.writeText(text).then(() => GB.toast('已複製訂單編號，貼給團主就好'), say);
+      } catch (e) { say(); }
+    };
+    return h('div', { class: 'ask' },
+      link
+        ? h('a', { class: 'btn full', href: link, target: '_blank', rel: 'noopener noreferrer', onclick: copy }, '💬 訂單問題聯絡')
+        : h('button', { class: 'btn full', type: 'button', onclick: copy }, '💬 訂單問題聯絡'),
+      h('div', { class: 'fine' }, c + '・會幫你複製訂單編號 ' + o.orderId));
+  }
+
+  // 同一支手機還有用其他 Email 下的訂單：只告訴他有幾筆，輸入末五碼才看得到（避免有人拿別人的手機號碼填表單偷看）
+  function phoneHint(n) {
+    const box = h('div', { class: 'card phone-hint' });
+    const intro = () => {
+      clear(box);
+      box.append(
+        h('div', { class: 'ph-t' }, '📱 這支手機還有 ' + n + ' 筆用其他 Email 下的訂單'),
+        h('button', { class: 'btn full', type: 'button', onclick: askForm }, '輸入手機＋末五碼，看全部訂單 ›'));
+    };
+    const askForm = () => {
+      clear(box);
+      const phone = h('input', { type: 'tel', inputmode: 'numeric', autocomplete: 'tel', placeholder: '下單時的手機', maxlength: 13, 'aria-label': '下單時的手機' });
+      const last5 = h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', placeholder: '任一筆的匯款末五碼', maxlength: 5, 'aria-label': '匯款末五碼' });
+      const btn = h('button', { class: 'btn go big full', type: 'submit' }, '看全部訂單');
+      const go = async (e) => {
+        e.preventDefault();
+        const p = phone.value.replace(/\D/g, '');
+        const l = last5.value.replace(/\D/g, '');
+        if (!/^09\d{8}$/.test(p)) { GB.toast('手機要 09 開頭、10 碼', true); phone.focus(); return; }
+        if (!/^\d{5}$/.test(l)) { GB.toast('末五碼要 5 個數字', true); last5.focus(); return; }
+        btn.disabled = true;
+        try {
+          const res = await GB.api('lookup', { phone: p, last5: l }, true);
+          byPhone = { phone: p, last5: l };
+          tab = 'all';
+          render(res);
+          window.scrollTo(0, 0);
+        } catch (err) {
+          btn.disabled = false;
+          GB.toast(err.message, true);
+        }
+      };
+      box.append(
+        h('div', { class: 'ph-t' }, '📱 輸入下單時的手機和末五碼'),
+        h('form', { class: 'phone-form', onsubmit: go }, phone, last5, btn,
+          h('button', { class: 'btn ghost sm', type: 'button', onclick: intro }, '先不要')));
+      phone.focus();
+    };
+    intro();
+    return box;
+  }
+
   function orderCard(o) {
     const pr = progress(o);
     const [mc, title, sub] = pr.msg;
@@ -189,7 +260,8 @@
           o.expected !== '' && o.expected !== undefined && o.expected !== o.amount ? h('span', { class: 'chip' }, '應匯 ', h('b', null, money(o.expected))) : null,
           o.formTime ? h('span', { class: 'chip' }, '下單 ', h('b', null, String(o.formTime).slice(0, 10))) : null,
           o.haomaiNo && !pr.hmForm ? h('span', { class: 'chip' }, '好賣+ ', h('b', { class: 'mono' }, o.haomaiNo)) : null),
-        h('div', { class: 'who' }, [o.name, o.phone].filter(Boolean).join('・'))));
+        h('div', { class: 'who' }, [o.name, o.phone].filter(Boolean).join('・')),
+        pr.closed ? null : contactBox(o)));
     return d;
   }
 
@@ -255,6 +327,8 @@
     } else if (all.some((x) => x.o.payStatus === '待對帳')) {
       view.appendChild(h('div', { class: 'waitbar' }, '⏳ 接著交給團主對帳', h('small', null, '對帳需要時間，謝謝大家耐心等待')));
     }
+
+    if (res.otherPhoneOrders > 0 && !byPhone && !res.preview) view.appendChild(phoneHint(res.otherPhoneOrders));
 
     const n = (k) => (k === 'all' ? all.length : all.filter((x) => x.pr.tab === k).length);
     view.appendChild(h('div', { class: 'prod-tabs ctabs', role: 'tablist' }, TABS.map(([k, label]) => h('button', {
