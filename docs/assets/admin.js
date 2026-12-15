@@ -206,7 +206,37 @@
       el.textContent = n;
       el.parentElement.classList.toggle('zero', !n);
     });
+    PID = personIds();
+    SAME = new Map();
+    S.rows.forEach((o) => { if (!closed(o)) { const k = PID.get(o.orderId) + '|' + o.product; SAME.set(k, (SAME.get(k) || 0) + 1); } });
     ({ pay: viewPay, hm: viewHm, ship: viewShip, all: viewAll, todo: viewTodo })[S.view]();
+  }
+
+  // ---------- 同一個人 ----------
+  // Email 或電話其中一個相同就算同一個人（留了不同 Email、但手機一樣的也會連在一起）
+  let PID = new Map();
+  let SAME = new Map();
+  function personIds() {
+    const parent = new Map();
+    const find = (x) => { while (parent.get(x) !== x) { parent.set(x, parent.get(parent.get(x))); x = parent.get(x); } return x; };
+    const add = (x) => { if (!parent.has(x)) parent.set(x, x); };
+    const join = (a, b) => { add(a); add(b); const ra = find(a); const rb = find(b); if (ra !== rb) parent.set(ra, rb); };
+    S.rows.forEach((o) => {
+      const me = 'id:' + o.orderId;
+      add(me);
+      const em = String(o.email || '').trim().toLowerCase();
+      const ph = String(o.phone || '').replace(/\D/g, '');
+      if (em) join(me, 'em:' + em);
+      if (ph.length >= 8) join(me, 'tel:' + ph);
+    });
+    const id = new Map();
+    S.rows.forEach((o) => id.set(o.orderId, find('id:' + o.orderId)));
+    return id;
+  }
+  const sameCount = (o) => (closed(o) ? 0 : SAME.get(PID.get(o.orderId) + '|' + o.product) || 0);
+  function showPerson(o) {
+    S.q.all = o.phone || o.email || o.name || o.orderId;
+    go('all');
   }
 
   // ---------- 訂單卡片 ----------
@@ -228,6 +258,8 @@
     const payView = opt.key === 'last5' && o.expected !== '' && o.expected !== undefined;
     const flags = (opt.flags || []).slice();
     if (payView && String(o.amountCheck).indexOf('不符') === 0) flags.push(h('span', { class: 'pill red' }, '他填 ' + money(o.payAmount)));
+    const same = sameCount(o);
+    if (same > 1) flags.push(h('button', { class: 'pill o same', type: 'button', onclick: () => showPerson(o) }, '同團共 ' + same + ' 筆 ›'));
     return h('div', { class: 'card oc' + (opt.dim ? ' dim' : '') },
       h('div', { class: 'top' }, key, h('div', { class: 'amt' }, payView ? [h('span', { class: 'amt-tag' }, '應匯'), money(o.expected)] : money(o.amount))),
       h('div', { class: 'info' }, hl(info.filter(Boolean).join('・'), q)),
@@ -372,8 +404,8 @@
   }
 
   // ---------- 找人：同一個人在 5 團的所有訂單 ----------
-  // 用登入 Gmail 認人；沒有 Email 的用電話
-  const personKey = (o) => String(o.email || '').toLowerCase() || (o.phone ? 'tel:' + o.phone : o.orderId);
+  // Email 或電話相同就算同一個人（見 personIds）
+  const personKey = (o) => PID.get(o.orderId) || o.orderId;
 
   function people(q) {
     const map = new Map();
@@ -389,12 +421,14 @@
     const live = os.filter((o) => !closed(o));
     const total = live.reduce((t, o) => t + (Number(o.amount) || 0), 0);
     const p = os[0];
-    const names = Array.from(new Set(os.map((o) => o.name).filter(Boolean)));
+    const uniq = (arr) => Array.from(new Set(arr.filter(Boolean)));
+    const names = uniq(os.map((o) => o.name));
     return h('div', { class: 'card oc pc' },
       h('div', { class: 'top' },
         h('div', { class: 'key name' }, hl(names.join('／') || '（沒填姓名）', q.trim())),
         h('div', { class: 'amt' }, money(total))),
-      h('div', { class: 'info' }, [p.social ? '@' + p.social : '', p.phone, p.email].filter(Boolean).map((t, i) => [i ? '・' : '', hl(t, q.trim())])),
+      h('div', { class: 'info' }, uniq(os.map((o) => (o.social ? '@' + o.social : ''))).concat(uniq(os.map((o) => o.phone)), uniq(os.map((o) => o.email)))
+        .map((t, i) => [i ? '・' : '', hl(t, q.trim())])),
       p.store ? h('div', { class: 'fine' }, '🏪 ' + p.store) : null,
       h('div', { class: 'ol' }, os.map((o) => {
         const [t, c] = stageText(o);

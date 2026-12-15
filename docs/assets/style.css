@@ -358,3 +358,7 @@ details.more[open] > summary { margin-bottom: 12px; }
 .hm-form input { flex: 1; min-width: 0; font-size: 17px; }
 .hm-no { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 15px; }
 .hm-no b { font-size: 17px; }
+
+/* 同團共 N 筆：點了去看這個人的全部訂單 */
+.pill.same { font: inherit; font-size: 13px; font-weight: 800; color: var(--ink); cursor: pointer; min-height: 30px; }
+.pill.same:active { transform: translateY(1px); }

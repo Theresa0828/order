@@ -3,7 +3,7 @@
   'use strict';
   if (window.APP_CONFIG && window.APP_CONFIG.API_URL) return;
 
-  const KEY = 'gb_mock_v6';
+  const KEY = 'gb_mock_v7';
   const ADMINS = ['admin@demo.tw'];
   const FIELDS = ['orderId', 'product', 'productName', 'sourceRow', 'formTime', 'rawEmail', 'email', 'name', 'phone', 'variant', 'qty', 'amount',
     'payLast5', 'payAmount', 'payTime', 'expected', 'payRaw', 'social', 'notify', 'store', 'buyerNote', 'payStatus', 'shipStatus', 'noteCustomer', 'noteInternal',
@@ -89,6 +89,8 @@
     set('B-0006', Object.assign({}, demo, { payLast5: '24680', payStatus: '下單成功' }));
     set('C-0012', Object.assign({}, demo, { payLast5: '24680' }));
     set('D-0009', Object.assign({}, demo, { payLast5: '13579', payStatus: '金額有誤', noteCustomer: '少匯 50 元，補匯後在記事本留言告訴我，謝謝！' }));
+    // 同一個人在同一團又填了一次：手機一樣，但 Email 和末五碼不同
+    set('A-0021', { rawEmail: 'jiaying.work@gmail.com', email: 'jiaying.work@gmail.com', name: '林佳穎', phone: '0957641327', payLast5: '97531', social: 'jiaying.lin' });
     // 沒有 Gmail 的消費者：用電話＋末五碼查
     set('E-0007', { rawEmail: 'mei.chen@yahoo.com.tw', email: 'mei.chen@yahoo.com.tw', name: '陳美玲', phone: '0912345678', payLast5: '11223', social: 'meimei_chen' });
     set('B-0015', { payStatus: '金額有誤', noteCustomer: '多匯 100 元，出貨時退' });
