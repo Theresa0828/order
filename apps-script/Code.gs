@@ -96,6 +96,11 @@ var MAP_COLS = [
 // 匯款加減：應匯金額 = 訂購金額 + 這一格（例：+5-21 = 包材 5 元、開賣場折 21 元）
 var SOURCE_BASE_HEAD = ['產品代碼', '產品名稱', '回應試算表ID或網址', '工作表名稱', '啟用', '好賣+連結', '匯款加減'];
 var DEFAULT_ADJUST = '+5-21';
+// 全站上限（每 10 分鐘）：防止有人大量送假請求，把 Google 每天的驗證額度用光，或一直亂猜電話＋末五碼
+// 60 次／10 分鐘 → 一天最多約 8,600 次失敗，Google 每天約 2 萬次的額度一定還有剩給真的消費者
+var TOKEN_FAIL_CAP = 60;
+var LOOKUP_FAIL_CAP = 60;
+var WINDOW_MIN = 10;
 // 這些題目不是每張表單都有：找不到就略過，不算錯誤
 var OPTIONAL_MAP = { payTime: 1, social: 1, notify: 1, store: 1, buyerNote: 1 };
 
@@ -174,25 +179,35 @@ function verifyIdToken_(token) {
   if (payload.aud !== clientId || !payload.exp || Number(payload.exp) < nowSec) {
     throw userErr_('AUTH', '登入已過期，請重新登入');
   }
+  var issLocal = payload.iss === 'accounts.google.com' || payload.iss === 'https://accounts.google.com';
+  if (!issLocal || !payload.email) throw userErr_('AUTH', '請重新登入');
 
   var cache = CacheService.getScriptCache();
   var key = 'tok_' + sha256_(token);
   var hit = cache.get(key);
   if (hit === '-') throw userErr_('AUTH', '請重新登入');
-  if (hit) return hit;
+  if (hit) return hit; // 已經驗證過的登入不受下面的上限影響
+
+  // 最近 10 分鐘假憑證太多：先不再問 Google，保住每天的驗證額度
+  var fk = windowKey_('tokfail');
+  var fails = Number(cache.get(fk) || 0);
+  if (fails >= TOKEN_FAIL_CAP) {
+    throw userErr_('AUTH', '登入的人太多，請 10 分鐘後再試，或先用下方「電話＋末五碼」查詢');
+  }
+  var tokenFailed = function () { cache.put(fk, String(fails + 1), WINDOW_MIN * 60 + 60); cache.put(key, '-', 300); };
 
   var res = UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(token), {
     muteHttpExceptions: true,
   });
   if (res.getResponseCode() !== 200) {
-    cache.put(key, '-', 300);
+    tokenFailed();
     throw userErr_('AUTH', '請重新登入');
   }
   var info = JSON.parse(res.getContentText());
   var issOk = info.iss === 'accounts.google.com' || info.iss === 'https://accounts.google.com';
   var verified = info.email_verified === true || info.email_verified === 'true';
   if (info.aud !== clientId || !issOk || !verified || !info.email || Number(info.exp) < nowSec) {
-    cache.put(key, '-', 300);
+    tokenFailed();
     throw userErr_('AUTH', '請重新登入');
   }
   var email = String(info.email).toLowerCase();
@@ -255,7 +270,7 @@ function apiMyOrders_(email) {
 
 /**
  * 沒有 Gmail 的消費者：用下單電話＋匯款末五碼查詢。
- * 兩個都對才回傳；同一支電話錯 5 次鎖 1 小時，全站錯太多次也會暫停，避免有人亂猜。
+ * 兩個都對才回傳；同一支電話錯 5 次鎖 1 小時，全站 10 分鐘內錯太多次也會暫停，避免有人亂猜。
  */
 function apiLookup_(phone, last5) {
   var p = normPhone_(phone);
@@ -264,9 +279,10 @@ function apiLookup_(phone, last5) {
   var cache = CacheService.getScriptCache();
   var fk = 'lf_' + keyedHash_(p).slice(0, 24);
   var fails = Number(cache.get(fk) || 0);
-  var gfails = Number(cache.get('lf_all') || 0);
+  var gk = windowKey_('lfall');
+  var gfails = Number(cache.get(gk) || 0);
   if (fails >= 5) throw userErr_('LIMIT', '這支電話試太多次了，請 1 小時後再試，或私訊團主');
-  if (gfails >= 300) throw userErr_('LIMIT', '查詢的人太多，請稍後再試，或改用 Gmail 登入');
+  if (gfails >= LOOKUP_FAIL_CAP) throw userErr_('LIMIT', '查詢的人太多，請 10 分鐘後再試，或改用 Gmail 登入');
 
   var key = 'p' + getDataVersion_() + '_' + keyedHash_(p).slice(0, 32);
   var hit = cache.get(key);
@@ -285,7 +301,7 @@ function apiLookup_(phone, last5) {
   var match = orders.some(function (o) { return String(o.payLast5).split('/').indexOf(l) >= 0; });
   if (!match) {
     cache.put(fk, String(fails + 1), 3600);
-    cache.put('lf_all', String(gfails + 1), 3600);
+    cache.put(gk, String(gfails + 1), WINDOW_MIN * 60 + 60);
     throw userErr_('NOT_FOUND', '電話或末五碼對不上，請確認是下單時填的（這支電話還能試 ' + (4 - fails) + ' 次）');
   }
   return { ok: true, phone: maskPhone_(p), settings: publicSettings_(), orders: orders };
@@ -1141,6 +1157,9 @@ function pad_(n, w) { var s = String(n); while (s.length < w) s = '0' + s; retur
 function padB64_(s) { while (s.length % 4) s += '='; return s; }
 function fmtTime_(d) { return Utilities.formatDate(d, TZ, 'yyyy-MM-dd HH:mm:ss'); }
 function nowStr_() { return fmtTime_(new Date()); }
+
+/** 固定的 10 分鐘區段，例：tokfail_2995670（時間一到自動換新的區段，不會一直鎖住） */
+function windowKey_(name) { return name + '_' + Math.floor(Date.now() / (WINDOW_MIN * 60000)); }
 
 /** 加了祕密鹽的雜湊：電話只有 1 億種可能，單純 SHA-256 可以被暴力還原 */
 function keyedHash_(s) {

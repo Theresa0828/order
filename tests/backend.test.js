@@ -507,6 +507,38 @@ test('獨立專案：setup 自動建立總表，再執行一次不會建第二�
   ['設定', '管理員', '產品來源', '訂單', '修改紀錄'].forEach((n) => assert.ok(created.getSheetByName(n), n));
 });
 
+const clearWindows = () => [...E.cache.keys()].filter((k) => /^(tokfail|lfall)_/.test(k)).forEach((k) => E.cache.delete(k));
+const withTime = (offsetMs, fn) => { const real = Date.now; Date.now = () => real() + offsetMs; try { return fn(); } finally { Date.now = real; } };
+
+test('大量假登入憑證：10 分鐘內超過上限就不再問 Google，額度不會被用光；已登入的人不受影響', () => {
+  clearWindows();
+  assert.ok(call(owner, 'adminList').ok, '先登入一次（之後走快取）');
+  const before = E.fetchCount();
+  for (let i = 0; i < 60; i++) assert.strictEqual(call('attacker' + i + '@gmail.com', 'myOrders', {}, { badSig: true }).error, 'AUTH');
+  assert.strictEqual(E.fetchCount() - before, 60, '前 60 個假憑證才會去問 Google');
+  for (let i = 60; i < 260; i++) call('attacker' + i + '@gmail.com', 'myOrders', {}, { badSig: true });
+  assert.strictEqual(E.fetchCount() - before, 60, '超過上限後，再多假請求也不會用到 Google 額度');
+  const blocked = call('new.buyer@gmail.com', 'myOrders');
+  assert.strictEqual(blocked.error, 'AUTH');
+  assert.ok(blocked.message.includes('電話＋末五碼'), '新登入的人會看到改用電話查詢的提示');
+  assert.ok(call(owner, 'adminList').ok, '已經驗證過的團主不受影響');
+  withTime(11 * 60000, () => assert.ok(call('new.buyer@gmail.com', 'myOrders').ok, '10 分鐘後自動恢復'));
+  clearWindows();
+});
+
+test('有人亂猜電話＋末五碼：10 分鐘內全站錯 60 次才暫停，時間到自動恢復，不會一直被鎖住', () => {
+  clearWindows();
+  for (let i = 0; i < 60; i++) {
+    const r = post({ action: 'lookup', phone: '0930' + String(100000 + i), last5: '00000' });
+    assert.strictEqual(r.error, 'NOT_FOUND', '第 ' + (i + 1) + ' 次');
+  }
+  const r61 = post({ action: 'lookup', phone: '0930999999', last5: '00000' });
+  assert.strictEqual(r61.error, 'LIMIT');
+  assert.ok(r61.message.includes('10 分鐘'));
+  withTime(11 * 60000, () => assert.strictEqual(post({ action: 'lookup', phone: '0930999999', last5: '00000' }).error, 'NOT_FOUND', '10 分鐘後恢復'));
+  clearWindows();
+});
+
 test('遮蔽規則', () => {
   assert.strictEqual(gas.maskName_('王小明'), '王○明');
   assert.strictEqual(gas.maskName_('林一'), '林○');
