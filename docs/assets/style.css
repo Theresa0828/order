@@ -289,7 +289,7 @@ details.more[open] > summary { margin-bottom: 12px; }
 
 /* ---------- 確認視窗 ---------- */
 .ask .sheet { max-width: 420px; }
-.ask-msg { font-size: 19px; font-weight: 800; margin: 6px 0 18px; text-align: center; }
+.ask-msg { font-size: 19px; font-weight: 800; margin: 6px 0 18px; text-align: center; white-space: pre-line; overflow-wrap: anywhere; }
 .ask-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 
 /* ---------- 消費者：我的訂單 ---------- */

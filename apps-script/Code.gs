@@ -708,7 +708,7 @@ function sanitizeField_(k, v) {
       return v;
     case 'email':
       v = toHalf_(v).replace(/\s+/g, '').toLowerCase();
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) throw userErr_('BAD_REQUEST', 'Email 格式不正確：' + v);
+      if (v.length > 120 || !/^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(v)) throw userErr_('BAD_REQUEST', 'Email 格式不正確，只能有英文、數字和 . _ - +：' + v.slice(0, 60));
       return v;
     case 'changed':
       if (v !== '') throw userErr_('BAD_REQUEST', '「內容已變動」只能清除');
@@ -1379,6 +1379,12 @@ function safeCell_(v) {
 // 設定、產品來源
 // ============================================================
 
+/** 只接受 https:// 開頭的網址（試算表裡直接打的也一樣），其他一律當成沒填 */
+function safeUrl_(v) {
+  var u = String(v || '').trim();
+  return /^https:\/\/[^\s<>"']+$/.test(u) && u.length <= 500 ? u : '';
+}
+
 function readSources_() {
   var sh = sheet_(SHEETS.SOURCES);
   var v = sh.getDataRange().getValues();
@@ -1405,7 +1411,7 @@ function readSources_() {
       ref: String(r[col['回應試算表ID或網址']]).trim(),
       sheetName: String(r[col['工作表名稱']]).trim(),
       enabled: !/^(否|n|no|false|0|停用)$/i.test(String(r[col['啟用']]).trim()),
-      haomaiUrl: String(r[col['好賣+連結']] || '').trim(),
+      haomaiUrl: safeUrl_(r[col['好賣+連結']]),
       adjust: parseAdjust_(r[col['匯款加減']]),
       map: map,
     };

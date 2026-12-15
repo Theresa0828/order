@@ -244,6 +244,10 @@
       for (const c of req.changes || []) {
         if ('payStatus' in c.fields && !PAY.includes(c.fields.payStatus)) return err('BAD_REQUEST', '對帳狀態不正確');
         if ('shipStatus' in c.fields && !SHIP.includes(c.fields.shipStatus)) return err('BAD_REQUEST', '出貨狀態不正確');
+        if ('email' in c.fields) {
+          c.fields.email = String(c.fields.email).replace(/\s+/g, '').toLowerCase();
+          if (c.fields.email.length > 120 || !/^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(c.fields.email)) return err('BAD_REQUEST', 'Email 格式不正確，只能有英文、數字和 . _ - +：' + c.fields.email.slice(0, 60));
+        }
       }
       const results = [];
       const changed = [];

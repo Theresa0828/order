@@ -678,8 +678,21 @@
     };
     f.payStatus.addEventListener('change', () => autoSave({ payStatus: f.payStatus.value }, '已改成「' + f.payStatus.value + '」'));
     f.shipStatus.addEventListener('change', () => autoSave({ shipStatus: f.shipStatus.value }, '已改成「' + f.shipStatus.value + '」'));
-    ['noteCustomer', 'noteInternal', 'haomaiNo', 'email'].forEach((k) => {
+    ['noteCustomer', 'noteInternal', 'haomaiNo'].forEach((k) => {
       f[k].addEventListener('change', () => autoSave({ [k]: f[k].value.trim() }, '已儲存'));
+    });
+    // 查詢 Gmail 改了會影響誰查得到這筆，先確認再存；按「不要」就放回原本的
+    f.email.addEventListener('change', async () => {
+      const v = f.email.value.replace(/\s+/g, '').toLowerCase();
+      const cur = get(id).email;
+      if (v === String(cur)) { f.email.value = cur; return; }
+      if (!v) { toast('查詢 Gmail 不能空白', true); f.email.value = cur; return; }
+      if (v.length > 120 || !/^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(v)) {
+        toast('Email 格式不對，只能有英文、數字和 . _ - +', true); f.email.value = cur; return;
+      }
+      const ok = await GB.ask('把查詢 Gmail 改成\n' + v + '？\n改了之後，只有這個 Gmail 登入才查得到這筆', '改成這個');
+      if (!ok) { f.email.value = cur; return; }
+      autoSave({ email: v }, '查詢 Gmail 已改成 ' + v);
     });
     f.shipStatus.disabled = o.payStatus !== '下單成功';
     const kv = [['產品', pname(o.product)], ['款式', [o.variant, o.qty > 1 ? '×' + o.qty : ''].join(' ')], ['金額', money(o.amount)],

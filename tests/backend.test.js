@@ -154,7 +154,7 @@ test('無效、偽造、過期、別的網站的憑證都會被拒絕', () => {
 });
 
 test('非管理員不能使用任何後台功能', () => {
-  ['adminList', 'sync', 'update', 'log', 'setHaomai', 'previewAs'].forEach((a) => {
+  ['adminList', 'sync', 'update', 'log', 'setHaomai', 'previewAs', 'reply'].forEach((a) => {
     assert.strictEqual(call('hacker@gmail.com', a, { changes: [] }).error, 'FORBIDDEN', a);
   });
 });
@@ -870,6 +870,34 @@ test('有人亂猜電話＋末五碼：10 分鐘內全站錯 60 次才暫停，�
   withTime(11 * 60000, () => assert.strictEqual(post({ action: 'lookup', phone: '0930999999', last5: '00000' }).error, 'NOT_FOUND', '10 分鐘後恢復'));
   clearWindows();
 }));
+
+test('試算表裡直接打的好賣+連結：不是 https:// 的一律不給消費者', () => {
+  const sh = E.master.getSheetByName('產品來源');
+  const vals = sh.getDataRange().getValues();
+  const c = vals[0].indexOf('好賣+連結');
+  const r = vals.findIndex((row, i) => i > 0 && row[0] === 'A');
+  const before = vals[r][c];
+  const hm = () => gas.readSources_().find((x) => x.code === 'A').haomaiUrl;
+  ['javascript:alert(1)', 'http://haomai.example', 'https://ok.example/x "onx=', 'data:text/html,hi'].forEach((u) => {
+    sh.getRange(r + 1, c + 1).setValue(u);
+    assert.strictEqual(hm(), '', u);
+  });
+  sh.getRange(r + 1, c + 1).setValue('https://haomai.example/shop/1');
+  assert.strictEqual(hm(), 'https://haomai.example/shop/1');
+  sh.getRange(r + 1, c + 1).setValue(before);
+});
+
+test('後台改查詢 Email：中文、空白夾雜、沒有網域的一律拒絕，正確的才寫入', () => {
+  const o = byId('A-0010');
+  ['de關掉前mo.buyer@gmail.com', 'abc@gmail', '<x>@gmail.com', 'a@b.c', 'x'.repeat(130) + '@gmail.com'].forEach((bad) => {
+    const r = call(owner, 'update', { changes: [{ orderId: 'A-0010', version: byId('A-0010')[F.version], fields: { email: bad } }] });
+    assert.ok(r.error === 'BAD_REQUEST' || (r.results && !r.results[0].ok), bad);
+  });
+  assert.strictEqual(byId('A-0010')[F.email], o[F.email], '錯的都沒有寫進去');
+  const ok = call(owner, 'update', { changes: [{ orderId: 'A-0010', version: byId('A-0010')[F.version], fields: { email: ' New.Buyer+x@Gmail.com ' } }] });
+  assert.ok(ok.ok, JSON.stringify(ok));
+  assert.strictEqual(byId('A-0010')[F.email], 'new.buyer+x@gmail.com');
+});
 
 test('遮蔽規則', () => {
   assert.strictEqual(gas.maskName_('王小明'), '王○明');
