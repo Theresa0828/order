@@ -216,6 +216,7 @@ a { color: var(--drop2); }
 .oc .key.name { font-size: 22px; }
 .oc .key.none { font-size: 18px; color: var(--red); }
 .oc .amt { margin-left: auto; font-size: 20px; font-weight: 900; white-space: nowrap; }
+.oc .amt-tag { font-size: 14px; font-weight: 800; color: var(--muted); margin-right: 5px; }
 .oc .info { font-size: 15px; margin-top: 4px; font-weight: 700; }
 .oc .info .muted { font-weight: 500; }
 .oc .acts { display: flex; align-items: center; gap: 8px; margin-top: 10px; }

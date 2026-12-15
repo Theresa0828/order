@@ -214,7 +214,7 @@
     const flags = (opt.flags || []).slice();
     if (payView && String(o.amountCheck).indexOf('不符') === 0) flags.push(h('span', { class: 'pill red' }, '他填 ' + money(o.payAmount)));
     return h('div', { class: 'card oc' + (opt.dim ? ' dim' : '') },
-      h('div', { class: 'top' }, key, h('div', { class: 'amt' }, money(payView ? o.expected : o.amount))),
+      h('div', { class: 'top' }, key, h('div', { class: 'amt' }, payView ? [h('span', { class: 'amt-tag' }, '應匯'), money(o.expected)] : money(o.amount))),
       h('div', { class: 'info' }, hl(info.filter(Boolean).join('・'), q)),
       flags.length ? h('div', { class: 'flags' }, flags) : null,
       payView && o.payRaw ? h('div', { class: 'fine raw' }, o.payRaw) : null,
