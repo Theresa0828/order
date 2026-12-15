@@ -92,7 +92,7 @@
     const p = o.payStatus, s = o.shipStatus;
     if (p === '已取消' || p === '已退款') return { closed: true, pill: [p, 'gray'], tab: 'all', msg: ['gray', '這筆訂單' + p] };
     if (p === '金額有誤') return { at: 0, bad: true, todo: true, pill: ['金額不對', 'red'], tab: 'pay', msg: ['bad', '匯款金額不對', '請看下方團主的話，或私訊團主'] };
-    if (p === '未匯款') return { at: 0, todo: true, pill: ['未匯款', 'gray'], tab: 'pay', msg: ['act', '還沒收到你的回報', '匯款後到記事本找這團的回報貼文，留言：脆名、此群組 LINE 暱稱、匯款金額、匯款末五碼'] };
+    if (p === '未匯款') return { at: 0, todo: true, pill: ['未匯款', 'gray'], tab: 'pay', msg: ['act', '未收到款項', '請匯好後，在下方「訂單問題聯絡」內，回覆您的匯款末五碼'] };
     if (p === '待對帳') return { at: 0, pill: ['對帳中', 'b'], tab: 'pay', msg: ['wait', '⏳ 團主對帳中', '對帳需要時間，謝謝耐心等待'] };
     if (s === '等開好賣+') return { at: 2, pill: ['下單成功', 'green'], tab: 'ok', msg: ['ok', '✓ 下單成功！', '好賣+開好會通知，再到好賣+下單'] };
     if (s === '請到好賣+下單' && o.haomaiNo) return { at: 2, pill: ['已回報', 'green'], tab: 'ok', msg: ['ok', '✓ 已回報好賣+訂單', '團主確認後會更新'], hmForm: true };
