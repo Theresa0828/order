@@ -4,7 +4,9 @@
   const CFG = window.APP_CONFIG || {};
   const MOCK = !CFG.API_URL;
   // 試用版會把兩個頁面並排，各自用不同的示範帳號登入，所以登入資料分開存
-  const PAGE = /admin/.test(location.pathname) ? 'admin' : 'consumer';
+  // consumer.html?as=訂單編號 是團主在後台按「看他的畫面」，要用團主的登入
+  const PREVIEW_AS = /admin|privacy/.test(location.pathname) ? '' : (new URLSearchParams(location.search).get('as') || '');
+  const PAGE = /admin/.test(location.pathname) || PREVIEW_AS ? 'admin' : 'consumer';
   const DEMO_USER = MOCK && CFG.DEMO_USERS ? CFG.DEMO_USERS[PAGE] : '';
   // 防點擊劫持：正式頁面不能被別的網站用 iframe 包起來（試用版本來就是用 iframe 並排）
   if (!CFG.DEMO_USERS && window.top !== window.self) {
@@ -245,5 +247,5 @@
       h('button', { onclick: () => { GB.resetDemo(); } }, '重設')));
   }
 
-  window.GB = { CFG, MOCK, DEMO_USER, h, clear, drop, toast, money, ask, ls, ss, resetDemo, handleInAppBrowser, renderSignIn, getToken, signOut, api, mockBanner, decodeJwt };
+  window.GB = { CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, ls, ss, resetDemo, handleInAppBrowser, renderSignIn, getToken, signOut, api, mockBanner, decodeJwt };
 })();

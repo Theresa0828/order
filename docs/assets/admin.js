@@ -500,6 +500,8 @@
           },
         }, '儲存'),
         h('div', { class: 'row', style: 'margin-top:12px' },
+          h('a', { class: 'btn sm', href: (GB.CFG.DEMO_USERS ? 'consumer.html' : './') + '?as=' + encodeURIComponent(o.orderId) }, '👀 看他的畫面'),
+          h('div', { class: 'grow' }),
           !closed(o) ? h('button', {
             class: 'btn sm danger', onclick: async () => {
               if (!(await GB.ask('取消這筆訂單？', '取消訂單', true))) return;

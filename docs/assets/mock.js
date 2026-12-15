@@ -147,6 +147,18 @@
     }
     if (!isAdmin) return err('FORBIDDEN', '這個帳號不是團主');
 
+    if (req.action === 'previewAs') {
+      const row = db.rows.find((r) => r[F.orderId] === req.orderId);
+      if (!row) return err('NOT_FOUND', '找不到這筆訂單，請重新整理後台');
+      const ne = normEmail(row[F.email]);
+      const p = String(row[F.phone]).replace(/\D/g, '');
+      const okPhone = /^09\d{8}$/.test(p);
+      return {
+        ok: true, preview: true, name: maskName(row[F.name]), email: String(row[F.email] || '').trim(), phone: okPhone ? maskPhone(p) : '', settings,
+        emailOrders: ne ? db.rows.filter((r) => normEmail(r[F.email]) === ne).map((r) => publicOrder(r, db)) : [],
+        phoneOrders: okPhone ? db.rows.filter((r) => String(r[F.phone]).replace(/\D/g, '') === p).map((r) => publicOrder(r, db)) : [],
+      };
+    }
     if (req.action === 'adminList') {
       return {
         ok: true, user: email, fields: FIELDS, labels: LABELS, rows: db.rows,

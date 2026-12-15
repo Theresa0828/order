@@ -151,6 +151,7 @@ function route_(req) {
     case 'update': return apiUpdate_(email, req.changes);
     case 'log': return apiLog_(req.orderId, req.limit);
     case 'setHaomai': return apiSetHaomai_(email, req.product, req.url);
+    case 'previewAs': return apiPreviewAs_(req.orderId);
     default: throw userErr_('BAD_REQUEST', '未知的操作');
   }
 }
@@ -305,6 +306,33 @@ function apiLookup_(phone, last5) {
     throw userErr_('NOT_FOUND', '電話或末五碼對不上，請確認是下單時填的（這支電話還能試 ' + (4 - fails) + ' 次）');
   }
   return { ok: true, phone: maskPhone_(p), settings: publicSettings_(), orders: orders };
+}
+
+/**
+ * 團主看「這位消費者查詢時看到的畫面」：
+ * 一份是他用 Gmail 登入看到的（依表單 Email），一份是他用電話＋末五碼查看到的（依電話）。
+ * 只有管理員能用；回傳的內容和消費者自己查詢時完全一樣（姓名電話一樣遮蔽）。
+ */
+function apiPreviewAs_(orderId) {
+  var id = String(orderId || '');
+  var t = readOrders_();
+  var row = null;
+  for (var i = 0; i < t.rows.length; i++) if (String(t.rows[i][F.orderId]) === id) { row = t.rows[i]; break; }
+  if (!row) throw userErr_('NOT_FOUND', '找不到這筆訂單，請重新整理後台');
+  var hm = haomaiMap_();
+  var ne = normEmail_(row[F.email]);
+  var p = normPhone_(row[F.phone]);
+  var live = t.rows.filter(function (r) { return r[F.orderId]; });
+  return {
+    ok: true,
+    preview: true,
+    name: maskName_(row[F.name]),
+    email: String(row[F.email] || '').trim(),
+    phone: /^09\d{8}$/.test(p) ? maskPhone_(p) : '',
+    settings: publicSettings_(),
+    emailOrders: ne ? live.filter(function (r) { return normEmail_(r[F.email]) === ne; }).map(function (r) { return publicOrder_(r, hm); }) : [],
+    phoneOrders: /^09\d{8}$/.test(p) ? live.filter(function (r) { return normPhone_(r[F.phone]) === p; }).map(function (r) { return publicOrder_(r, hm); }) : [],
+  };
 }
 
 function publicOrder_(r, hm) {

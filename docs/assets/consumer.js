@@ -48,7 +48,30 @@
     });
   }
 
+  // 團主預覽（consumer.html?as=訂單編號）：看這位消費者用 Gmail 登入／用電話查時看到的畫面
+  let pv = null;
+  let pvMode = '';
+  function previewRes() {
+    const orders = pvMode === 'phone' ? pv.phoneOrders : pv.emailOrders;
+    return { preview: true, email: pvMode === 'phone' ? '' : pv.email, phone: pvMode === 'phone' ? pv.phone : '', settings: pv.settings, orders };
+  }
+  async function loadPreview(quiet) {
+    if (quiet !== true) clear(view).appendChild(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), '讀取中'));
+    try {
+      pv = await GB.api('previewAs', { orderId: GB.PREVIEW_AS });
+    } catch (e) {
+      clear(view).appendChild(h('div', { class: 'card empty-c' },
+        h('h2', null, '看不到這個人的畫面'), h('p', null, e.message),
+        h('a', { class: 'btn go', href: 'admin.html' }, '‹ 回後台')));
+      return;
+    }
+    if (!pvMode) pvMode = /@gmail\.com$/.test(pv.email) && pv.emailOrders.length ? 'email' : (pv.phoneOrders.length ? 'phone' : 'email');
+    last = null;
+    render(previewRes());
+  }
+
   async function load(quiet) {
+    if (GB.PREVIEW_AS) return loadPreview(quiet);
     if (quiet !== true) clear(view).appendChild(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), '查詢中'));
     let res;
     try {
@@ -140,11 +163,28 @@
     clear(view);
     if (s.notice) view.appendChild(h('div', { class: 'notice' }, s.notice));
 
-    view.appendChild(h('div', { class: 'me' },
-      h('span', { class: 'grow' }, h('strong', null, res.email || res.phone)),
-      res.isAdmin ? h('a', { class: 'btn sm', href: 'admin.html' }, '後台') : null,
-      h('button', { class: 'btn sm', 'aria-label': '重新整理', onclick: () => load() }, '⟳'),
-      h('button', { class: 'btn ghost', onclick: () => { GB.signOut(); showSignIn(); } }, '登出')));
+    if (res.preview) {
+      const modeBtn = (m, label, n) => h('button', {
+        class: pvMode === m ? 'on' : '', role: 'tab', 'aria-selected': pvMode === m ? 'true' : 'false',
+        onclick: () => { pvMode = m; tab = 'all'; opened.clear(); last = null; render(previewRes()); },
+      }, label, h('span', { class: 'cnt' }, n));
+      view.appendChild(h('div', { class: 'pv-bar' },
+        h('div', { class: 'row' },
+          h('a', { class: 'btn sm', href: 'admin.html' }, '‹ 回後台'),
+          h('span', { class: 'grow pv-who' }, '👀 ', h('b', null, pv.name || '這位消費者'), ' 看到的畫面'),
+          h('button', { class: 'btn sm', 'aria-label': '重新整理', onclick: () => load() }, '⟳')),
+        h('div', { class: 'prod-tabs ctabs', role: 'tablist' },
+          pv.email ? modeBtn('email', '用 Gmail 登入', pv.emailOrders.length) : null,
+          pv.phone ? modeBtn('phone', '用電話查', pv.phoneOrders.length) : null),
+        h('div', { class: 'fine' }, pvMode === 'phone' ? pv.phone : pv.email,
+          pvMode === 'email' && pv.email && !/@gmail\.com$/.test(pv.email) ? '（不是 Gmail，可能登不進來）' : '')));
+    } else {
+      view.appendChild(h('div', { class: 'me' },
+        h('span', { class: 'grow' }, h('strong', null, res.email || res.phone)),
+        res.isAdmin ? h('a', { class: 'btn sm', href: 'admin.html' }, '後台') : null,
+        h('button', { class: 'btn sm', 'aria-label': '重新整理', onclick: () => load() }, '⟳'),
+        h('button', { class: 'btn ghost', onclick: () => { GB.signOut(); showSignIn(); } }, '登出')));
+    }
 
     if (!res.orders.length) {
       view.appendChild(h('div', { class: 'card empty-c' },
@@ -154,7 +194,7 @@
           h('li', null, '下單時填的不是 Gmail → 私訊團主幫你綁定'),
           h('li', null, '剛填完表單 → 過幾分鐘再查')),
         s.contact ? h('p', null, '團主：', h('strong', null, s.contact)) : null,
-        h('button', { class: 'btn', onclick: () => { GB.signOut(); showSignIn(); } }, '換帳號登入')));
+        res.preview ? null : h('button', { class: 'btn', onclick: () => { GB.signOut(); showSignIn(); } }, '換帳號登入')));
       view.appendChild(h('p', { class: 'fine', style: 'text-align:center' }, h('a', { href: 'privacy.html' }, '隱私權政策')));
       return;
     }
@@ -203,5 +243,7 @@
     });
   }
 
-  if (GB.getToken()) load(); else showSignIn();
+  if (GB.PREVIEW_AS && !GB.getToken()) {
+    clear(view).appendChild(h('div', { class: 'card empty-c' }, h('h2', null, '請先登入後台'), h('a', { class: 'btn go', href: 'admin.html' }, '‹ 回後台')));
+  } else if (GB.getToken()) load(); else showSignIn();
 })();

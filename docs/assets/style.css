@@ -345,3 +345,10 @@ details.more[open] > summary { margin-bottom: 12px; }
 .policy a { color: #1E6FB0; }
 .policy .hero .fine { margin: 6px 0 0; }
 .center { text-align: center; }
+
+/* 團主預覽消費者畫面 */
+.pv-bar { background: var(--b-soft); border: var(--bw) solid var(--ink); border-radius: var(--r); padding: 10px 12px; margin-bottom: 14px; }
+.pv-bar .row { display: flex; align-items: center; gap: 8px; }
+.pv-bar .pv-who { font-size: 15px; font-weight: 700; }
+.pv-bar .prod-tabs { margin: 10px 0 4px; }
+.pv-bar .fine { word-break: break-all; }

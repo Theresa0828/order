@@ -122,7 +122,7 @@ test('無效、偽造、過期、別的網站的憑證都會被拒絕', () => {
 });
 
 test('非管理員不能使用任何後台功能', () => {
-  ['adminList', 'sync', 'update', 'log', 'setHaomai'].forEach((a) => {
+  ['adminList', 'sync', 'update', 'log', 'setHaomai', 'previewAs'].forEach((a) => {
     assert.strictEqual(call('hacker@gmail.com', a, { changes: [] }).error, 'FORBIDDEN', a);
   });
 });
@@ -486,6 +486,27 @@ test('沒有 Gmail：用電話＋末五碼查詢，不用登入；只回傳該�
   assert.strictEqual(o.name, '形○一');
   assert.strictEqual(post({ action: 'lookup', phone: '0912000111', last5: '1234' }).error, 'BAD_REQUEST');
   assert.strictEqual(post({ action: 'lookup', phone: '12345', last5: '02468' }).error, 'BAD_REQUEST');
+});
+
+test('團主「看他的畫面」：和消費者自己用 Gmail 登入、用電話查看到的完全一樣', () => {
+  // Gmail 登入
+  const mine = call(owner, 'myOrders').orders;
+  const pv = call(owner, 'previewAs', { orderId: 'A-0003' });
+  assert.ok(pv.ok && pv.preview, JSON.stringify(pv));
+  assert.deepStrictEqual(pv.emailOrders, mine);
+  assert.ok(pv.name.includes('○'), '姓名一樣遮蔽');
+  // 電話查詢
+  const row = orders().find((r) => r[F.phone] === '0912000111');
+  const pv2 = call(owner, 'previewAs', { orderId: row[F.orderId] });
+  const lk = post({ action: 'lookup', phone: '0912000111', last5: '02468' });
+  assert.ok(lk.ok);
+  assert.deepStrictEqual(pv2.phoneOrders, lk.orders);
+  assert.strictEqual(pv2.phone, '0912-***-111');
+  [].concat(pv.emailOrders, pv.phoneOrders, pv2.phoneOrders).forEach((o) => {
+    assert.ok(!('noteInternal' in o) && !('store' in o) && !('rawEmail' in o) && !('updatedBy' in o), '不多給內部欄位');
+  });
+  assert.strictEqual(call(owner, 'previewAs', { orderId: 'Z-9999' }).error, 'NOT_FOUND');
+  assert.strictEqual(call(owner, 'previewAs', {}).error, 'NOT_FOUND');
 });
 
 test('電話＋末五碼猜錯 5 次就鎖住那支電話，猜對也不行', () => {
