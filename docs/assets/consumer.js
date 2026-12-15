@@ -96,7 +96,7 @@
     if (p === '待對帳') return { at: 0, pill: ['對帳中', 'b'], tab: 'pay', msg: ['wait', '⏳ 團主對帳中', '對帳需要時間，謝謝耐心等待'] };
     if (s === '等開好賣+') return { at: 2, pill: ['下單成功', 'green'], tab: 'ok', msg: ['ok', '✓ 下單成功！', '好賣+開好會通知，再到好賣+下單'] };
     if (s === '請到好賣+下單' && o.haomaiNo) return { at: 2, pill: ['已回報', 'green'], tab: 'ok', msg: ['ok', '✓ 已回報好賣+訂單', '團主確認後會更新'], hmForm: true };
-    if (s === '請到好賣+下單') return { at: 2, todo: true, pill: ['去好賣+下單', 'o'], tab: 'ok', msg: ['act', '👉 請到好賣+下單', '下單後回報好賣+訂單編號'], link: o.haomaiUrl, hmForm: true };
+    if (s === '請到好賣+下單') return { at: 2, todo: true, pill: ['去好賣+下單', 'o'], tab: 'ok', msg: ['act', '👉 請到好賣+下單', o.haomaiUrl ? '下單後回報好賣+訂單編號' : '好賣+連結請看群組公告，下單後回報好賣+訂單編號'], link: o.haomaiUrl, hmForm: true };
     if (s === '已在好賣+下單') return { at: 3, pill: ['等出貨', 'green'], tab: 'ok', msg: ['ok', '✓ 已收到你的好賣+訂單', '出貨會通知'] };
     if (s === '缺貨') return { at: 3, bad: true, pill: ['缺貨', 'red'], tab: 'ok', msg: ['bad', '部分商品缺貨', '請看下方團主的話'] };
     if (s === '已出貨') return { at: 4, pill: ['已出貨', 'green'], tab: 'shipped', msg: ['ok', '📦 已出貨', '請留意好賣+的取貨通知'] };

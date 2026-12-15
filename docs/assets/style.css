@@ -394,3 +394,7 @@ details.more[open] > summary { margin-bottom: 12px; }
 .chat .done-t { text-align: center; }
 .qbox { margin: 14px 0; padding: 12px; border: 2px solid var(--ink); border-radius: 12px; background: #FFFDF8; }
 .qbox h3 { margin: 0 0 4px; font-size: 16px; }
+
+/* 背景儲存狀態 */
+.save-state { font-size: 13px; font-weight: 800; color: var(--muted); white-space: nowrap; }
+.form select:disabled { opacity: .55; cursor: not-allowed; }

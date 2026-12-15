@@ -92,6 +92,8 @@
   function toast(msg, isError, action) {
     let wrap = document.querySelector('.toast-wrap');
     if (!wrap) { wrap = h('div', { class: 'toast-wrap', 'aria-live': 'polite' }); document.body.appendChild(wrap); }
+    // 只留最新一則，不要疊起來蓋住畫面（錯誤訊息留著）
+    wrap.querySelectorAll('.toast:not(.error)').forEach((x) => x.remove());
     const t = h('div', { class: 'toast' + (isError ? ' error' : ''), role: 'status' }, h('span', null, msg));
     if (action) t.appendChild(h('button', { onclick: () => { t.remove(); action.fn(); } }, action.label));
     wrap.appendChild(t);
@@ -231,7 +233,7 @@
   }
 
   function resetDemo() {
-    ls.del('gb_mock_v8');
+    ls.del('gb_mock_v9');
     try { sessionStorage.clear(); } catch (e) { /* ignore */ }
     if (DEMO_USER) ss.set(TOKEN_KEY, 'mock:' + DEMO_USER);
     location.reload();

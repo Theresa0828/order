@@ -607,8 +607,8 @@ function apiUpdate_(user, changes) {
   });
 
   return withLock_(function () {
-    var t = readOrders_();
-    var hm = haomaiMap_();
+    // 改 20 筆以內：只讀那幾列，按鈕回應快；更多筆（批次）才讀整張表
+    var t = clean.length <= 20 ? readOrdersFor_(clean.map(function (c) { return c.orderId; })) : readOrders_();
     var now = nowStr_();
     var touched = {};
     var logs = [];
@@ -621,6 +621,13 @@ function apiUpdate_(user, changes) {
         results.push({ orderId: c.orderId, ok: false, reason: 'CONFLICT' });
         return;
       }
+      // 好賣+／出貨要等對帳成功才能往前；整批檢查完才寫
+      var payAfter = c.fields.payStatus !== undefined ? c.fields.payStatus : row[F.payStatus];
+      if (c.fields.shipStatus !== undefined && c.fields.shipStatus !== '等開好賣+' && payAfter !== '下單成功' &&
+          c.fields.shipStatus !== row[F.shipStatus]) {
+        results.push({ orderId: c.orderId, ok: false, reason: 'NOT_PAID' });
+        return;
+      }
       var any = false;
       Object.keys(c.fields).forEach(function (k) {
         var nv = c.fields[k];
@@ -631,11 +638,13 @@ function apiUpdate_(user, changes) {
           any = true;
         }
       });
-      // 好賣+已經開好的團：對帳完成後直接進到「請到好賣+下單」
-      if (any && c.fields.shipStatus === undefined && row[F.payStatus] === '下單成功' &&
-          row[F.shipStatus] === '等開好賣+' && hm[row[F.product]]) {
-        row[F.shipStatus] = '請到好賣+下單';
-        logs.push([now, user, '自動：好賣+已開', c.orderId, FIELD_LABEL.shipStatus, '等開好賣+', '請到好賣+下單']);
+      // 對帳和好賣+／出貨連動（團主沒有自己指定出貨狀態時）
+      if (any && c.fields.shipStatus === undefined) {
+        var auto = linkedShip_(row[F.payStatus], row[F.shipStatus]);
+        if (auto !== row[F.shipStatus]) {
+          logs.push([now, user, '自動：跟著對帳狀態', c.orderId, FIELD_LABEL.shipStatus, row[F.shipStatus], auto]);
+          row[F.shipStatus] = auto;
+        }
       }
       if (any) {
         row[F.version] = Number(row[F.version]) + 1;
@@ -645,12 +654,46 @@ function apiUpdate_(user, changes) {
       }
       results.push({ orderId: c.orderId, ok: true });
     });
-    writeOrders_(t, touched);
+    if (t.partial) writeOrderRows_(t, touched); else writeOrders_(t, touched);
     appendLog_(logs);
     if (logs.length) bumpDataVersion_();
     var rows = Object.keys(touched).map(function (i) { return t.rows[Number(i)]; });
     return { ok: true, results: results, rows: rows };
   });
+}
+
+/** 一次性：之前已經「下單成功」但還停在「等開好賣+」的訂單，改成「請到好賣+下單」（在編輯器執行） */
+function advancePaidOrders() {
+  return withLock_(function () {
+    var t = readOrders_();
+    var now = nowStr_();
+    var touched = {};
+    var logs = [];
+    t.rows.forEach(function (row, i) {
+      if (!row[F.orderId] || row[F.payStatus] !== '下單成功' || row[F.shipStatus] !== '等開好賣+') return;
+      row[F.shipStatus] = '請到好賣+下單';
+      row[F.version] = Number(row[F.version]) + 1;
+      row[F.updatedAt] = now;
+      row[F.updatedBy] = '系統';
+      touched[i] = 1;
+      logs.push([now, '系統', '自動：跟著對帳狀態', row[F.orderId], FIELD_LABEL.shipStatus, '等開好賣+', '請到好賣+下單']);
+    });
+    writeOrders_(t, touched);
+    appendLog_(logs);
+    if (logs.length) bumpDataVersion_();
+    console.log('改成「請到好賣+下單」：' + logs.length + ' 筆');
+    return logs.length;
+  });
+}
+
+/**
+ * 對帳狀態決定好賣+／出貨能走到哪：
+ * - 下單成功：直接到「請到好賣+下單」（消費者馬上看到要去好賣+）
+ * - 其他（待對帳、金額有誤、取消…）：還沒到好賣+那一步的，退回「等開好賣+」；已經在好賣+下單或出貨的不動
+ */
+function linkedShip_(pay, ship) {
+  if (pay === '下單成功') return ship === '等開好賣+' ? '請到好賣+下單' : ship;
+  return ship === '請到好賣+下單' ? '等開好賣+' : ship;
 }
 
 function sanitizeField_(k, v) {
@@ -1223,8 +1266,7 @@ function amountCheck_(amount, payAmount) {
 // 讀寫「訂單」工作表
 // ============================================================
 
-function readOrders_() {
-  var sh = sheet_(SHEETS.ORDERS);
+function checkOrderHeader_(sh) {
   var n = ORDER_FIELDS.length;
   if (sh.getMaxColumns() < n) sh.insertColumnsAfter(sh.getMaxColumns(), n - sh.getMaxColumns());
   var header = sh.getRange(1, 1, 1, n).getValues()[0];
@@ -1237,16 +1279,27 @@ function readOrders_() {
       throw userErr_('SCHEMA', '「訂單」工作表的欄位被改動了（第 ' + (i + 1) + ' 欄應該是「' + f[1] + '」），為避免資料錯亂已停止。');
     }
   });
+}
+
+function normOrderRow_(r) {
+  for (var c = 0; c < ORDER_FIELDS.length; c++) {
+    var k = ORDER_FIELDS[c][0];
+    var v = r[c];
+    if (NUM_FIELDS[k]) r[c] = (v === '' || v === null) ? '' : Number(v);
+    else r[c] = v instanceof Date ? fmtTime_(v) : String(v === null ? '' : v);
+  }
+  return r;
+}
+
+function readOrders_() {
+  var sh = sheet_(SHEETS.ORDERS);
+  var n = ORDER_FIELDS.length;
+  checkOrderHeader_(sh);
   var last = sh.getLastRow();
   var rows = last > 1 ? sh.getRange(2, 1, last - 1, n).getValues() : [];
   var byId = {};
   rows.forEach(function (r, i) {
-    for (var c = 0; c < n; c++) {
-      var k = ORDER_FIELDS[c][0];
-      var v = r[c];
-      if (NUM_FIELDS[k]) r[c] = (v === '' || v === null) ? '' : Number(v);
-      else r[c] = v instanceof Date ? fmtTime_(v) : String(v === null ? '' : v);
-    }
+    normOrderRow_(r);
     var id = r[F.orderId];
     if (id) {
       if (byId[id] !== undefined) throw userErr_('SCHEMA', '「訂單」工作表中訂單編號重複：' + id);
@@ -1254,6 +1307,41 @@ function readOrders_() {
     }
   });
   return { sh: sh, rows: rows, byId: byId };
+}
+
+/**
+ * 只讀這幾筆訂單（團主改一兩筆狀態時用，不用讀整張表）。
+ * 先讀「訂單編號」一欄找到列，再只讀那幾列。rows 是稀疏的，寫回要用 writeOrderRows_。
+ */
+function readOrdersFor_(ids) {
+  var sh = sheet_(SHEETS.ORDERS);
+  var n = ORDER_FIELDS.length;
+  checkOrderHeader_(sh);
+  var last = sh.getLastRow();
+  var col = last > 1 ? sh.getRange(2, 1, last - 1, 1).getValues() : [];
+  var want = {};
+  ids.forEach(function (id) { want[id] = true; });
+  var rows = {};
+  var byId = {};
+  col.forEach(function (r, i) {
+    var id = String(r[0] === null ? '' : r[0]);
+    if (!want[id]) return;
+    if (byId[id] !== undefined) throw userErr_('SCHEMA', '「訂單」工作表中訂單編號重複：' + id);
+    byId[id] = i;
+  });
+  Object.keys(byId).forEach(function (id) {
+    var i = byId[id];
+    rows[i] = normOrderRow_(sh.getRange(i + 2, 1, 1, n).getValues()[0]);
+  });
+  return { sh: sh, rows: rows, byId: byId, partial: true };
+}
+
+/** 一列一列寫回（只寫有改的那幾列） */
+function writeOrderRows_(t, touched) {
+  Object.keys(touched).forEach(function (k) {
+    var i = Number(k);
+    t.sh.getRange(i + 2, 1, 1, ORDER_FIELDS.length).setValues([safeRow_(t.rows[i])]);
+  });
 }
 
 function writeOrders_(t, touched) {

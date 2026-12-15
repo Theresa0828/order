@@ -101,25 +101,72 @@
     return { orderId: o.orderId, version: o.version, fields: f };
   }
 
-  async function save(changes) {
-    changes = changes.filter((c) => Object.keys(c.fields).length);
-    if (!changes.length) return true;
-    let res;
-    try {
-      res = await GB.api('update', { changes });
-    } catch (e) {
-      toast(e.message, true);
-      if (e.code === 'AUTH') showSignIn(e.message);
-      return false;
-    }
-    res.rows.forEach((arr) => { const o = toObj(arr); const i = S.byId.get(o.orderId); if (i !== undefined) S.rows[i] = o; });
-    if (res.results.some((r) => !r.ok)) {
-      toast('有人剛改過這筆，已重新載入', true);
-      await loadAll(true);
-      return false;
-    }
-    return true;
+  // 對帳狀態決定好賣+／出貨能走到哪（和後端 linkedShip_ 一樣）
+  function linkedShip(pay, ship) {
+    if (pay === '下單成功') return ship === '等開好賣+' ? '請到好賣+下單' : ship;
+    return ship === '請到好賣+下單' ? '等開好賣+' : ship;
   }
+
+  // 按下去畫面先改好，背景依序送出；送不出去就還原、重新載入並說明
+  const queue = [];
+  let pumping = false;
+  function save(changes) {
+    changes = changes.filter((c) => Object.keys(c.fields).length);
+    changes.forEach((c) => {
+      const o = get(c.orderId);
+      if (!o) return;
+      Object.assign(o, c.fields);
+      if (c.fields.shipStatus === undefined) o.shipStatus = linkedShip(o.payStatus, o.shipStatus);
+    });
+    if (changes.length) { queue.push(changes); pump(); }
+    return Promise.resolve(true);
+  }
+  function saveState(text) {
+    const el = $('#saveState');
+    if (!el) return;
+    el.textContent = text;
+    el.classList.toggle('hidden', !text);
+  }
+  async function pump() {
+    if (pumping) return;
+    pumping = true;
+    saveState('儲存中…');
+    while (queue.length) {
+      // 版本用畫面上最新的（前一筆送完會更新），別人剛改過才會被擋
+      const payload = queue[0].map((c) => ({ orderId: c.orderId, version: (get(c.orderId) || {}).version, fields: c.fields }));
+      let res = null;
+      let err = null;
+      try { res = await GB.api('update', { changes: payload }); } catch (e) { err = e; }
+      if (!err && res.results.some((r) => !r.ok)) {
+        err = { message: res.results.some((r) => r.reason === 'NOT_PAID') ? '要先對帳成功，才能改好賣+／出貨' : '有人剛改過這筆' };
+      }
+      if (err) {
+        queue.length = 0;
+        pumping = false;
+        saveState('');
+        if (err.code === 'AUTH') { showSignIn(err.message); return; }
+        toast('沒有存到：' + err.message + '，已重新載入', true);
+        await loadAll(true);
+        return;
+      }
+      queue.shift();
+      let differs = false;
+      res.rows.forEach((arr) => {
+        const srv = toObj(arr);
+        const i = S.byId.get(srv.orderId);
+        if (i === undefined) return;
+        const cur = S.rows[i];
+        if (queue.some((q) => q.some((c) => c.orderId === srv.orderId))) { cur.version = srv.version; return; }
+        if (cur.payStatus !== srv.payStatus || cur.shipStatus !== srv.shipStatus) differs = true;
+        Object.assign(cur, srv); // 同一個物件：打開中的詳細資料也拿得到新版本
+      });
+      if (differs) render();
+    }
+    pumping = false;
+    saveState('✓ 已儲存');
+    setTimeout(() => { if (!pumping) saveState(''); }, 2000);
+  }
+  window.addEventListener('beforeunload', (e) => { if (queue.length) { e.preventDefault(); e.returnValue = ''; } });
 
   /** 改一筆，畫面上提供「復原」 */
   async function act(o, fields, msg) {
@@ -171,7 +218,7 @@
 
     const view = S.view;
     if (view === 'hm') root.appendChild(haomaiPanel());
-    if (view !== 'todo' && !hmNotOpen()) root.appendChild(searchBox(view));
+    if (view !== 'todo') root.appendChild(searchBox(view));
     body = h('div');
     root.appendChild(body);
     renderBody();
@@ -293,9 +340,9 @@
     }
   }
 
-  function more(title, rows, opt) {
+  function more(title, rows, opt, open) {
     if (!rows.length) return;
-    const d = h('details', { class: 'more' }, h('summary', null, title + '（' + rows.length + '）'));
+    const d = h('details', { class: 'more', open: !!open }, h('summary', null, title + '（' + rows.length + '）'));
     rows.slice(0, 200).forEach((o) => d.appendChild(card(o, typeof opt === 'function' ? opt(o) : opt)));
     body.appendChild(d);
   }
@@ -311,16 +358,23 @@
     const q = S.q.pay.trim();
     const rows = pick((o) => o.payStatus === '待對帳');
     if (q) rows.sort((a, b) => (b.payLast5 === q) - (a.payLast5 === q));
+    // 已經對好帳的人：最近對的排前面；搜尋時一起找，不會「消失」
+    const done = pick((o) => o.payStatus === '下單成功')
+      .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
     list(rows, (o) => ({
       key: 'last5',
       actions: [
         ['✓ 對到了', 'go big', () => act(o, { payStatus: '下單成功' }, (o.name || o.orderId) + ' 下單成功')],
         ['金額不對', 'sm', () => act(o, { payStatus: '金額有誤' }, (o.name || o.orderId) + ' 移到「要處理」')],
       ],
-    }), q ? '找不到「' + q + '」' : '全部對完了！');
+    }), q ? (done.length ? '「' + q + '」已經對好帳了 ↓' : '找不到「' + q + '」') : '全部對完了！');
     more('沒填後五碼', pick((o) => o.payStatus === '未匯款'), (o) => ({
       key: 'name+5', actions: [['✓ 對到了', 'go', () => act(o, { payStatus: '下單成功' }, (o.name || o.orderId) + ' 下單成功')]],
     }));
+    more('✓ 已對好帳', done, (o) => ({
+      key: 'last5', dim: true, flags: [h('span', { class: 'pill green' }, '下單成功')],
+      actions: [['改回待對帳', 'sm', () => act(o, { payStatus: '待對帳' }, (o.name || o.orderId) + ' 改回待對帳')]],
+    }), !!q && done.length > 0);
   }
 
   // ---------- ② 好賣+ ----------
@@ -368,14 +422,7 @@
       hmEditing ? h('button', { class: 'btn ghost', onclick: () => { hmEditing = false; render(); } }, '取消') : null);
   }
 
-  function hmNotOpen() {
-    if (S.view !== 'hm' || !S.product) return false;
-    const p = S.products.find((x) => x.code === S.product);
-    return !!p && !p.haomaiUrl;
-  }
-
   function viewHm() {
-    if (hmNotOpen()) { more('下單成功・等好賣+開', pick(STAGE.hmWait), { key: 'name' }); return; }
     // 消費者回報了好賣+訂單編號的排前面：拿編號到好賣+後台對，對到就按
     const rows = pick(STAGE.hm);
     const q = S.q.hm.trim();
@@ -581,8 +628,8 @@
     if (!o) return;
     const close = () => bg.remove();
     const f = {
-      payStatus: h('select', null, S.pay.map((v) => h('option', { value: v, selected: v === o.payStatus }, v))),
-      shipStatus: h('select', null, S.ship.map((v) => h('option', { value: v, selected: v === o.shipStatus }, v))),
+      payStatus: h('select', { 'aria-label': '對帳' }, S.pay.map((v) => h('option', { value: v, selected: v === o.payStatus }, v))),
+      shipStatus: h('select', { 'aria-label': '好賣+／出貨' }, S.ship.map((v) => h('option', { value: v, selected: v === o.shipStatus }, v))),
       noteCustomer: h('textarea', { maxlength: 500, placeholder: '例：少匯 50 元，請補匯' }, o.noteCustomer),
       noteInternal: h('textarea', { maxlength: 500, placeholder: '只有後台看得到' }, o.noteInternal),
       email: h('input', { type: 'email', value: o.email }),
@@ -590,6 +637,37 @@
     };
     const hist = h('div', { class: 'hist' }, h('span', { class: 'spinner' }));
     const [st, sc] = stageText(o);
+    const pill = h('span', { class: 'pill ' + sc }, st);
+    // 畫面跟著最新資料：好賣+／出貨要對帳成功才能選
+    const refresh = () => {
+      const cur = get(id);
+      if (!cur) return;
+      Object.keys(f).forEach((k) => { if (document.activeElement !== f[k]) f[k].value = cur[k] === undefined ? '' : cur[k]; });
+      f.shipStatus.disabled = cur.payStatus !== '下單成功';
+      const [t2, c2] = stageText(cur);
+      pill.className = 'pill ' + c2;
+      pill.textContent = t2;
+    };
+    // 改了就存，不用按儲存；可以復原
+    const autoSave = async (fields, msg) => {
+      const cur = get(id);
+      const before = Object.assign({}, cur);
+      const ch = change(cur, fields);
+      if (!Object.keys(ch.fields).length) return;
+      await save([ch]);
+      render();
+      refresh();
+      const after = get(id);
+      const undo = {};
+      EDIT_KEYS.forEach((k) => { if (String(before[k]) !== String(after[k])) undo[k] = before[k]; });
+      toast(msg, false, { label: '復原', fn: async () => { await save([change(get(id), undo)]); render(); refresh(); toast('已復原'); } });
+    };
+    f.payStatus.addEventListener('change', () => autoSave({ payStatus: f.payStatus.value }, '已改成「' + f.payStatus.value + '」'));
+    f.shipStatus.addEventListener('change', () => autoSave({ shipStatus: f.shipStatus.value }, '已改成「' + f.shipStatus.value + '」'));
+    ['noteCustomer', 'noteInternal', 'haomaiNo', 'email'].forEach((k) => {
+      f[k].addEventListener('change', () => autoSave({ [k]: f[k].value.trim() }, '已儲存'));
+    });
+    f.shipStatus.disabled = o.payStatus !== '下單成功';
     const kv = [['產品', pname(o.product)], ['款式', [o.variant, o.qty > 1 ? '×' + o.qty : ''].join(' ')], ['金額', money(o.amount)],
       o.expected !== '' && o.expected !== undefined ? ['應匯', money(o.expected)] : null,
       ['後五碼', o.payLast5 || '沒填'], o.haomaiNo ? ['好賣+訂單編號', o.haomaiNo] : null, o.payAmount !== '' ? ['他填匯款', money(o.payAmount) + (String(o.amountCheck).indexOf('不符') === 0 ? '　' + o.amountCheck : '')] : null,
@@ -599,7 +677,7 @@
       ['表單 Email', o.rawEmail], ['下單時間', o.formTime], ['編號', o.orderId]].filter(Boolean);
     const bg = h('div', { class: 'sheet-bg', onclick: (e) => { if (e.target === bg) close(); } },
       h('div', { class: 'sheet', role: 'dialog', 'aria-label': '訂單詳細資料' },
-        h('div', { class: 'row' }, h('h2', { class: 'grow' }, o.name || o.orderId), h('span', { class: 'pill ' + sc }, st),
+        h('div', { class: 'row' }, h('h2', { class: 'grow' }, o.name || o.orderId), pill,
           h('button', { class: 'btn icon', 'aria-label': '關閉', onclick: close }, '✕')),
         h('dl', { class: 'kv' }, kv.map(([k, v]) => [h('dt', null, k), h('dd', null, v === '' ? '—' : v)])),
         msgsOf(o.orderId).length ? h('div', { class: 'qbox' }, h('h3', null, '💬 訂單問題'), chat(o), replyBox(o, close)) : null,
@@ -609,13 +687,6 @@
           h('label', null, '自己的備註', f.noteInternal),
           h('label', null, '好賣+訂單編號', f.haomaiNo),
           h('label', null, '消費者登入用的 Gmail', f.email)),
-        h('button', {
-          class: 'btn go big full', onclick: async () => {
-            const fields = {};
-            Object.keys(f).forEach((k) => { fields[k] = f[k].value.trim(); });
-            if (await save([change(get(id), fields)])) { close(); render(); toast('已儲存'); }
-          },
-        }, '儲存'),
         h('div', { class: 'row', style: 'margin-top:12px' },
           h('a', { class: 'btn sm', href: (GB.CFG.DEMO_USERS ? 'consumer.html' : './') + '?as=' + encodeURIComponent(o.orderId) }, '👀 看他的畫面'),
           h('div', { class: 'grow' }),

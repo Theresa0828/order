@@ -3,7 +3,7 @@
   'use strict';
   if (window.APP_CONFIG && window.APP_CONFIG.API_URL) return;
 
-  const KEY = 'gb_mock_v8';
+  const KEY = 'gb_mock_v9';
   const ADMINS = ['admin@demo.tw'];
   const FIELDS = ['orderId', 'product', 'productName', 'sourceRow', 'formTime', 'rawEmail', 'email', 'name', 'phone', 'variant', 'qty', 'amount',
     'payLast5', 'payAmount', 'payTime', 'expected', 'payRaw', 'social', 'notify', 'store', 'buyerNote', 'payStatus', 'shipStatus', 'noteCustomer', 'noteInternal',
@@ -95,6 +95,8 @@
     set('E-0007', { rawEmail: 'mei.chen@yahoo.com.tw', email: 'mei.chen@yahoo.com.tw', name: '陳美玲', phone: '0912345678', payLast5: '11223', social: 'meimei_chen' });
     set('B-0015', { payStatus: '金額有誤', noteCustomer: '多匯 100 元，出貨時退' });
     set('E-0004', { changed: '是' });
+    // 對完帳就直接請他到好賣+下單
+    rows.forEach((r) => { if (r[F.payStatus] === '下單成功' && r[F.shipStatus] === '等開好賣+') r[F.shipStatus] = '請到好賣+下單'; });
     return {
       rows,
       haomai: { C: 'https://example.com/haomai/C' },
@@ -249,14 +251,19 @@
         const r = db.rows.find((x) => x[F.orderId] === c.orderId);
         if (!r) { results.push({ orderId: c.orderId, ok: false, reason: 'NOT_FOUND' }); return; }
         if (r[F.version] !== c.version) { results.push({ orderId: c.orderId, ok: false, reason: 'CONFLICT' }); return; }
+        const payAfter = 'payStatus' in c.fields ? c.fields.payStatus : r[F.payStatus];
+        if ('shipStatus' in c.fields && c.fields.shipStatus !== '等開好賣+' && payAfter !== '下單成功' && c.fields.shipStatus !== r[F.shipStatus]) {
+          results.push({ orderId: c.orderId, ok: false, reason: 'NOT_PAID' }); return;
+        }
         let any = false;
         Object.keys(c.fields).forEach((k) => {
           const v = String(c.fields[k]).trim();
           if (String(r[F[k]]) !== v) { db.log.push([now(), email, '後台修改', c.orderId, LABELS[k] || k, String(r[F[k]]), v]); r[F[k]] = v; any = true; }
         });
-        if (any && !('shipStatus' in c.fields) && r[F.payStatus] === '下單成功' && r[F.shipStatus] === '等開好賣+' && db.haomai[r[F.product]]) {
-          r[F.shipStatus] = '請到好賣+下單';
-          db.log.push([now(), email, '自動：好賣+已開', c.orderId, LABELS.shipStatus, '等開好賣+', '請到好賣+下單']);
+        if (any && !('shipStatus' in c.fields)) {
+          const s0 = r[F.shipStatus];
+          const auto = r[F.payStatus] === '下單成功' ? (s0 === '等開好賣+' ? '請到好賣+下單' : s0) : (s0 === '請到好賣+下單' ? '等開好賣+' : s0);
+          if (auto !== s0) { r[F.shipStatus] = auto; db.log.push([now(), email, '自動：跟著對帳狀態', c.orderId, LABELS.shipStatus, s0, auto]); }
         }
         if (any) { r[F.version]++; r[F.updatedAt] = now(); r[F.updatedBy] = email; changed.push(r); }
         results.push({ orderId: c.orderId, ok: true });

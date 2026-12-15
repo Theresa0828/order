@@ -175,7 +175,7 @@ test('批次更新 300 筆一次完成，其他訂單不受影響', () => {
   const before = orders();
   const targets = before.filter((r) => r[F.product] === 'B').slice(0, 300);
   const res = call(owner, 'update', {
-    changes: targets.map((r) => ({ orderId: r[F.orderId], version: r[F.version], fields: { shipStatus: '已出貨' } })),
+    changes: targets.map((r) => ({ orderId: r[F.orderId], version: r[F.version], fields: { payStatus: '下單成功', shipStatus: '已出貨' } })),
   });
   assert.ok(res.results.every((x) => x.ok));
   const after = orders();
@@ -185,17 +185,66 @@ test('批次更新 300 筆一次完成，其他訂單不受影響', () => {
   });
 });
 
+test('改一筆狀態：只動那一筆；對帳和好賣+／出貨自動連動；沒對帳不能出貨', () => {
+  const before = orders();
+  const r0 = before.find((r) => r[F.product] === 'C' && r[F.payStatus] === '待對帳' && r[F.shipStatus] === '等開好賣+');
+  const id = r0[F.orderId];
+  // 沒對帳就要出貨：擋下，一個欄位都不動
+  let res = call(owner, 'update', { changes: [{ orderId: id, version: r0[F.version], fields: { shipStatus: '已出貨' } }] });
+  assert.strictEqual(res.results[0].ok, false);
+  assert.strictEqual(res.results[0].reason, 'NOT_PAID');
+  assert.deepStrictEqual(byId(id), r0);
+  // 對帳成功 → 消費者馬上看到「請到好賣+下單」；其他訂單完全不變
+  res = call(owner, 'update', { changes: [{ orderId: id, version: r0[F.version], fields: { payStatus: '下單成功' } }] });
+  assert.ok(res.results[0].ok, JSON.stringify(res));
+  assert.strictEqual(res.rows.length, 1);
+  assert.strictEqual(res.rows[0][F.orderId], id, '回傳改好的那一列');
+  assert.strictEqual(byId(id)[F.shipStatus], '請到好賣+下單');
+  orders().forEach((r, i) => { if (r[F.orderId] !== id) assert.deepStrictEqual(r, before[i]); });
+  // 退回待對帳 → 自動退回等開好賣+
+  res = call(owner, 'update', { changes: [{ orderId: id, version: byId(id)[F.version], fields: { payStatus: '待對帳' } }] });
+  assert.ok(res.results[0].ok);
+  assert.strictEqual(byId(id)[F.shipStatus], '等開好賣+', '退回待對帳，好賣+也跟著退回');
+  assert.ok(call(owner, 'log', { orderId: id }).entries.some((e) => e[2] === '自動：跟著對帳狀態'), '自動連動要留紀錄');
+  // 再對帳成功 → 直接到請到好賣+下單；已在好賣+下單後退回待對帳，不會把好賣+的進度洗掉
+  call(owner, 'update', { changes: [{ orderId: id, version: byId(id)[F.version], fields: { payStatus: '下單成功' } }] });
+  assert.strictEqual(byId(id)[F.shipStatus], '請到好賣+下單');
+  call(owner, 'update', { changes: [{ orderId: id, version: byId(id)[F.version], fields: { shipStatus: '已在好賣+下單' } }] });
+  call(owner, 'update', { changes: [{ orderId: id, version: byId(id)[F.version], fields: { payStatus: '金額有誤' } }] });
+  assert.strictEqual(byId(id)[F.shipStatus], '已在好賣+下單');
+  // 版本不對（別人剛改過）還是擋下
+  assert.strictEqual(call(owner, 'update', { changes: [{ orderId: id, version: 1, fields: { noteInternal: 'x' } }] }).results[0].reason, 'CONFLICT');
+});
+
+test('一次性修正：之前下單成功但停在「等開好賣+」的，改成「請到好賣+下單」，其他不動', () => {
+  const sh = E.master.getSheetByName('訂單');
+  const rows = orders();
+  const i = rows.findIndex((r) => r[F.product] === 'D' && r[F.payStatus] === '待對帳');
+  sh.getRange(i + 2, F.payStatus + 1).setValue('下單成功');
+  sh.getRange(i + 2, F.shipStatus + 1).setValue('等開好賣+');
+  const before = orders();
+  const n = gas.advancePaidOrders();
+  assert.ok(n >= 1);
+  const after = orders();
+  assert.strictEqual(after[i][F.shipStatus], '請到好賣+下單');
+  after.forEach((r, k) => {
+    const was = before[k];
+    if (was[F.payStatus] === '下單成功' && was[F.shipStatus] === '等開好賣+') assert.strictEqual(r[F.shipStatus], '請到好賣+下單');
+    else assert.deepStrictEqual(r, was);
+  });
+  assert.strictEqual(gas.advancePaidOrders(), 0, '再跑一次不會再改');
+});
+
 test('好賣+：貼上連結後，下單成功的人自動變成「請到好賣+下單」，消費者看得到連結', () => {
   const bad = call(owner, 'setHaomai', { product: 'A', url: 'javascript:alert(1)' });
   assert.strictEqual(bad.error, 'BAD_REQUEST');
   const mine = () => call(owner, 'myOrders').orders.find((o) => o.orderId === 'A-0003');
   const o3 = byId('A-0003');
   call(owner, 'update', { changes: [{ orderId: 'A-0003', version: o3[F.version], fields: { payStatus: '下單成功' } }] });
-  assert.strictEqual(byId('A-0003')[F.shipStatus], '等開好賣+', '好賣+還沒開，不會自動前進');
+  assert.strictEqual(byId('A-0003')[F.shipStatus], '請到好賣+下單', '對完帳就直接請他到好賣+下單');
   assert.strictEqual(mine().haomaiUrl, '');
   const res = call(owner, 'setHaomai', { product: 'A', url: 'https://example.com/haomai-a' });
   assert.ok(res.ok);
-  assert.ok(res.advanced >= 2, '已下單成功的 A-0001、A-0003 都要前進');
   assert.strictEqual(byId('A-0003')[F.shipStatus], '請到好賣+下單');
   assert.strictEqual(byId('A-0001')[F.shipStatus], '請到好賣+下單');
   assert.strictEqual(mine().haomaiUrl, 'https://example.com/haomai-a');
