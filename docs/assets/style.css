@@ -187,7 +187,7 @@ a { color: var(--drop2); }
 }
 .alert span { flex: 1; }
 
-.steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 10px; }
+.steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
 .step {
   border: var(--bw) solid var(--ink); background: #fff; border-radius: var(--r); padding: 10px 6px 8px; cursor: pointer; text-align: center;
   box-shadow: var(--shadow); position: relative;
@@ -358,6 +358,22 @@ details.more[open] > summary { margin-bottom: 12px; }
 .hm-form input { flex: 1; min-width: 0; font-size: 17px; }
 .hm-no { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 15px; }
 .hm-no b { font-size: 17px; }
+
+/* 填取貨門市 */
+.store-form { display: grid; gap: 10px; margin-top: 12px; padding: 14px; border: 2.5px solid var(--ink); border-radius: 14px; background: #fff; }
+.store-form .st-t { font-weight: 900; font-size: 17px; }
+.st-steps { margin: 0; padding-left: 22px; font-size: 15px; font-weight: 700; color: var(--muted); }
+.st-steps li { margin: 2px 0; }
+.st-hint { display: flex; align-items: center; gap: 8px; background: var(--b-soft); border: 2px dashed var(--ink); border-radius: 12px; padding: 8px 10px; font-size: 15px; }
+.st-two { display: grid; grid-template-columns: 1fr 1.3fr; gap: 8px; }
+.st-two label { display: grid; gap: 4px; font-size: 14px; font-weight: 800; }
+.st-two input { font-size: 18px; padding: 10px 12px; border: 2.5px solid var(--ink); border-radius: 12px; background: #fff; width: 100%; min-width: 0; }
+.st-two input:focus-visible { outline: 3px solid var(--b); outline-offset: 2px; }
+.st-all { display: flex; gap: 8px; align-items: flex-start; font-size: 15px; font-weight: 700; }
+.st-all input { width: 20px; height: 20px; margin-top: 2px; flex: none; }
+.store-now { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding: 10px 12px; border: 2px solid var(--ink); border-radius: 12px; background: #fff; }
+.store-now b { font-size: 17px; }
+.store-pre { margin-top: 12px; }
 
 /* 同團共 N 筆：點了去看這個人的全部訂單 */
 .pill.same { font: inherit; font-size: 13px; font-weight: 800; color: var(--ink); cursor: pointer; min-height: 30px; }

@@ -33,7 +33,11 @@ var MSG_PER_ORDER = 30;     // 同一筆訂單，消費者最多留幾則
 
 // 流程：填表單＋匯款＋回報後五碼 → 團主對帳（下單成功）→ 開好賣+ → 消費者到好賣+下單 → 出貨
 var PAY_STATUS = ['未匯款', '待對帳', '下單成功', '金額有誤', '已取消', '已退款'];
-var SHIP_STATUS = ['等開好賣+', '請到好賣+下單', '已在好賣+下單', '已出貨', '缺貨'];
+// 出貨流程：消費者在查詢頁填全家門市 → 團主匯出好賣+匯單檔上傳 → 好賣+寄出
+// 「等填門市／待匯出」不是狀態，是看有沒有填門市算出來的（未匯入＋沒門市＝等填門市；未匯入＋有門市＝待匯出）
+var SHIP_STATUS = ['未匯入', '已匯入好賣+', '已出貨', '缺貨'];
+// 舊流程（消費者自己去好賣+下單）的狀態 → 新流程；migrateShipFlow() 一次換掉
+var OLD_SHIP = { '等開好賣+': '未匯入', '請到好賣+下單': '未匯入', '已在好賣+下單': '已匯入好賣+' };
 
 // 「訂單」工作表的欄位（順序固定，程式會檢查標題列，避免有人插入欄位造成錯位）
 var ORDER_FIELDS = [
@@ -72,8 +76,18 @@ var ORDER_FIELDS = [
   // 以下是後來加的欄位：一律接在最後面，舊的總表第一次讀到時自動補上標題，原本的資料不會移動
   ['haomaiNo', '好賣+訂單編號'],
   ['haomaiAt', '好賣+回報時間'],
+  ['storeCode', '全家店號'],       // 消費者在查詢頁填的 6 碼店號
+  ['storeName', '全家店名'],       // 消費者填的店名，和店號一起確認
+  ['storeAt', '門市填寫時間'],
+  ['exportedAt', '匯出好賣+時間'], // 團主匯出匯單檔的時間
+  ['hmStore', '好賣+取件門市'],    // 好賣+訂單檔帶回來的「店號 店名」，用來比對消費者填的
+  ['shipNo', '寄件編號'],
 ];
-var ADDED_FIELDS = { haomaiNo: 1, haomaiAt: 1 };
+var ADDED_FIELDS = { haomaiNo: 1, haomaiAt: 1, storeCode: 1, storeName: 1, storeAt: 1, exportedAt: 1, hmStore: 1, shipNo: 1 };
+// 好賣+匯單：商品金額＋運費＝消費者取貨時付的錢（設定可改）
+var HM_ITEM_DEFAULT = 21;
+var HM_SHIP_DEFAULT = 39;
+var HM_MAX_ROWS = 500; // 好賣+一個檔最多 500 筆
 var F = {};
 var FIELD_LABEL = {};
 ORDER_FIELDS.forEach(function (f, i) { F[f[0]] = i; FIELD_LABEL[f[0]] = f[1]; });
@@ -116,6 +130,7 @@ var OPTIONAL_MAP = { payTime: 1, social: 1, notify: 1, store: 1, buyerNote: 1 };
 // 後台可以修改的欄位
 var EDITABLE = {
   payStatus: 1, shipStatus: 1, noteCustomer: 1, noteInternal: 1, email: 1, changed: 1, haomaiNo: 1,
+  storeCode: 1, storeName: 1, shipNo: 1,
 };
 
 var TZ = 'Asia/Taipei';
@@ -151,12 +166,12 @@ function doPost(e) {
 function route_(req) {
   var action = String(req.action || '');
   if (action === 'lookup') return apiLookup_(req.phone, req.last5); // 沒有 Gmail 的消費者
-  if (action === 'reportHaomai' && !req.token) return apiReportHaomai_({ phone: req.phone, last5: req.last5 }, req.orderId, req.haomaiNo);
+  if (action === 'setStore' && !req.token) return apiSetStore_({ phone: req.phone, last5: req.last5 }, req);
   if (action === 'ask' && !req.token) return apiAsk_({ phone: req.phone, last5: req.last5 }, req.orderId, req.text);
   var email = verifyIdToken_(req.token);
 
   if (action === 'myOrders') return apiMyOrders_(email);
-  if (action === 'reportHaomai') return apiReportHaomai_({ email: email }, req.orderId, req.haomaiNo);
+  if (action === 'setStore') return apiSetStore_({ email: email }, req);
   if (action === 'ask') return apiAsk_({ email: email }, req.orderId, req.text);
 
   if (!isAdmin_(email)) throw userErr_('FORBIDDEN', '此帳號沒有後台權限');
@@ -165,7 +180,8 @@ function route_(req) {
     case 'sync': return apiSync_(email, req);
     case 'update': return apiUpdate_(email, req.changes);
     case 'log': return apiLog_(req.orderId, req.limit);
-    case 'setHaomai': return apiSetHaomai_(email, req.product, req.url);
+    case 'exportHaomai': return apiExportHaomai_(email, req.orderIds);
+    case 'importHaomai': return apiImportHaomai_(email, req.items);
     case 'previewAs': return apiPreviewAs_(req.orderId);
     case 'reply': return apiReply_(email, req.orderId, req.text, req.done === true);
     default: throw userErr_('BAD_REQUEST', '未知的操作');
@@ -279,7 +295,6 @@ function myOrdersData_(email) {
   var hit = cache.get(key);
   if (hit) return JSON.parse(hit);
   var t = readOrders_();
-  var hm = haomaiMap_();
   var mine = t.rows.filter(function (r) { return r[F.orderId] && normEmail_(r[F.email]) === ne; });
   // 同一支手機、但用其他 Email 下的訂單：只回傳筆數，不回傳內容（要看內容得用電話＋末五碼查）
   var phones = {};
@@ -288,7 +303,7 @@ function myOrdersData_(email) {
     return r[F.orderId] && phones[normPhone_(r[F.phone])] && normEmail_(r[F.email]) !== ne &&
       r[F.payStatus] !== '已取消' && r[F.payStatus] !== '已退款';
   }).length;
-  var got = { orders: mine.map(function (r) { return publicOrder_(r, hm); }), otherPhoneOrders: others };
+  var got = { orders: mine.map(function (r) { return publicOrder_(r); }), otherPhoneOrders: others };
   var str = JSON.stringify(got);
   if (str.length < 90000) cache.put(key, str, 600);
   return got;
@@ -317,10 +332,9 @@ function apiLookup_(phone, last5) {
     orders = JSON.parse(hit);
   } else {
     var t = readOrders_();
-    var hm = haomaiMap_();
     orders = t.rows
       .filter(function (r) { return r[F.orderId] && normPhone_(r[F.phone]) === p; })
-      .map(function (r) { return publicOrder_(r, hm); });
+      .map(function (r) { return publicOrder_(r); });
     var s = JSON.stringify(orders);
     if (s.length < 90000) cache.put(key, s, 600);
   }
@@ -344,7 +358,6 @@ function apiPreviewAs_(orderId) {
   var row = null;
   for (var i = 0; i < t.rows.length; i++) if (String(t.rows[i][F.orderId]) === id) { row = t.rows[i]; break; }
   if (!row) throw userErr_('NOT_FOUND', '找不到這筆訂單，請重新整理後台');
-  var hm = haomaiMap_();
   var ne = normEmail_(row[F.email]);
   var p = normPhone_(row[F.phone]);
   var live = t.rows.filter(function (r) { return r[F.orderId]; });
@@ -355,19 +368,21 @@ function apiPreviewAs_(orderId) {
     email: String(row[F.email] || '').trim(),
     phone: /^09\d{8}$/.test(p) ? maskPhone_(p) : '',
     settings: publicSettings_(),
-    emailOrders: attachMsgs_(ne ? live.filter(function (r) { return normEmail_(r[F.email]) === ne; }).map(function (r) { return publicOrder_(r, hm); }) : []),
-    phoneOrders: attachMsgs_(/^09\d{8}$/.test(p) ? live.filter(function (r) { return normPhone_(r[F.phone]) === p; }).map(function (r) { return publicOrder_(r, hm); }) : []),
+    emailOrders: attachMsgs_(ne ? live.filter(function (r) { return normEmail_(r[F.email]) === ne; }).map(function (r) { return publicOrder_(r); }) : []),
+    phoneOrders: attachMsgs_(/^09\d{8}$/.test(p) ? live.filter(function (r) { return normPhone_(r[F.phone]) === p; }).map(function (r) { return publicOrder_(r); }) : []),
   };
 }
 
 /**
- * 消費者回報好賣+訂單編號（第 3 步）。
- * 只能回報自己的訂單；只有「請到好賣+下單」時能回報或修改，團主按確認後就不能再改。
- * 只寫入編號和回報時間這兩格，其他欄位一律不動；每次回報都記在修改紀錄。
+ * 消費者填取貨門市（全家 6 碼店號＋店名）。
+ * 只能填自己的訂單；團主匯出給好賣+之後就鎖住（要改請留言給團主）。
+ * applyAll：同一個人其他「還沒填門市、還沒匯出」的訂單也一起填（每筆還是分開寄）。
+ * 只寫入店號、店名、填寫時間三格，其他欄位一律不動；每次都記在修改紀錄。
  */
-function apiReportHaomai_(who, orderId, haomaiNo) {
-  var id = String(orderId || '');
-  var no = cleanHaomaiNo_(haomaiNo);
+function apiSetStore_(who, req) {
+  var id = String(req.orderId || '');
+  var code = cleanStoreCode_(req.storeCode);
+  var name = cleanStoreName_(req.storeName);
   var phone = '';
   if (who.email === undefined) {
     var res = apiLookup_(who.phone, who.last5); // 電話＋末五碼要對，錯了一樣算失敗次數
@@ -375,39 +390,94 @@ function apiReportHaomai_(who, orderId, haomaiNo) {
     phone = normPhone_(who.phone);
   }
   var cache = CacheService.getScriptCache();
-  var rk = 'hmr_' + id;
+  var rk = 'str_' + id;
   var tries = Number(cache.get(rk) || 0);
-  if (tries >= 10) throw userErr_('LIMIT', '這筆訂單修改太多次了，請 1 小時後再試，或私訊團主');
+  if (tries >= 10) throw userErr_('LIMIT', '這筆訂單修改太多次了，請 1 小時後再試，或留言給團主');
 
   return withLock_(function () {
     var t = readOrders_();
     var i = t.byId[id];
     if (i === undefined) throw userErr_('NOT_FOUND', '找不到這筆訂單');
     var row = t.rows[i];
-    var mine = phone ? normPhone_(row[F.phone]) === phone : normEmail_(row[F.email]) === normEmail_(who.email);
-    if (!mine) throw userErr_('FORBIDDEN', '這筆不是你的訂單');
-    if (row[F.payStatus] !== '下單成功' || row[F.shipStatus] !== '請到好賣+下單') {
-      var done = row[F.shipStatus] === '已在好賣+下單' || row[F.shipStatus] === '已出貨';
-      throw userErr_('STATE', done ? '團主已經確認好賣+訂單，要修改請私訊團主' : '這筆訂單現在還不能回報好賣+訂單編號');
+    var isMine = function (r) {
+      return phone ? normPhone_(r[F.phone]) === phone : normEmail_(r[F.email]) === normEmail_(who.email);
+    };
+    if (!isMine(row)) throw userErr_('FORBIDDEN', '這筆不是你的訂單');
+    var why = storeLocked_(row);
+    if (why) throw userErr_('STATE', why);
+
+    // 要一起填的：這筆＋（勾選時）自己其他還沒填、還能改的
+    var targets = [i];
+    if (req.applyAll === true) {
+      t.rows.forEach(function (r, k) {
+        if (k !== i && r[F.orderId] && isMine(r) && !r[F.storeCode] && !storeLocked_(r)) targets.push(k);
+      });
     }
-    var hm = haomaiMap_();
-    var old = String(row[F.haomaiNo]);
-    if (old === no) return { ok: true, order: attachMsgs_([publicOrder_(row, hm)])[0] };
     var now = nowStr_();
     var label = phone ? '消費者（電話 ' + maskPhone_(phone) + '）' : '消費者（' + normEmail_(who.email) + '）';
-    row[F.haomaiNo] = no;
-    row[F.haomaiAt] = now;
-    row[F.version] = Number(row[F.version]) + 1;
-    row[F.updatedAt] = now;
-    row[F.updatedBy] = label;
     var touched = {};
-    touched[i] = 1;
-    writeOrders_(t, touched);
-    appendLog_([[now, label, '消費者回報', id, FIELD_LABEL.haomaiNo, old, no]]);
-    bumpDataVersion_();
-    cache.put(rk, String(tries + 1), 3600);
-    return { ok: true, order: attachMsgs_([publicOrder_(row, hm)])[0] };
+    var logs = [];
+    targets.forEach(function (k) {
+      var r = t.rows[k];
+      var old = [r[F.storeCode], r[F.storeName]].filter(String).join(' ');
+      if (String(r[F.storeCode]) === code && String(r[F.storeName]) === name) return;
+      r[F.storeCode] = code;
+      r[F.storeName] = name;
+      r[F.storeAt] = now;
+      r[F.version] = Number(r[F.version]) + 1;
+      r[F.updatedAt] = now;
+      r[F.updatedBy] = label;
+      touched[k] = 1;
+      logs.push([now, label, '消費者填門市', r[F.orderId], '取貨門市', old, code + ' ' + name]);
+    });
+    if (logs.length) {
+      writeOrders_(t, touched);
+      appendLog_(logs);
+      bumpDataVersion_();
+      cache.put(rk, String(tries + 1), 3600);
+    }
+    var orders = targets.map(function (k) { return publicOrder_(t.rows[k]); });
+    return { ok: true, orders: attachMsgs_(orders), count: logs.length };
   });
+}
+
+/** 為什麼這筆不能改門市（空字串＝可以改） */
+function storeLocked_(r) {
+  var p = r[F.payStatus];
+  if (p === '已取消' || p === '已退款') return '這筆訂單' + p + '，不用填門市';
+  var s = r[F.shipStatus];
+  if (s === '已匯入好賣+' || s === '已出貨' || s === '已在好賣+下單') return '團主已經交給好賣+寄送，要改門市請在「訂單問題聯絡」留言給團主';
+  return '';
+}
+
+/** 全家店號：全形轉半形、去掉空白和「店號」字樣，一定要剛好 6 個數字 */
+function cleanStoreCode_(v) {
+  var c = toHalf_(v).replace(/\s+/g, '').replace(/^店號[:：]?/, '');
+  if (!/^\d{6}$/.test(c)) throw userErr_('BAD_REQUEST', '全家店號是 6 個數字，請照門市地圖上的「店鋪代號」填');
+  return c;
+}
+
+/** 全家店名：去掉控制字元和頭尾空白；2～20 字 */
+function cleanStoreName_(v) {
+  var n = toHalf_(String(v == null ? '' : v)).replace(/[\u0000-\u001F\u007F<>]/g, '').replace(/\s+/g, ' ').trim();
+  if (n.length < 2 || n.length > 20) throw userErr_('BAD_REQUEST', '請填全家的店名，例如「六張黎店」');
+  return n;
+}
+
+/** 店名比對用：去掉「全家」「便利商店」「門市」「店」、空白，臺→台 */
+function storeKey_(n) {
+  return toHalf_(String(n || '')).replace(/\s+/g, '').replace(/臺/g, '台')
+    .replace(/^(全家便利商店|全家)/, '').replace(/(門市|店)$/, '');
+}
+
+/** 表單上消費者自己寫的門市文字（例：全家中山店 012345）→ 猜店號和店名，讓他按「是」就好 */
+function storeHint_(raw) {
+  var s = toHalf_(String(raw || ''));
+  var m = s.match(/(^|\D)(\d{6})(\D|$)/);
+  var name = s.replace(/\d{5,}/g, ' ').replace(/店號|門市|[()（）:：,，、\/]/g, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/^(全家便利商店|全家)\s*/, '');
+  if (name && !/店$/.test(name)) name += '店';
+  return { code: m ? m[2] : '', name: name.length >= 2 && name.length <= 20 ? name : '' };
 }
 
 /** 好賣+訂單編號：全形轉半形、去掉空白；只收英文、數字、- 和 _ */
@@ -526,7 +596,8 @@ function apiReply_(user, orderId, text, done) {
   return { ok: true, orderId: id, messages: all.filter(function (m) { return m.id === id; }) };
 }
 
-function publicOrder_(r, hm) {
+function publicOrder_(r) {
+  var hint = r[F.storeCode] ? null : storeHint_(r[F.store]);
   return {
     orderId: r[F.orderId],
     productName: r[F.productName],
@@ -538,7 +609,13 @@ function publicOrder_(r, hm) {
     payLast5: String(r[F.payLast5]), // 消費者自己的後五碼，讓他確認有沒有填錯
     payStatus: r[F.payStatus],
     shipStatus: r[F.shipStatus],
-    haomaiUrl: r[F.shipStatus] === '請到好賣+下單' ? ((hm || {})[r[F.product]] || '') : '',
+    // 取貨門市：消費者自己填的；還沒填時給表單上猜到的，讓他確認
+    storeCode: String(r[F.storeCode] || ''),
+    storeName: String(r[F.storeName] || ''),
+    storeHint: hint && (hint.code || hint.name) ? hint : null,
+    storeLocked: !!storeLocked_(r),
+    hmStore: String(r[F.hmStore] || ''), // 好賣+上的取件門市（匯入好賣+訂單檔後才有）
+    shipNo: String(r[F.shipNo] || ''),
     noteCustomer: r[F.noteCustomer],
     haomaiNo: String(r[F.haomaiNo] || ''), // 消費者自己回報的好賣+訂單編號
     name: maskName_(r[F.name]),
@@ -613,8 +690,6 @@ function apiUpdate_(user, changes) {
     var touched = {};
     var logs = [];
     var results = [];
-    var hm = null; // 好賣+連結，要用到才讀
-    var hasLink = function (p) { if (!hm) hm = haomaiMap_(); return !!hm[p]; };
     clean.forEach(function (c) {
       var i = t.byId[c.orderId];
       if (i === undefined) { results.push({ orderId: c.orderId, ok: false, reason: 'NOT_FOUND' }); return; }
@@ -623,9 +698,9 @@ function apiUpdate_(user, changes) {
         results.push({ orderId: c.orderId, ok: false, reason: 'CONFLICT' });
         return;
       }
-      // 好賣+／出貨要等對帳成功才能往前；整批檢查完才寫
+      // 匯入好賣+／出貨要等對帳成功才能往前（改回「未匯入」隨時可以）
       var payAfter = c.fields.payStatus !== undefined ? c.fields.payStatus : row[F.payStatus];
-      if (c.fields.shipStatus !== undefined && c.fields.shipStatus !== '等開好賣+' && payAfter !== '下單成功' &&
+      if (c.fields.shipStatus !== undefined && c.fields.shipStatus !== '未匯入' && payAfter !== '下單成功' &&
           c.fields.shipStatus !== row[F.shipStatus]) {
         results.push({ orderId: c.orderId, ok: false, reason: 'NOT_PAID' });
         return;
@@ -640,14 +715,6 @@ function apiUpdate_(user, changes) {
           any = true;
         }
       });
-      // 對帳和好賣+／出貨連動（團主沒有自己指定出貨狀態時）
-      if (any && c.fields.shipStatus === undefined) {
-        var auto = linkedShip_(row[F.payStatus], row[F.shipStatus], function () { return hasLink(row[F.product]); });
-        if (auto !== row[F.shipStatus]) {
-          logs.push([now, user, '自動：跟著對帳狀態', c.orderId, FIELD_LABEL.shipStatus, row[F.shipStatus], auto]);
-          row[F.shipStatus] = auto;
-        }
-      }
       if (any) {
         row[F.version] = Number(row[F.version]) + 1;
         row[F.updatedAt] = now;
@@ -665,49 +732,35 @@ function apiUpdate_(user, changes) {
 }
 
 /**
- * 一次性校正（在編輯器執行）：讓已經「下單成功」的訂單跟好賣+連結一致
- * - 這團已貼好賣+連結、還停在「等開好賣+」→「請到好賣+下單」
- * - 這團還沒貼好賣+連結、卻已經是「請到好賣+下單」（消費者還沒回報好賣+訂單編號）→ 退回「等開好賣+」
+ * 一次性（換成「消費者填門市＋團主匯出好賣+匯單檔」流程時，在編輯器執行一次）：
+ * - 舊的出貨狀態換成新的：等開好賣+／請到好賣+下單 → 未匯入；已在好賣+下單 → 已匯入好賣+
+ * - 門市不會自動帶入：表單上寫的店號只當成提示，一定要消費者自己在查詢頁確認過
+ * 再執行一次不會再改。
  */
-function advancePaidOrders() {
+function migrateShipFlow() {
   return withLock_(function () {
     var t = readOrders_();
-    var hm = haomaiMap_();
     var now = nowStr_();
     var touched = {};
     var logs = [];
     t.rows.forEach(function (row, i) {
-      if (!row[F.orderId] || row[F.payStatus] !== '下單成功') return;
-      var s0 = row[F.shipStatus];
-      var link = !!hm[row[F.product]];
-      var s1 = s0;
-      if (link && s0 === '等開好賣+') s1 = '請到好賣+下單';
-      else if (!link && s0 === '請到好賣+下單' && !String(row[F.haomaiNo] || '')) s1 = '等開好賣+';
-      if (s1 === s0) return;
+      if (!row[F.orderId]) return;
+      var s0 = String(row[F.shipStatus]);
+      var s1 = OLD_SHIP[s0];
+      if (!s1) return;
       row[F.shipStatus] = s1;
       row[F.version] = Number(row[F.version]) + 1;
       row[F.updatedAt] = now;
       row[F.updatedBy] = '系統';
       touched[i] = 1;
-      logs.push([now, '系統', '自動：跟著好賣+連結', row[F.orderId], FIELD_LABEL.shipStatus, s0, s1]);
+      logs.push([now, '系統', '換成填門市流程', row[F.orderId], FIELD_LABEL.shipStatus, s0, s1]);
     });
     writeOrders_(t, touched);
     appendLog_(logs);
     if (logs.length) bumpDataVersion_();
-    console.log('校正好賣+狀態：' + logs.length + ' 筆');
+    console.log('換成新的出貨狀態：' + logs.length + ' 筆');
     return logs.length;
   });
-}
-
-/**
- * 對帳狀態決定好賣+／出貨能走到哪：
- * - 下單成功：這團已貼好賣+連結 → 「請到好賣+下單」；還沒貼 → 停在「等開好賣+」，等團主貼上連結才一起推進
- * - 其他（待對帳、金額有誤、取消…）：還沒到好賣+那一步的，退回「等開好賣+」；已經在好賣+下單或出貨的不動
- * hasLink：() => 這團有沒有好賣+連結（要用到才問）
- */
-function linkedShip_(pay, ship, hasLink) {
-  if (pay === '下單成功') return ship === '等開好賣+' && hasLink && hasLink() ? '請到好賣+下單' : ship;
-  return ship === '請到好賣+下單' ? '等開好賣+' : ship;
 }
 
 function sanitizeField_(k, v) {
@@ -729,6 +782,13 @@ function sanitizeField_(k, v) {
       return '';
     case 'haomaiNo':
       return v === '' ? '' : cleanHaomaiNo_(v);
+    case 'storeCode':
+      return v === '' ? '' : cleanStoreCode_(v);
+    case 'storeName':
+      return v === '' ? '' : cleanStoreName_(v);
+    case 'shipNo':
+      if (v !== '' && !/^[A-Za-z0-9_-]{4,40}$/.test(v)) throw userErr_('BAD_REQUEST', '寄件編號只能有英文和數字');
+      return v;
     default:
       if (v.length > 500) throw userErr_('BAD_REQUEST', '備註最多 500 字');
       return v;
@@ -751,58 +811,119 @@ function apiLog_(orderId, limit) {
 }
 
 /**
- * 團主貼上好賣+連結：存到「產品來源」，並把這一團所有「下單成功、等開好賣+」的訂單改成「請到好賣+下單」。
- * url 留空 = 清除連結（已經改過的訂單不會改回去）。
+ * 團主匯出好賣+匯單檔：檢查每一筆能不能匯出，可以的改成「已匯入好賣+」並記下匯出時間。
+ * 檔案在網頁上產生（用回傳的列），這裡只負責檢查和改狀態；按「復原」會把狀態改回「未匯入」。
+ * 不能匯出的（沒對帳、沒填門市、電話不對、已經匯出過…）不動，連同原因一起回傳。
  */
-function apiSetHaomai_(user, product, url) {
-  product = String(product || '').trim().toUpperCase();
-  url = toHalf_(String(url || '')).trim();
-  if (url && (!/^https:\/\/[^\s<>"']+$/.test(url) || url.length > 500)) {
-    throw userErr_('BAD_REQUEST', '好賣+連結要是 https:// 開頭的網址');
-  }
+function apiExportHaomai_(user, orderIds) {
+  if (!Array.isArray(orderIds) || !orderIds.length) throw userErr_('BAD_REQUEST', '請選要匯出的訂單');
+  if (orderIds.length > 5000) throw userErr_('BAD_REQUEST', '一次最多匯出 5000 筆');
   return withLock_(function () {
-    var sh = sheet_(SHEETS.SOURCES);
-    var v = sh.getDataRange().getValues();
-    var head = v[0].map(function (h) { return String(h).trim(); });
-    var codeCol = head.indexOf('產品代碼');
-    var urlCol = head.indexOf('好賣+連結');
-    if (urlCol < 0) throw userErr_('SETUP', '「產品來源」缺少「好賣+連結」欄位');
-    var rowNo = -1;
-    for (var i = 1; i < v.length; i++) {
-      if (String(v[i][codeCol]).trim().toUpperCase() === product) { rowNo = i + 1; break; }
-    }
-    if (rowNo < 0) throw userErr_('BAD_REQUEST', '找不到這個團');
-    var old = String(v[rowNo - 1][urlCol] || '');
-    sh.getRange(rowNo, urlCol + 1).setValue(safeCell_(url));
-
-    var now = nowStr_();
-    var logs = [[now, user, '設定好賣+連結', '', '', old, product + '：' + (url || '（清除）')]];
     var t = readOrders_();
+    var now = nowStr_();
     var touched = {};
-    if (url) {
-      t.rows.forEach(function (r, idx) {
-        if (r[F.product] === product && r[F.payStatus] === '下單成功' && r[F.shipStatus] === '等開好賣+') {
-          r[F.shipStatus] = '請到好賣+下單';
-          bumpRow_(r, now, user);
-          touched[idx] = 1;
-          logs.push([now, user, '好賣+已開', r[F.orderId], FIELD_LABEL.shipStatus, '等開好賣+', '請到好賣+下單']);
-        }
-      });
-    }
+    var logs = [];
+    var skipped = [];
+    var seen = {};
+    orderIds.forEach(function (raw) {
+      var id = String(raw);
+      if (seen[id]) return;
+      seen[id] = 1;
+      var i = t.byId[id];
+      if (i === undefined) { skipped.push({ orderId: id, reason: '找不到這筆訂單' }); return; }
+      var r = t.rows[i];
+      var why = exportProblem_(r);
+      if (why) { skipped.push({ orderId: id, reason: why }); return; }
+      r[F.shipStatus] = '已匯入好賣+';
+      r[F.exportedAt] = now;
+      bumpRow_(r, now, user);
+      touched[i] = 1;
+      logs.push([now, user, '匯出好賣+匯單檔', id, FIELD_LABEL.shipStatus, '未匯入', '已匯入好賣+']);
+    });
     writeOrders_(t, touched);
     appendLog_(logs);
-    bumpDataVersion_();
+    if (logs.length) bumpDataVersion_();
     var rows = Object.keys(touched).map(function (i) { return t.rows[Number(i)]; });
-    return { ok: true, advanced: rows.length, rows: rows };
+    return { ok: true, rows: rows, skipped: skipped, settings: publicSettings_() };
   });
 }
 
-function haomaiMap_() {
-  var m = {};
-  try {
-    readSources_().forEach(function (s) { if (s.haomaiUrl) m[s.code] = s.haomaiUrl; });
-  } catch (e) { /* 產品來源有問題時，不影響查詢 */ }
-  return m;
+/** 這筆為什麼不能匯出到好賣+（空字串＝可以） */
+function exportProblem_(r) {
+  if (r[F.payStatus] !== '下單成功') return '還沒對帳成功';
+  if (r[F.shipStatus] !== '未匯入') return '已經匯出過了（' + r[F.shipStatus] + '）';
+  if (!/^\d{6}$/.test(String(r[F.storeCode]))) return '還沒填全家門市';
+  if (!/^09\d{8}$/.test(normPhone_(r[F.phone]))) return '電話不是 09 開頭的 10 碼手機';
+  if (!String(r[F.name]).trim()) return '沒有姓名';
+  return '';
+}
+
+/**
+ * 團主把好賣+匯出的訂單檔丟進後台：網頁讀檔後，用「商品名稱」開頭的系統訂單編號（例：A-0012）對回來。
+ * items：[{ orderId, haomaiNo 好賣+訂單編號, storeCode, storeName 好賣+的取件門市, shipNo 寄件編號, shipped 已寄出, cancelled 好賣+已取消 }]
+ * - 填上好賣+訂單編號、取件門市、寄件編號
+ * - 還是「未匯入」的改成「已匯入好賣+」；好賣+已寄出的改成「已出貨」
+ * - 好賣+的門市和消費者填的不一樣、或好賣+已取消的，回傳給團主處理（不自動改）
+ */
+function apiImportHaomai_(user, items) {
+  if (!Array.isArray(items) || !items.length) throw userErr_('BAD_REQUEST', '檔案裡沒有訂單');
+  if (items.length > 5000) throw userErr_('BAD_REQUEST', '一次最多 5000 筆');
+  var clean = items.map(function (x) {
+    x = x || {};
+    var no = toHalf_(String(x.haomaiNo || '')).replace(/\s+/g, '');
+    var ship = toHalf_(String(x.shipNo || '')).replace(/\s+/g, '');
+    var code = toHalf_(String(x.storeCode || '')).replace(/\s+/g, '');
+    return {
+      orderId: String(x.orderId || '').trim().toUpperCase(),
+      haomaiNo: /^[A-Za-z0-9_-]{4,40}$/.test(no) ? no : '',
+      shipNo: /^[A-Za-z0-9_-]{4,40}$/.test(ship) ? ship : '',
+      storeCode: /^\d{6}$/.test(code) ? code : '',
+      storeName: String(x.storeName || '').replace(/[\u0000-\u001F\u007F<>]/g, '').trim().slice(0, 30),
+      shipped: x.shipped === true,
+      cancelled: x.cancelled === true,
+    };
+  });
+  return withLock_(function () {
+    var t = readOrders_();
+    var now = nowStr_();
+    var touched = {};
+    var logs = [];
+    var out = { updated: 0, same: 0, shipped: 0, unknown: [], mismatch: [], cancelled: [] };
+    clean.forEach(function (x) {
+      var i = /^[A-Z]-\d{1,6}$/.test(x.orderId) ? t.byId[x.orderId] : undefined;
+      if (i === undefined || !x.haomaiNo) { out.unknown.push(x.orderId || '（沒有編號）'); return; }
+      var r = t.rows[i];
+      var hm = [x.storeCode, x.storeName].filter(String).join(' ');
+      var next = {};
+      if (String(r[F.haomaiNo]) !== x.haomaiNo) next.haomaiNo = x.haomaiNo;
+      if (hm && String(r[F.hmStore]) !== hm) next.hmStore = hm;
+      if (x.shipNo && String(r[F.shipNo]) !== x.shipNo) next.shipNo = x.shipNo;
+      var s0 = String(r[F.shipStatus]);
+      if (x.shipped && (s0 === '未匯入' || s0 === '已匯入好賣+')) next.shipStatus = '已出貨';
+      else if (s0 === '未匯入' && r[F.payStatus] === '下單成功') next.shipStatus = '已匯入好賣+';
+      if (x.cancelled) out.cancelled.push(x.orderId);
+      if (x.storeCode && (x.storeCode !== String(r[F.storeCode]) ||
+          (x.storeName && r[F.storeName] && storeKey_(x.storeName) !== storeKey_(r[F.storeName])))) {
+        out.mismatch.push(x.orderId);
+      }
+      var keys = Object.keys(next);
+      if (!keys.length) { out.same++; return; }
+      keys.forEach(function (k) {
+        logs.push([now, user, '匯入好賣+訂單檔', x.orderId, FIELD_LABEL[k], String(r[F[k]]), next[k]]);
+        r[F[k]] = next[k];
+      });
+      if (next.shipStatus === '已出貨') out.shipped++;
+      bumpRow_(r, now, user);
+      touched[i] = 1;
+      out.updated++;
+    });
+    writeOrders_(t, touched);
+    appendLog_(logs);
+    if (logs.length) bumpDataVersion_();
+    out.ok = true;
+    out.rows = Object.keys(touched).map(function (i) { return t.rows[Number(i)]; });
+    return out;
+  });
 }
 
 // ============================================================
@@ -1455,7 +1576,16 @@ function getSetting_(k) { return readSettings_()[k] || ''; }
 
 function publicSettings_() {
   var s = readSettings_();
-  return { title: s['系統名稱'] || '團購訂單查詢', notice: s['公告'] || '', contact: s['聯絡方式'] || '' };
+  return {
+    title: s['系統名稱'] || '團購訂單查詢', notice: s['公告'] || '', contact: s['聯絡方式'] || '',
+    hmItem: hmAmount_(s['好賣+商品金額'], HM_ITEM_DEFAULT), hmShip: hmAmount_(s['好賣+運費'], HM_SHIP_DEFAULT),
+  };
+}
+
+/** 設定表裡的金額：空白或不是數字就用預設值 */
+function hmAmount_(v, dflt) {
+  var n = Number(toHalf_(String(v == null ? '' : v)).replace(/[^\d.]/g, ''));
+  return String(v).trim() !== '' && isFinite(n) && n >= 0 ? n : dflt;
 }
 
 function getDataVersion_() {
@@ -1581,6 +1711,8 @@ function setup() {
     ['系統名稱', '一滴成島', '顯示在網頁標題'],
     ['公告', '', '顯示在消費者查詢頁最上方，例如出貨時間'],
     ['聯絡方式', '', '消費者查不到訂單時顯示，例如 LINE 官方帳號 ID'],
+    ['好賣+商品金額', String(HM_ITEM_DEFAULT), '匯出好賣+匯單檔的「商品金額」（消費者取貨時付的一部分）'],
+    ['好賣+運費', String(HM_SHIP_DEFAULT), '匯出好賣+匯單檔的「運費金額」'],
   ]);
   ensureSheet_(ss, SHEETS.ADMINS, ['Email', '名稱', '啟用'], [[owner, '團購主', '是']]);
   ensureSheet_(ss, SHEETS.SOURCES, SOURCE_BASE_HEAD.concat(MAP_COLS.map(function (m) { return m[1]; })),

@@ -86,24 +86,30 @@
     render(res);
   }
 
-  // 每筆訂單目前停在哪一步（at 之前都已完成）：0 對帳、1 下單成功、2 好賣+下單、3 出貨、4 全部完成
-  // pill = 卡片右上角的狀態；tab = 屬於哪個分頁；todo = 需要消費者自己動手
+  // 每筆訂單目前停在哪一步（at 之前都已完成）：0 對帳、1 下單成功、2 填門市、3 出貨、4 全部完成
+  // pill = 卡片右上角的狀態；tab = 屬於哪個分頁；todo = 需要消費者自己動手；store = 顯示填門市的地方
   function progress(o) {
     const p = o.payStatus, s = o.shipStatus;
+    const hasStore = !!o.storeCode;
+    const store = !o.storeLocked; // 還沒交給好賣+之前，隨時可以先填／修改門市
     if (p === '已取消' || p === '已退款') return { closed: true, pill: [p, 'gray'], tab: 'all', msg: ['gray', '這筆訂單' + p] };
-    if (p === '金額有誤') return { at: 0, bad: true, todo: true, pill: ['金額不對', 'red'], tab: 'pay', msg: ['bad', '匯款金額不對', '請看下方團主的話，或私訊團主'] };
-    if (p === '未匯款') return { at: 0, todo: true, pill: ['未匯款', 'gray'], tab: 'pay', msg: ['act', '未收到款項', '請匯好後，在下方「訂單問題聯絡」內，回覆您的匯款末五碼'] };
-    if (p === '待對帳') return { at: 0, pill: ['對帳中', 'b'], tab: 'pay', msg: ['wait', '⏳ 團主對帳中', '對帳需要時間，謝謝耐心等待'] };
-    if (s === '等開好賣+') return { at: 2, pill: ['下單成功', 'green'], tab: 'ok', msg: ['ok', '✓ 下單成功！', '好賣+開好會通知，再到好賣+下單'] };
-    if (s === '請到好賣+下單' && o.haomaiNo) return { at: 2, pill: ['已回報', 'green'], tab: 'ok', msg: ['ok', '✓ 已回報好賣+訂單', '團主確認後會更新'], hmForm: true };
-    if (s === '請到好賣+下單') return { at: 2, todo: true, pill: ['去好賣+下單', 'o'], tab: 'ok', msg: ['act', '👉 請到好賣+下單', o.haomaiUrl ? '下單後回報好賣+訂單編號' : '好賣+連結請看群組公告，下單後回報好賣+訂單編號'], link: o.haomaiUrl, hmForm: true };
-    if (s === '已在好賣+下單') return { at: 3, pill: ['等出貨', 'green'], tab: 'ok', msg: ['ok', '✓ 已收到你的好賣+訂單', '出貨會通知'] };
+    if (p === '金額有誤') return { at: 0, bad: true, todo: true, store, pill: ['金額不對', 'red'], tab: 'pay', msg: ['bad', '匯款金額不對', '請看下方團主的話，或私訊團主'] };
+    if (p === '未匯款') return { at: 0, todo: true, store, pill: ['未匯款', 'gray'], tab: 'pay', msg: ['act', '未收到款項', '請匯好後，在下方「訂單問題聯絡」內，回覆您的匯款末五碼'] };
+    if (p === '待對帳') return { at: 0, store, pill: ['對帳中', 'b'], tab: 'pay', msg: ['wait', '⏳ 團主對帳中', hasStore ? '取貨門市已填好，對帳需要時間，謝謝耐心等待' : '對帳需要時間，可以先在下方填好取貨門市'] };
     if (s === '缺貨') return { at: 3, bad: true, pill: ['缺貨', 'red'], tab: 'ok', msg: ['bad', '部分商品缺貨', '請看下方團主的話'] };
-    if (s === '已出貨') return { at: 4, pill: ['已出貨', 'green'], tab: 'shipped', msg: ['ok', '📦 已出貨', '請留意好賣+的取貨通知'] };
-    return { at: 1, pill: [p, 'gray'], tab: 'ok', msg: ['ok', p] };
+    if (s === '已出貨') return { at: 4, pill: ['已出貨', 'green'], tab: 'shipped', msg: ['ok', '📦 已出貨', '到貨後全家會傳簡訊通知取貨' + pickupPay()] };
+    if (s === '已匯入好賣+' || s === '已在好賣+下單') return { at: 3, pill: ['準備出貨', 'green'], tab: 'ok', msg: ['ok', '✓ 門市確認好了，準備寄出', '寄出後這裡會更新' + pickupPay()] };
+    if (!hasStore) return { at: 2, todo: true, store, pill: ['請填門市', 'o'], tab: 'ok', msg: ['act', '👉 請填取貨門市', '團主會照你填的全家門市寄出'] };
+    return { at: 3, store, pill: ['等出貨', 'green'], tab: 'ok', msg: ['ok', '✓ 下單成功，門市已填好', '團主統一寄出時，這裡會更新'] };
+  }
+  // 取貨時要付的錢（好賣+取貨付款：商品金額＋運費）
+  function pickupPay() {
+    const s = (last && last.settings) || {};
+    const n = Number(s.hmItem) + Number(s.hmShip);
+    return n > 0 ? '・取貨時要付 ' + money(n) : '';
   }
 
-  const STEPS = ['對帳', '下單成功', '好賣+', '出貨'];
+  const STEPS = ['對帳', '下單成功', '填門市', '出貨'];
   function track(pr) {
     return h('div', { class: 'track', 'aria-label': '進度' }, STEPS.map((label, i) => {
       let cls = 'st';
@@ -132,37 +138,69 @@
     return o.variant + (o.qty !== '' && o.qty !== undefined ? ' ×' + o.qty : '');
   }
 
-  // 第 3 步：回報好賣+訂單編號
-  const hmEditing = new Set();
-  function haomaiForm(o) {
-    if (o.haomaiNo && !hmEditing.has(o.orderId)) {
-      return h('div', { class: 'hm-no' },
-        h('span', { class: 'grow' }, '好賣+訂單編號 ', h('b', { class: 'mono' }, o.haomaiNo)),
-        h('button', { class: 'btn sm', type: 'button', onclick: () => { hmEditing.add(o.orderId); render(); } }, '修改'));
+  // 第 3 步：填取貨門市（全家店號＋店名）。照全家門市地圖填，兩個都要填，比較好確認
+  const MAP_URL = 'https://mfme.map.com.tw/default.aspx';
+  const storeEditing = new Set();
+  const toHalf = (v) => String(v || '').replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/　/g, ' ');
+  const storeLabel = (code, name) => '全家' + String(name || '').replace(/^全家(便利商店)?/, '') + '（' + code + '）';
+
+  function storeBox(o, pr) {
+    // 還沒對帳成功的：可以先填，但收成一顆按鈕，不搶「匯款」這件正事
+    if (!o.storeCode && pr.at < 2 && !storeEditing.has(o.orderId)) {
+      return h('button', { class: 'btn full store-pre', type: 'button', onclick: () => { storeEditing.add(o.orderId); render(); } }, '📍 可以先填取貨門市');
     }
-    const input = h('input', { type: 'text', value: o.haomaiNo || '', placeholder: '好賣+訂單編號', 'aria-label': '好賣+訂單編號', maxlength: 40, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false' });
-    const btn = h('button', { class: 'btn go', type: 'submit' }, '回報');
+    if (o.storeCode && !storeEditing.has(o.orderId)) {
+      return h('div', { class: 'store-now' },
+        h('div', { class: 'grow' },
+          h('div', { class: 'fine' }, '📍 取貨門市'),
+          h('b', null, storeLabel(o.storeCode, o.storeName))),
+        pr.store ? h('button', { class: 'btn sm', type: 'button', onclick: () => { storeEditing.add(o.orderId); render(); } }, '修改') : null);
+    }
+    const code = h('input', { type: 'text', inputmode: 'numeric', maxlength: 6, autocomplete: 'off', placeholder: '例：022130', 'aria-label': '全家店號（6 碼）', value: o.storeCode || '' });
+    const name = h('input', { type: 'text', maxlength: 20, autocomplete: 'off', placeholder: '例：六張黎店', 'aria-label': '全家店名', value: o.storeName || '' });
+    const others = (last.orders || []).filter((x) => x.orderId !== o.orderId && !x.storeCode && !x.storeLocked && x.payStatus !== '已取消' && x.payStatus !== '已退款');
+    const all = others.length ? h('input', { type: 'checkbox', checked: true }) : null;
+    const btn = h('button', { class: 'btn go big full', type: 'submit' }, '確認門市');
+    const hint = o.storeHint;
+    const useHint = () => { if (hint.code) code.value = hint.code; if (hint.name) name.value = hint.name; (hint.code ? name : code).focus(); };
     const submit = async (e) => {
       e.preventDefault();
-      const no = input.value.trim();
-      if (!no) { GB.toast('請填好賣+的訂單編號', true); input.focus(); return; }
-      if (GB.PREVIEW_AS) { GB.toast('這是預覽畫面，不能代替消費者回報', true); return; }
+      const c = toHalf(code.value).replace(/\D/g, '');
+      const n = toHalf(name.value).trim();
+      if (!/^\d{6}$/.test(c)) { GB.toast('店號是 6 個數字，請照門市地圖上的「店鋪代號」填', true); code.focus(); return; }
+      if (n.length < 2) { GB.toast('請填店名，例如「六張黎店」', true); name.focus(); return; }
+      if (GB.PREVIEW_AS) { GB.toast('這是預覽畫面，不能代替消費者填門市', true); return; }
+      const applyAll = !!(all && all.checked);
+      const ok = await GB.ask('包裹寄到\n' + storeLabel(c, n) + '\n\n請再對一次門市地圖上的店號和店名' + (applyAll ? '\n（另外 ' + others.length + ' 筆也寄到這間）' : ''), '對，寄到這間');
+      if (!ok) return;
       btn.disabled = true;
       try {
-        const res = byPhone
-          ? await GB.api('reportHaomai', { phone: byPhone.phone, last5: byPhone.last5, orderId: o.orderId, haomaiNo: no }, true)
-          : await GB.api('reportHaomai', { orderId: o.orderId, haomaiNo: no });
-        const i = last.orders.findIndex((x) => x.orderId === o.orderId);
-        if (i >= 0) last.orders[i] = res.order;
-        hmEditing.delete(o.orderId);
+        const body = { orderId: o.orderId, storeCode: c, storeName: n, applyAll };
+        const res = byPhone ? await GB.api('setStore', Object.assign({ phone: byPhone.phone, last5: byPhone.last5 }, body), true) : await GB.api('setStore', body);
+        res.orders.forEach((no) => { const i = last.orders.findIndex((x) => x.orderId === no.orderId); if (i >= 0) last.orders[i] = no; });
+        storeEditing.delete(o.orderId);
         render();
-        GB.toast('已回報，謝謝！');
+        GB.toast(res.orders.length > 1 ? res.orders.length + ' 筆都寄到這間了' : '門市填好了，謝謝！');
       } catch (err) {
         btn.disabled = false;
         GB.toast(err.message, true);
       }
     };
-    return h('form', { class: 'hm-form', onsubmit: submit }, input, btn);
+    return h('form', { class: 'store-form', onsubmit: submit },
+      h('div', { class: 'st-t' }, '📍 填取貨門市（全家）'),
+      h('ol', { class: 'st-steps' },
+        h('li', null, '打開全家門市地圖，選縣市 → 區 → 街道，點你要取貨的店'),
+        h('li', null, '照畫面上的「店鋪代號」和店名，填到下面兩格')),
+      h('a', { class: 'btn full', href: MAP_URL, target: '_blank', rel: 'noopener noreferrer' }, '🗺️ 打開全家門市地圖'),
+      hint && (hint.code || hint.name) && !o.storeCode ? h('div', { class: 'st-hint' },
+        h('span', { class: 'grow' }, '下單時你寫的是：', h('b', null, [hint.name, hint.code].filter(Boolean).join(' '))),
+        h('button', { class: 'btn sm', type: 'button', onclick: useHint }, '用這間')) : null,
+      h('div', { class: 'st-two' },
+        h('label', null, h('span', null, '店號（6 碼）'), code),
+        h('label', null, h('span', null, '店名'), name)),
+      all ? h('label', { class: 'st-all' }, all, h('span', null, '我另外 ' + others.length + ' 筆還沒填門市的訂單也寄到這間（每筆還是分開寄）')) : null,
+      btn,
+      o.storeCode ? h('button', { class: 'btn ghost', type: 'button', onclick: () => { storeEditing.delete(o.orderId); render(); } }, '先不改') : null);
   }
 
   // 「訂單問題聯絡」：打開團主的聯絡方式，並把訂單編號複製好，貼上就能問
@@ -299,16 +337,16 @@
         h('span', { class: 'chev', 'aria-hidden': 'true' })),
       h('div', { class: 'co-body' },
         pr.closed ? null : track(pr),
-        h('div', { class: 'msg ' + mc }, title, sub ? h('small', null, sub) : null,
-          pr.link ? h('a', { class: 'btn go big full', href: pr.link, target: '_blank', rel: 'noopener noreferrer' }, '前往好賣+下單 ›') : null,
-          pr.hmForm ? haomaiForm(o) : null),
+        h('div', { class: 'msg ' + mc }, title, sub ? h('small', null, sub) : null),
+        pr.store ? storeBox(o, pr) : (o.storeCode ? h('div', { class: 'store-now' },
+          h('div', { class: 'grow' }, h('div', { class: 'fine' }, '📍 取貨門市'), h('b', null, storeLabel(o.storeCode, o.storeName)))) : null),
         o.noteCustomer ? h('div', { class: 'note' }, '團主：' + o.noteCustomer) : null,
         h('div', { class: 'line' }, h('span', null, itemText(o) || o.productName), h('b', null, money(o.amount))),
         h('div', { class: 'chips' },
           h('span', { class: 'chip' }, '匯款末五碼 ', h('b', { class: 'mono' }, o.payLast5 || '還沒填')),
           o.expected !== '' && o.expected !== undefined && o.expected !== o.amount ? h('span', { class: 'chip' }, '應匯 ', h('b', null, money(o.expected))) : null,
           o.formTime ? h('span', { class: 'chip' }, '下單 ', h('b', null, String(o.formTime).slice(0, 10))) : null,
-          o.haomaiNo && !pr.hmForm ? h('span', { class: 'chip' }, '好賣+ ', h('b', { class: 'mono' }, o.haomaiNo)) : null),
+          o.shipNo ? h('span', { class: 'chip' }, '寄件編號 ', h('b', { class: 'mono' }, o.shipNo)) : null),
         h('div', { class: 'who' }, [o.name, o.phone].filter(Boolean).join('・')),
         pr.closed ? null : askBox(o)));
     return d;

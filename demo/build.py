@@ -16,4 +16,7 @@ with open(os.path.join(dist, 'privacy.html'), 'w', encoding='utf-8') as f:
     f.write(page)
 for f in ['common.js', 'mock.js', 'consumer.js', 'admin.js', 'style.css', 'privacy.js']:
     shutil.copy(os.path.join(docs, 'assets', f), os.path.join(dist, 'assets', f))
+shutil.copytree(os.path.join(docs, 'assets', 'vendor'), os.path.join(dist, 'assets', 'vendor'))
+# 試用用的好賣+訂單檔範例（假資料）
+shutil.copy(os.path.join(here, 'static', 'haomai-orders-sample.xlsx'), os.path.join(dist, 'haomai-orders-sample.xlsx'))
 print('\n'.join(sorted(os.path.relpath(os.path.join(r, f), dist) for r, _, fs in os.walk(dist) for f in fs)))

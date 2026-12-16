@@ -3,16 +3,18 @@
   'use strict';
   if (window.APP_CONFIG && window.APP_CONFIG.API_URL) return;
 
-  const KEY = 'gb_mock_v11';
+  const KEY = 'gb_mock_v12';
   const ADMINS = ['admin@demo.tw'];
   const FIELDS = ['orderId', 'product', 'productName', 'sourceRow', 'formTime', 'rawEmail', 'email', 'name', 'phone', 'variant', 'qty', 'amount',
     'payLast5', 'payAmount', 'payTime', 'expected', 'payRaw', 'social', 'notify', 'store', 'buyerNote', 'payStatus', 'shipStatus', 'noteCustomer', 'noteInternal',
-    'amountCheck', 'changed', 'sourceMissing', 'importedAt', 'updatedAt', 'updatedBy', 'version', 'haomaiNo', 'haomaiAt'];
+    'amountCheck', 'changed', 'sourceMissing', 'importedAt', 'updatedAt', 'updatedBy', 'version', 'haomaiNo', 'haomaiAt',
+    'storeCode', 'storeName', 'storeAt', 'exportedAt', 'hmStore', 'shipNo'];
   const LABELS = {
-    payStatus: '對帳狀態', shipStatus: '好賣+出貨狀態', haomaiNo: '好賣+訂單編號', noteCustomer: '給消費者備註', noteInternal: '內部備註', email: '查詢Email', changed: '內容已變動',
+    payStatus: '對帳狀態', shipStatus: '好賣+出貨狀態', haomaiNo: '好賣+訂單編號', storeCode: '全家店號', storeName: '全家店名', shipNo: '寄件編號', hmStore: '好賣+取件門市', noteCustomer: '給消費者備註', noteInternal: '內部備註', email: '查詢Email', changed: '內容已變動',
   };
   const PAY = ['未匯款', '待對帳', '下單成功', '金額有誤', '已取消', '已退款'];
-  const SHIP = ['等開好賣+', '請到好賣+下單', '已在好賣+下單', '已出貨', '缺貨'];
+  const SHIP = ['未匯入', '已匯入好賣+', '已出貨', '缺貨'];
+  const HM = { hmItem: 21, hmShip: 39 }; // 好賣+匯單：商品 21＋運費 39，取貨時付 60
   // 和真實表單一樣：選項文字帶價格，應匯 = 訂購金額 +5（包材）-21（開賣場）
   const ADJUST = -16;
   const PRODUCTS = [
@@ -64,7 +66,7 @@
       [F.social]: ['mei', 'yu', 'chen', 'lin', 'hsu', 'tsai'][ri(6)] + '_' + pad(ri(1000), 3), [F.notify]: rnd() < 0.75 ? 'Threads' : 'LINE',
       [F.store]: p.unit ? '' : '全家' + ['中山', '信義', '板橋文化', '台中公益', '高雄民族'][ri(5)] + '店 ' + pad(ri(1000000), 6),
       [F.buyerNote]: rnd() < 0.12 ? '想跟朋友一起寄' : '',
-      [F.payStatus]: last5 ? '待對帳' : '未匯款', [F.shipStatus]: '等開好賣+',
+      [F.payStatus]: last5 ? '待對帳' : '未匯款', [F.shipStatus]: '未匯入',
       [F.amountCheck]: payAmount === '' ? '未填' : payAmount === expected ? '相符' : '不符（多 ' + (payAmount - expected) + '）',
       [F.importedAt]: now(), [F.updatedAt]: now(), [F.updatedBy]: '自動更新', [F.version]: 1,
     });
@@ -75,19 +77,27 @@
     const rows = [];
     PRODUCTS.forEach((p) => { for (let i = 0; i < 40; i++) rows.push(fakeRow(p, i)); });
     const set = (id, o) => { const r = rows.find((x) => x[F.orderId] === id); Object.keys(o).forEach((k) => { r[F[k]] = o[k]; }); return r; };
-    // C 團已經開好賣+：前 15 筆已對帳，部分已下單、已出貨
+    // 試用資料用的全家門市（店號和店名對得上）
+    const STORES = [['022130', '六張黎店'], ['022131', '樹林新柑園店'], ['022132', '八德新市店']];
+    const fillStore = (r, k) => { const [c, n] = STORES[k % STORES.length]; r[F.storeCode] = c; r[F.storeName] = n; r[F.storeAt] = now(); };
+    // C 團走得最前面：前 15 筆已對帳；前 4 筆已出貨、接著 5 筆已匯入好賣+、其他還在填門市
     rows.filter((r) => r[F.product] === 'C').slice(0, 15).forEach((r, i) => {
       r[F.payStatus] = '下單成功';
-      r[F.shipStatus] = i < 4 ? '已出貨' : i < 9 ? '已在好賣+下單' : '請到好賣+下單';
-      if (i < 11) { r[F.haomaiNo] = 'HM' + (2612150 + i); r[F.haomaiAt] = now(); } // 前幾筆已回報好賣+訂單編號（示範消費者的 C-0012 還沒回報）
+      if (i < 9) {
+        fillStore(r, i);
+        r[F.shipStatus] = i < 4 ? '已出貨' : '已匯入好賣+';
+        r[F.exportedAt] = now();
+        if (i < 7 && i !== 3) { r[F.haomaiNo] = 'L26C1' + (6100 + i); r[F.hmStore] = r[F.storeCode] + ' ' + r[F.storeName]; }
+        if (i < 4) r[F.shipNo] = String(81234567000 + i);
+      } else if (i < 12) fillStore(r, i);
     });
     // A 團對帳到一半
-    rows.filter((r) => r[F.product] === 'A').slice(0, 12).forEach((r) => { if (r[F.payLast5]) r[F.payStatus] = '下單成功'; });
+    rows.filter((r) => r[F.product] === 'A').slice(0, 12).forEach((r, i) => { if (r[F.payLast5]) { r[F.payStatus] = '下單成功'; if (i % 2) fillStore(r, i); } });
     // 示範消費者 demo.buyer@gmail.com：四筆在不同階段
     const demo = { rawEmail: 'demo.buyer@gmail.com', email: 'demo.buyer@gmail.com', name: '林佳穎', phone: '0957641327', social: 'jiaying.lin' };
     set('A-0020', Object.assign({}, demo, { payLast5: '24680', payStatus: '待對帳', payAmount: 434, variant: '一組10條', amount: 450, expected: 434, amountCheck: '相符' }));
-    set('B-0006', Object.assign({}, demo, { payLast5: '24680', payStatus: '下單成功' }));
-    set('C-0012', Object.assign({}, demo, { payLast5: '24680' }));
+    set('B-0006', Object.assign({}, demo, { payLast5: '24680', payStatus: '下單成功', store: '全家六張黎店 022130' }));
+    set('C-0012', Object.assign({}, demo, { payLast5: '24680', payStatus: '下單成功', store: '全家六張黎店 022130', storeCode: '', storeName: '', storeAt: '' }));
     set('D-0009', Object.assign({}, demo, { payLast5: '13579', payStatus: '金額有誤', noteCustomer: '少匯 50 元，補匯後在記事本留言告訴我，謝謝！' }));
     // 同一個人在同一團又填了一次：手機一樣，但 Email 和末五碼不同
     set('A-0021', { rawEmail: 'jiaying.work@gmail.com', email: 'jiaying.work@gmail.com', name: '林佳穎', phone: '0957641327', payLast5: '97531', social: 'jiaying.lin' });
@@ -98,15 +108,18 @@
     // 取消、退款的訂單（後台「🚫 已取消」看得到）
     set('D-0020', { payStatus: '已取消', noteCustomer: '買家私訊說不要了' });
     set('B-0031', { payStatus: '已退款', noteCustomer: '缺貨，已全額退款' });
-    // 好賣+已開的團（C）：對完帳的請他到好賣+下單；其他團停在等開好賣+
-    rows.forEach((r) => {
-      if (r[F.payStatus] !== '下單成功') return;
-      if (r[F.product] === 'C' && r[F.shipStatus] === '等開好賣+') r[F.shipStatus] = '請到好賣+下單';
-      else if (r[F.product] !== 'C' && r[F.shipStatus] === '請到好賣+下單') r[F.shipStatus] = '等開好賣+';
+    // 和「匯出測試版.xlsx」對得上的三筆：已匯出、等匯入好賣+訂單檔回填編號（E-0015 店名故意填不一樣，示範「門市對不上」）
+    set('A-0012', { payLast5: '30120', payStatus: '下單成功', variant: '一組20條', qty: 1, amount: 900, expected: 884, payAmount: 884, amountCheck: '相符', shipStatus: '已匯入好賣+', storeCode: '022130', storeName: '六張黎店', storeAt: now(), exportedAt: now() });
+    set('C-0003', { payStatus: '下單成功', variant: 'M', qty: 2, amount: 700, expected: 684, shipStatus: '已匯入好賣+', storeCode: '022131', storeName: '樹林新柑園店', storeAt: now(), exportedAt: now(), haomaiNo: '', hmStore: '', shipNo: '' });
+    set('E-0015', { payLast5: '15015', payStatus: '下單成功', shipStatus: '已匯入好賣+', storeCode: '022132', storeName: '八德興豐店', storeAt: now(), exportedAt: now() });
+    // E 團剛對完帳：幾筆門市填好了，等團主匯出
+    rows.filter((r) => r[F.product] === 'E').slice(0, 10).forEach((r, i) => {
+      if (r[F.orderId] === 'E-0004' || r[F.orderId] === 'E-0007' || !r[F.payLast5]) return;
+      r[F.payStatus] = '下單成功';
+      if (i % 3) fillStore(r, i);
     });
     return {
       rows,
-      haomai: { C: 'https://example.com/haomai/C' },
       log: [[now(), '自動更新', '同步新增', '', '', '', '預覽資料 200 筆']],
       // 訂單問題：[時間, 訂單編號, 角色, 誰, 內容]
       msgs: [
@@ -130,7 +143,9 @@
     return {
       orderId: r[F.orderId], productName: r[F.productName], formTime: String(r[F.formTime]).slice(0, 10), variant: r[F.variant], qty: r[F.qty],
       amount: r[F.amount], expected: r[F.expected], payLast5: r[F.payLast5], payStatus: r[F.payStatus], shipStatus: r[F.shipStatus],
-      haomaiUrl: r[F.shipStatus] === '請到好賣+下單' ? (db.haomai[r[F.product]] || '') : '',
+      storeCode: String(r[F.storeCode] || ''), storeName: String(r[F.storeName] || ''),
+      storeHint: r[F.storeCode] ? null : (() => { const x = storeHint(r[F.store]); return x.code || x.name ? x : null; })(),
+      storeLocked: !!storeLocked(r), hmStore: String(r[F.hmStore] || ''), shipNo: String(r[F.shipNo] || ''),
       noteCustomer: r[F.noteCustomer], haomaiNo: r[F.haomaiNo] || '', name: maskName(r[F.name]), phone: maskPhone(r[F.phone]), updatedAt: r[F.updatedAt],
       msgs: (db.msgs || []).filter((m) => m[1] === r[F.orderId] && (m[2] === '消費者' || m[2] === '團主')).map((m) => ({ t: m[0], me: m[2] === '消費者', x: m[4] })),
     };
@@ -152,22 +167,58 @@
   const allMsgs = (db) => (db.msgs || []).map((m) => ({ t: m[0], id: m[1], r: m[2], w: m[3], x: m[4] }));
   const fails = {};
 
-  function reportHaomai(db, r, raw, who) {
-    if (!r) return err('FORBIDDEN', '這筆不是你的訂單');
-    const no = String(raw || '').replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/\s+/g, '').replace(/^#/, '');
-    if (!/^[A-Za-z0-9_-]{4,40}$/.test(no)) return err('BAD_REQUEST', '好賣+訂單編號要 4～40 個英文或數字，請照好賣+上的編號填');
-    if (r[F.payStatus] !== '下單成功' || r[F.shipStatus] !== '請到好賣+下單') return err('STATE', '團主已經確認好賣+訂單，要修改請私訊團主');
-    if (r[F.haomaiNo] !== no) {
-      db.log.push([now(), who, '消費者回報', r[F.orderId], '好賣+訂單編號', r[F.haomaiNo] || '', no]);
-      r[F.haomaiNo] = no; r[F.haomaiAt] = now(); r[F.version]++; r[F.updatedAt] = now(); r[F.updatedBy] = who;
-      save(db);
-    }
-    return { ok: true, order: publicOrder(r, db) };
+  const toHalf = (v) => String(v == null ? '' : v).replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/　/g, ' ');
+  function storeLocked(r) {
+    const p = r[F.payStatus];
+    if (p === '已取消' || p === '已退款') return '這筆訂單' + p + '，不用填門市';
+    const s = r[F.shipStatus];
+    if (s === '已匯入好賣+' || s === '已出貨') return '團主已經交給好賣+寄送，要改門市請在「訂單問題聯絡」留言給團主';
+    return '';
+  }
+  function storeHint(raw) {
+    const s = toHalf(raw);
+    const m = s.match(/(^|\D)(\d{6})(\D|$)/);
+    let name = s.replace(/\d{5,}/g, ' ').replace(/店號|門市|[()（）:：,，、/]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^(全家便利商店|全家)\s*/, '');
+    if (name && !/店$/.test(name)) name += '店';
+    return { code: m ? m[2] : '', name: name.length >= 2 && name.length <= 20 ? name : '' };
+  }
+  const storeKey = (n) => toHalf(n).replace(/\s+/g, '').replace(/臺/g, '台').replace(/^(全家便利商店|全家)/, '').replace(/(門市|店)$/, '');
+  function cleanStore(code, name) {
+    const c = toHalf(code).replace(/\s+/g, '').replace(/^店號[:：]?/, '');
+    if (!/^\d{6}$/.test(c)) return [err('BAD_REQUEST', '全家店號是 6 個數字，請照門市地圖上的「店鋪代號」填')];
+    const n = toHalf(name).replace(/[\u0000-\u001F\u007F<>]/g, '').replace(/\s+/g, ' ').trim();
+    if (n.length < 2 || n.length > 20) return [err('BAD_REQUEST', '請填全家的店名，例如「六張黎店」')];
+    return [null, c, n];
+  }
+  function setStore(db, r, req, isMine, who) {
+    if (!r || !isMine(r)) return err('FORBIDDEN', '這筆不是你的訂單');
+    const [bad, code, name] = cleanStore(req.storeCode, req.storeName);
+    if (bad) return bad;
+    const why = storeLocked(r);
+    if (why) return err('STATE', why);
+    const targets = [r].concat(req.applyAll === true ? db.rows.filter((x) => x !== r && isMine(x) && !x[F.storeCode] && !storeLocked(x)) : []);
+    let n = 0;
+    targets.forEach((x) => {
+      if (String(x[F.storeCode]) === code && String(x[F.storeName]) === name) return;
+      db.log.push([now(), who, '消費者填門市', x[F.orderId], '取貨門市', [x[F.storeCode], x[F.storeName]].filter(String).join(' '), code + ' ' + name]);
+      x[F.storeCode] = code; x[F.storeName] = name; x[F.storeAt] = now();
+      x[F.version]++; x[F.updatedAt] = now(); x[F.updatedBy] = who; n++;
+    });
+    save(db);
+    return { ok: true, count: n, orders: targets.map((x) => publicOrder(x, db)) };
+  }
+  function exportProblem(r) {
+    if (r[F.payStatus] !== '下單成功') return '還沒對帳成功';
+    if (r[F.shipStatus] !== '未匯入') return '已經匯出過了（' + r[F.shipStatus] + '）';
+    if (!/^\d{6}$/.test(String(r[F.storeCode]))) return '還沒填全家門市';
+    if (!/^09\d{8}$/.test(String(r[F.phone]).replace(/\D/g, ''))) return '電話不是 09 開頭的 10 碼手機';
+    if (!String(r[F.name]).trim()) return '沒有姓名';
+    return '';
   }
 
   async function handle(req) {
     await new Promise((r) => setTimeout(r, 200));
-    const settings0 = { title: '一滴成島', notice: '', contact: 'Threads @xiii__y' };
+    const settings0 = Object.assign({ title: '一滴成島', notice: '', contact: 'Threads @xiii__y' }, HM);
     if (req.action === 'lookup') {
       const p = String(req.phone || '').replace(/\D/g, '');
       const l = String(req.last5 || '').replace(/\D/g, '');
@@ -189,23 +240,23 @@
       if (!mine.some((r) => String(r[F.payLast5]).split('/').includes(l))) return err('NOT_FOUND', '電話或末五碼對不上');
       return ask(db, mine.find((r) => r[F.orderId] === req.orderId), req.text, '消費者（電話 ' + maskPhone(p) + '）');
     }
-    if (req.action === 'reportHaomai' && !req.token) {
+    if (req.action === 'setStore' && !req.token) {
       const p = String(req.phone || '').replace(/\D/g, '');
       const l = String(req.last5 || '').replace(/\D/g, '');
       const db = load();
       const mine = db.rows.filter((r) => String(r[F.phone]) === p);
       if (!mine.some((r) => String(r[F.payLast5]).split('/').includes(l))) return err('NOT_FOUND', '電話或末五碼對不上');
-      return reportHaomai(db, mine.find((r) => r[F.orderId] === req.orderId), req.haomaiNo, '消費者（電話 ' + maskPhone(p) + '）');
+      return setStore(db, mine.find((r) => r[F.orderId] === req.orderId), req, (r) => String(r[F.phone]) === p, '消費者（電話 ' + maskPhone(p) + '）');
     }
     const tok = String(req.token || '');
     if (!tok.startsWith('mock:')) return err('AUTH', '請重新登入');
     const email = tok.slice(5);
     const db = load();
     const isAdmin = ADMINS.includes(email);
-    const settings = { title: '一滴成島', notice: '', contact: 'Threads @xiii__y' };
+    const settings = Object.assign({ title: '一滴成島', notice: '', contact: 'Threads @xiii__y' }, HM);
 
-    if (req.action === 'reportHaomai') {
-      return reportHaomai(db, db.rows.find((r) => r[F.orderId] === req.orderId && normEmail(r[F.email]) === normEmail(email)), req.haomaiNo, '消費者（' + email + '）');
+    if (req.action === 'setStore') {
+      return setStore(db, db.rows.find((r) => r[F.orderId] === req.orderId), req, (r) => normEmail(r[F.email]) === normEmail(email), '消費者（' + email + '）');
     }
     if (req.action === 'ask') {
       return ask(db, db.rows.find((r) => r[F.orderId] === req.orderId && normEmail(r[F.email]) === normEmail(email)), req.text, '消費者（' + email + '）');
@@ -234,7 +285,7 @@
     if (req.action === 'adminList') {
       return {
         ok: true, user: email, fields: FIELDS, labels: LABELS, rows: db.rows,
-        products: PRODUCTS.map((p) => ({ code: p.code, name: p.name, enabled: true, haomaiUrl: db.haomai[p.code] || '' })),
+        products: PRODUCTS.map((p) => ({ code: p.code, name: p.name, enabled: true })),
         payStatus: PAY, shipStatus: SHIP, lastSync: db.lastSync || null, settings, messages: allMsgs(db),
       };
     }
@@ -251,6 +302,8 @@
       for (const c of req.changes || []) {
         if ('payStatus' in c.fields && !PAY.includes(c.fields.payStatus)) return err('BAD_REQUEST', '對帳狀態不正確');
         if ('shipStatus' in c.fields && !SHIP.includes(c.fields.shipStatus)) return err('BAD_REQUEST', '出貨狀態不正確');
+        if ('storeCode' in c.fields && c.fields.storeCode !== '' && !/^\d{6}$/.test(toHalf(c.fields.storeCode).trim())) return err('BAD_REQUEST', '全家店號是 6 個數字');
+        if ('shipNo' in c.fields && c.fields.shipNo !== '' && !/^[A-Za-z0-9_-]{4,40}$/.test(String(c.fields.shipNo).trim())) return err('BAD_REQUEST', '寄件編號要 4～40 個英文或數字');
         if ('email' in c.fields) {
           c.fields.email = String(c.fields.email).replace(/\s+/g, '').toLowerCase();
           if (c.fields.email.length > 120 || !/^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(c.fields.email)) return err('BAD_REQUEST', 'Email 格式不正確，只能有英文、數字和 . _ - +：' + c.fields.email.slice(0, 60));
@@ -263,7 +316,7 @@
         if (!r) { results.push({ orderId: c.orderId, ok: false, reason: 'NOT_FOUND' }); return; }
         if (r[F.version] !== c.version) { results.push({ orderId: c.orderId, ok: false, reason: 'CONFLICT' }); return; }
         const payAfter = 'payStatus' in c.fields ? c.fields.payStatus : r[F.payStatus];
-        if ('shipStatus' in c.fields && c.fields.shipStatus !== '等開好賣+' && payAfter !== '下單成功' && c.fields.shipStatus !== r[F.shipStatus]) {
+        if ('shipStatus' in c.fields && c.fields.shipStatus !== '未匯入' && payAfter !== '下單成功' && c.fields.shipStatus !== r[F.shipStatus]) {
           results.push({ orderId: c.orderId, ok: false, reason: 'NOT_PAID' }); return;
         }
         let any = false;
@@ -271,32 +324,65 @@
           const v = String(c.fields[k]).trim();
           if (String(r[F[k]]) !== v) { db.log.push([now(), email, '後台修改', c.orderId, LABELS[k] || k, String(r[F[k]]), v]); r[F[k]] = v; any = true; }
         });
-        if (any && !('shipStatus' in c.fields)) {
-          const s0 = r[F.shipStatus];
-          const auto = r[F.payStatus] === '下單成功' ? (s0 === '等開好賣+' && db.haomai[r[F.product]] ? '請到好賣+下單' : s0) : (s0 === '請到好賣+下單' ? '等開好賣+' : s0);
-          if (auto !== s0) { r[F.shipStatus] = auto; db.log.push([now(), email, '自動：跟著對帳狀態', c.orderId, LABELS.shipStatus, s0, auto]); }
-        }
         if (any) { r[F.version]++; r[F.updatedAt] = now(); r[F.updatedBy] = email; changed.push(r); }
         results.push({ orderId: c.orderId, ok: true });
       });
       save(db);
       return { ok: true, results, rows: changed };
     }
-    if (req.action === 'setHaomai') {
-      const url = String(req.url || '').trim();
-      if (url && !/^https:\/\//.test(url)) return err('BAD_REQUEST', '好賣+連結要是 https:// 開頭的網址');
-      db.haomai[req.product] = url;
-      const rows = [];
-      if (url) {
-        db.rows.forEach((r) => {
-          if (r[F.product] === req.product && r[F.payStatus] === '下單成功' && r[F.shipStatus] === '等開好賣+') {
-            r[F.shipStatus] = '請到好賣+下單'; r[F.version]++; r[F.updatedAt] = now(); rows.push(r);
-          }
-        });
-      }
-      db.log.push([now(), email, '設定好賣+連結', '', '', '', req.product + '：' + url]);
+    if (req.action === 'exportHaomai') {
+      const ids = Array.isArray(req.orderIds) ? req.orderIds : [];
+      if (!ids.length) return err('BAD_REQUEST', '沒有要匯出的訂單');
+      const rows = []; const skipped = []; const seen = {};
+      ids.forEach((raw) => {
+        const id = String(raw);
+        if (seen[id]) return;
+        seen[id] = 1;
+        const r = db.rows.find((x) => x[F.orderId] === id);
+        if (!r) { skipped.push({ orderId: id, reason: '找不到這筆訂單' }); return; }
+        const why = exportProblem(r);
+        if (why) { skipped.push({ orderId: id, reason: why }); return; }
+        db.log.push([now(), email, '匯出好賣+匯單檔', id, LABELS.shipStatus, '未匯入', '已匯入好賣+']);
+        r[F.shipStatus] = '已匯入好賣+'; r[F.exportedAt] = now(); r[F.version]++; r[F.updatedAt] = now(); r[F.updatedBy] = email;
+        rows.push(r);
+      });
       save(db);
-      return { ok: true, advanced: rows.length, rows };
+      return { ok: true, rows, skipped, settings };
+    }
+    if (req.action === 'importHaomai') {
+      const items = Array.isArray(req.items) ? req.items : [];
+      if (!items.length) return err('BAD_REQUEST', '檔案裡沒有訂單');
+      const out = { ok: true, updated: 0, same: 0, shipped: 0, unknown: [], mismatch: [], cancelled: [], rows: [] };
+      const ok = (v, re) => (re.test(v) ? v : '');
+      items.forEach((x0) => {
+        const x = {
+          orderId: String(x0.orderId || '').trim().toUpperCase(),
+          haomaiNo: ok(toHalf(x0.haomaiNo).replace(/\s+/g, ''), /^[A-Za-z0-9_-]{4,40}$/),
+          shipNo: ok(toHalf(x0.shipNo).replace(/\s+/g, ''), /^[A-Za-z0-9_-]{4,40}$/),
+          storeCode: ok(toHalf(x0.storeCode).replace(/\s+/g, ''), /^\d{6}$/),
+          storeName: String(x0.storeName || '').replace(/[\u0000-\u001F\u007F<>]/g, '').trim().slice(0, 30),
+        };
+        const r = /^[A-Z]-\d{1,6}$/.test(x.orderId) ? db.rows.find((y) => y[F.orderId] === x.orderId) : null;
+        if (!r || !x.haomaiNo) { out.unknown.push(x.orderId || '（沒有編號）'); return; }
+        const next = {};
+        const hm = [x.storeCode, x.storeName].filter(String).join(' ');
+        if (String(r[F.haomaiNo]) !== x.haomaiNo) next.haomaiNo = x.haomaiNo;
+        if (hm && String(r[F.hmStore]) !== hm) next.hmStore = hm;
+        if (x.shipNo && String(r[F.shipNo]) !== x.shipNo) next.shipNo = x.shipNo;
+        const s0 = String(r[F.shipStatus]);
+        if (x0.shipped === true && (s0 === '未匯入' || s0 === '已匯入好賣+')) next.shipStatus = '已出貨';
+        else if (s0 === '未匯入' && r[F.payStatus] === '下單成功') next.shipStatus = '已匯入好賣+';
+        if (x0.cancelled === true) out.cancelled.push(x.orderId);
+        if (x.storeCode && (x.storeCode !== String(r[F.storeCode]) || (x.storeName && r[F.storeName] && storeKey(x.storeName) !== storeKey(r[F.storeName])))) out.mismatch.push(x.orderId);
+        const keys = Object.keys(next);
+        if (!keys.length) { out.same++; return; }
+        keys.forEach((k) => { db.log.push([now(), email, '匯入好賣+訂單檔', x.orderId, LABELS[k] || k, String(r[F[k]]), next[k]]); r[F[k]] = next[k]; });
+        if (next.shipStatus === '已出貨') out.shipped++;
+        r[F.version]++; r[F.updatedAt] = now(); r[F.updatedBy] = email;
+        out.rows.push(r); out.updated++;
+      });
+      save(db);
+      return out;
     }
     if (req.action === 'sync') {
       const report = PRODUCTS.map((p) => {
