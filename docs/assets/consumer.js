@@ -156,7 +156,7 @@
           h('b', null, storeLabel(o.storeCode, o.storeName))),
         pr.store ? h('button', { class: 'btn sm', type: 'button', onclick: () => { storeEditing.add(o.orderId); render(); } }, '修改') : null);
     }
-    const code = h('input', { type: 'text', inputmode: 'numeric', maxlength: 6, autocomplete: 'off', placeholder: '例：022130', 'aria-label': '全家店號（6 碼）', value: o.storeCode || '' });
+    const code = h('input', { type: 'text', inputmode: 'numeric', maxlength: 6, autocomplete: 'off', placeholder: '6 個數字', 'aria-label': '全家店號（6 碼）', value: o.storeCode || '' });
     const name = h('input', { type: 'text', maxlength: 20, autocomplete: 'off', placeholder: '例：六張黎店', 'aria-label': '全家店名', value: o.storeName || '' });
     const others = (last.orders || []).filter((x) => x.orderId !== o.orderId && !x.storeCode && !x.storeLocked && x.payStatus !== '已取消' && x.payStatus !== '已退款');
     const all = others.length ? h('input', { type: 'checkbox', checked: true }) : null;
@@ -187,14 +187,14 @@
       }
     };
     return h('form', { class: 'store-form', onsubmit: submit },
-      h('div', { class: 'st-t' }, '📍 填取貨門市（全家）'),
+      pr.at < 2 ? h('div', { class: 'st-t' }, '📍 填取貨門市（全家）') : null,
       h('ol', { class: 'st-steps' },
         h('li', null, '打開全家門市地圖，選縣市 → 區 → 街道，點你要取貨的店'),
         h('li', null, '照畫面上的「店鋪代號」和店名，填到下面兩格')),
       h('a', { class: 'btn full', href: MAP_URL, target: '_blank', rel: 'noopener noreferrer' }, '🗺️ 打開全家門市地圖'),
       hint && (hint.code || hint.name) && !o.storeCode ? h('div', { class: 'st-hint' },
         h('span', { class: 'grow' }, '下單時你寫的是：', h('b', null, [hint.name, hint.code].filter(Boolean).join(' '))),
-        h('button', { class: 'btn sm', type: 'button', onclick: useHint }, '用這間')) : null,
+        h('button', { class: 'btn', type: 'button', onclick: useHint }, '用這間')) : null,
       h('div', { class: 'st-two' },
         h('label', null, h('span', null, '店號（6 碼）'), code),
         h('label', null, h('span', null, '店名'), name)),

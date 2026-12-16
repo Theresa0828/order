@@ -365,6 +365,7 @@ details.more[open] > summary { margin-bottom: 12px; }
 .st-steps { margin: 0; padding-left: 22px; font-size: 15px; font-weight: 700; color: var(--muted); }
 .st-steps li { margin: 2px 0; }
 .st-hint { display: flex; align-items: center; gap: 8px; background: var(--b-soft); border: 2px dashed var(--ink); border-radius: 12px; padding: 8px 10px; font-size: 15px; }
+.st-hint .btn { min-height: 44px; }
 .st-two { display: grid; grid-template-columns: 1fr 1.3fr; gap: 8px; }
 .st-two label { display: grid; gap: 4px; font-size: 14px; font-weight: 800; }
 .st-two input { font-size: 18px; padding: 10px 12px; border: 2.5px solid var(--ink); border-radius: 12px; background: #fff; width: 100%; min-width: 0; }
