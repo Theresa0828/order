@@ -495,6 +495,13 @@
     return h('div', { class: 'card soft-b' },
       h('button', { class: 'btn big full', onclick: () => input.click() }, '📥 匯入好賣+訂單檔'),
       h('div', { class: 'fine', style: 'margin-top:8px' }, '到好賣+「訂單管理」匯出訂單，把下載的檔案選進來：自動填好賣+訂單編號、寄件編號，已寄出的變成「已出貨」。'),
+      GB.MOCK ? h('button', { class: 'btn full', style: 'margin-top:8px', onclick: async () => {
+        try {
+          const res = await fetch('haomai-orders-sample.xlsx');
+          if (!res.ok) throw new Error();
+          runImport(new File([await res.blob()], '好賣+訂單檔範例.xlsx'));
+        } catch (e) { toast('範例檔讀不到', true); }
+      } }, '🧪 試用：匯入範例好賣+訂單檔') : null,
       input);
   }
 
@@ -560,8 +567,23 @@
       const wb = X.utils.book_new();
       X.utils.book_append_sheet(wb, ws, '大量匯單');
       const n = rows.length > 500 ? '_' + (k + 1) : '';
-      X.writeFile(wb, '好賣+匯單_' + stamp + n + '.xls', { bookType: 'biff8' });
+      try { X.writeFile(wb, '好賣+匯單_' + stamp + n + '.xls', { bookType: 'biff8' }); } catch (e) { /* 試用版的網頁可能不讓下載，下面會顯示內容 */ }
+      if (GB.MOCK) previewHaomai(aoa.slice(HM_HELP.length), '好賣+匯單_' + stamp + n + '.xls');
     }
+  }
+  // 試用版：有些網頁不讓下載，把匯單檔內容直接秀出來
+  function previewHaomai(aoa, name) {
+    const close = () => bg.remove();
+    const bg = h('div', { class: 'sheet-bg', onclick: (e) => { if (e.target === bg) close(); } },
+      h('div', { class: 'sheet', role: 'dialog', 'aria-label': '匯單檔內容' },
+        h('div', { class: 'row' }, h('h2', { class: 'grow' }, '匯單檔內容'), h('button', { class: 'btn icon', 'aria-label': '關閉', onclick: close }, '✕')),
+        h('p', { class: 'fine' }, '正式版會下載「' + name + '」，到好賣+「大量匯單」上傳。試用版如果沒下載，這裡是檔案內容（全部是假資料）：'),
+        h('div', { class: 'hm-prev' }, h('table', null,
+          h('thead', null, h('tr', null, aoa[0].map((t) => h('th', null, t)))),
+          h('tbody', null, aoa.slice(1, 51).map((r) => h('tr', null, r.map((v) => h('td', null, v)))))),
+        aoa.length > 51 ? h('p', { class: 'fine' }, '…還有 ' + (aoa.length - 51) + ' 筆') : null),
+        h('button', { class: 'btn go big full', style: 'margin-top:12px', onclick: close }, '好')));
+    document.body.appendChild(bg);
   }
   async function parseHaomai(X, file) {
     if (file.size > 10 * 1024 * 1024) throw new Error('檔案太大了（超過 10MB），請確認是好賣+匯出的訂單檔');

@@ -374,6 +374,10 @@ details.more[open] > summary { margin-bottom: 12px; }
 .store-now { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding: 10px 12px; border: 2px solid var(--ink); border-radius: 12px; background: #fff; }
 .store-now b { font-size: 17px; }
 .store-pre { margin-top: 12px; }
+.hm-prev { overflow: auto; max-height: 50vh; border: 2px solid var(--ink); border-radius: 12px; background: #fff; margin-top: 8px; }
+.hm-prev table { border-collapse: collapse; font-size: 13px; white-space: nowrap; }
+.hm-prev th, .hm-prev td { padding: 6px 8px; border-bottom: 1px solid #E8E0D5; text-align: left; }
+.hm-prev th { background: var(--o-soft); position: sticky; top: 0; }
 
 /* 同團共 N 筆：點了去看這個人的全部訂單 */
 .pill.same { font: inherit; font-size: 13px; font-weight: 800; color: var(--ink); cursor: pointer; min-height: 30px; }
