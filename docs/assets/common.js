@@ -233,7 +233,7 @@
   }
 
   function resetDemo() {
-    ls.del('gb_mock_v9');
+    ls.del('gb_mock_v10');
     try { sessionStorage.clear(); } catch (e) { /* ignore */ }
     if (DEMO_USER) ss.set(TOKEN_KEY, 'mock:' + DEMO_USER);
     location.reload();

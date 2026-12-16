@@ -613,6 +613,8 @@ function apiUpdate_(user, changes) {
     var touched = {};
     var logs = [];
     var results = [];
+    var hm = null; // 好賣+連結，要用到才讀
+    var hasLink = function (p) { if (!hm) hm = haomaiMap_(); return !!hm[p]; };
     clean.forEach(function (c) {
       var i = t.byId[c.orderId];
       if (i === undefined) { results.push({ orderId: c.orderId, ok: false, reason: 'NOT_FOUND' }); return; }
@@ -640,7 +642,7 @@ function apiUpdate_(user, changes) {
       });
       // 對帳和好賣+／出貨連動（團主沒有自己指定出貨狀態時）
       if (any && c.fields.shipStatus === undefined) {
-        var auto = linkedShip_(row[F.payStatus], row[F.shipStatus]);
+        var auto = linkedShip_(row[F.payStatus], row[F.shipStatus], function () { return hasLink(row[F.product]); });
         if (auto !== row[F.shipStatus]) {
           logs.push([now, user, '自動：跟著對帳狀態', c.orderId, FIELD_LABEL.shipStatus, row[F.shipStatus], auto]);
           row[F.shipStatus] = auto;
@@ -662,37 +664,49 @@ function apiUpdate_(user, changes) {
   });
 }
 
-/** 一次性：之前已經「下單成功」但還停在「等開好賣+」的訂單，改成「請到好賣+下單」（在編輯器執行） */
+/**
+ * 一次性校正（在編輯器執行）：讓已經「下單成功」的訂單跟好賣+連結一致
+ * - 這團已貼好賣+連結、還停在「等開好賣+」→「請到好賣+下單」
+ * - 這團還沒貼好賣+連結、卻已經是「請到好賣+下單」（消費者還沒回報好賣+訂單編號）→ 退回「等開好賣+」
+ */
 function advancePaidOrders() {
   return withLock_(function () {
     var t = readOrders_();
+    var hm = haomaiMap_();
     var now = nowStr_();
     var touched = {};
     var logs = [];
     t.rows.forEach(function (row, i) {
-      if (!row[F.orderId] || row[F.payStatus] !== '下單成功' || row[F.shipStatus] !== '等開好賣+') return;
-      row[F.shipStatus] = '請到好賣+下單';
+      if (!row[F.orderId] || row[F.payStatus] !== '下單成功') return;
+      var s0 = row[F.shipStatus];
+      var link = !!hm[row[F.product]];
+      var s1 = s0;
+      if (link && s0 === '等開好賣+') s1 = '請到好賣+下單';
+      else if (!link && s0 === '請到好賣+下單' && !String(row[F.haomaiNo] || '')) s1 = '等開好賣+';
+      if (s1 === s0) return;
+      row[F.shipStatus] = s1;
       row[F.version] = Number(row[F.version]) + 1;
       row[F.updatedAt] = now;
       row[F.updatedBy] = '系統';
       touched[i] = 1;
-      logs.push([now, '系統', '自動：跟著對帳狀態', row[F.orderId], FIELD_LABEL.shipStatus, '等開好賣+', '請到好賣+下單']);
+      logs.push([now, '系統', '自動：跟著好賣+連結', row[F.orderId], FIELD_LABEL.shipStatus, s0, s1]);
     });
     writeOrders_(t, touched);
     appendLog_(logs);
     if (logs.length) bumpDataVersion_();
-    console.log('改成「請到好賣+下單」：' + logs.length + ' 筆');
+    console.log('校正好賣+狀態：' + logs.length + ' 筆');
     return logs.length;
   });
 }
 
 /**
  * 對帳狀態決定好賣+／出貨能走到哪：
- * - 下單成功：直接到「請到好賣+下單」（消費者馬上看到要去好賣+）
+ * - 下單成功：這團已貼好賣+連結 → 「請到好賣+下單」；還沒貼 → 停在「等開好賣+」，等團主貼上連結才一起推進
  * - 其他（待對帳、金額有誤、取消…）：還沒到好賣+那一步的，退回「等開好賣+」；已經在好賣+下單或出貨的不動
+ * hasLink：() => 這團有沒有好賣+連結（要用到才問）
  */
-function linkedShip_(pay, ship) {
-  if (pay === '下單成功') return ship === '等開好賣+' ? '請到好賣+下單' : ship;
+function linkedShip_(pay, ship, hasLink) {
+  if (pay === '下單成功') return ship === '等開好賣+' && hasLink && hasLink() ? '請到好賣+下單' : ship;
   return ship === '請到好賣+下單' ? '等開好賣+' : ship;
 }
 

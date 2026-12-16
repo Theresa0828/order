@@ -101,9 +101,10 @@
     return { orderId: o.orderId, version: o.version, fields: f };
   }
 
-  // 對帳狀態決定好賣+／出貨能走到哪（和後端 linkedShip_ 一樣）
-  function linkedShip(pay, ship) {
-    if (pay === '下單成功') return ship === '等開好賣+' ? '請到好賣+下單' : ship;
+  // 對帳狀態決定好賣+／出貨能走到哪（和後端 linkedShip_ 一樣）：下單成功要等這團貼好賣+連結，才到「請到好賣+下單」
+  function linkedShip(pay, ship, product) {
+    const p = S.products.find((x) => x.code === product);
+    if (pay === '下單成功') return ship === '等開好賣+' && p && p.haomaiUrl ? '請到好賣+下單' : ship;
     return ship === '請到好賣+下單' ? '等開好賣+' : ship;
   }
 
@@ -116,7 +117,7 @@
       const o = get(c.orderId);
       if (!o) return;
       Object.assign(o, c.fields);
-      if (c.fields.shipStatus === undefined) o.shipStatus = linkedShip(o.payStatus, o.shipStatus);
+      if (c.fields.shipStatus === undefined) o.shipStatus = linkedShip(o.payStatus, o.shipStatus, o.product);
     });
     if (changes.length) { queue.push(changes); pump(); }
     return Promise.resolve(true);

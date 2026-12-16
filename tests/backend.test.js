@@ -194,21 +194,22 @@ test('改一筆狀態：只動那一筆；對帳和好賣+／出貨自動連動�
   assert.strictEqual(res.results[0].ok, false);
   assert.strictEqual(res.results[0].reason, 'NOT_PAID');
   assert.deepStrictEqual(byId(id), r0);
-  // 對帳成功 → 消費者馬上看到「請到好賣+下單」；其他訂單完全不變
+  // 對帳成功，但這團還沒貼好賣+連結 → 停在「等開好賣+」；其他訂單完全不變
   res = call(owner, 'update', { changes: [{ orderId: id, version: r0[F.version], fields: { payStatus: '下單成功' } }] });
   assert.ok(res.results[0].ok, JSON.stringify(res));
   assert.strictEqual(res.rows.length, 1);
   assert.strictEqual(res.rows[0][F.orderId], id, '回傳改好的那一列');
-  assert.strictEqual(byId(id)[F.shipStatus], '請到好賣+下單');
+  assert.strictEqual(byId(id)[F.shipStatus], '等開好賣+', '好賣+還沒開，不能叫消費者去好賣+下單');
   orders().forEach((r, i) => { if (r[F.orderId] !== id) assert.deepStrictEqual(r, before[i]); });
-  // 退回待對帳 → 自動退回等開好賣+
+  // 團主手動推到「請到好賣+下單」，再退回待對帳 → 自動退回等開好賣+
+  call(owner, 'update', { changes: [{ orderId: id, version: byId(id)[F.version], fields: { shipStatus: '請到好賣+下單' } }] });
   res = call(owner, 'update', { changes: [{ orderId: id, version: byId(id)[F.version], fields: { payStatus: '待對帳' } }] });
   assert.ok(res.results[0].ok);
   assert.strictEqual(byId(id)[F.shipStatus], '等開好賣+', '退回待對帳，好賣+也跟著退回');
   assert.ok(call(owner, 'log', { orderId: id }).entries.some((e) => e[2] === '自動：跟著對帳狀態'), '自動連動要留紀錄');
-  // 再對帳成功 → 直接到請到好賣+下單；已在好賣+下單後退回待對帳，不會把好賣+的進度洗掉
+  // 再對帳成功 → 還是等開好賣+；已在好賣+下單後退回待對帳，不會把好賣+的進度洗掉
   call(owner, 'update', { changes: [{ orderId: id, version: byId(id)[F.version], fields: { payStatus: '下單成功' } }] });
-  assert.strictEqual(byId(id)[F.shipStatus], '請到好賣+下單');
+  assert.strictEqual(byId(id)[F.shipStatus], '等開好賣+');
   call(owner, 'update', { changes: [{ orderId: id, version: byId(id)[F.version], fields: { shipStatus: '已在好賣+下單' } }] });
   call(owner, 'update', { changes: [{ orderId: id, version: byId(id)[F.version], fields: { payStatus: '金額有誤' } }] });
   assert.strictEqual(byId(id)[F.shipStatus], '已在好賣+下單');
@@ -216,23 +217,30 @@ test('改一筆狀態：只動那一筆；對帳和好賣+／出貨自動連動�
   assert.strictEqual(call(owner, 'update', { changes: [{ orderId: id, version: 1, fields: { noteInternal: 'x' } }] }).results[0].reason, 'CONFLICT');
 });
 
-test('一次性修正：之前下單成功但停在「等開好賣+」的，改成「請到好賣+下單」，其他不動', () => {
+test('一次性校正：下單成功的訂單跟好賣+連結一致，其他不動', () => {
   const sh = E.master.getSheetByName('訂單');
+  const src = E.master.getSheetByName('產品來源');
+  const srcHead = src.getRange(1, 1, 1, src.getLastColumn()).getValues()[0];
+  const srcRowE = src.getDataRange().getValues().findIndex((r) => r[0] === 'E') + 1;
+  const linkCell = src.getRange(srcRowE, srcHead.indexOf('好賣+連結') + 1);
+  linkCell.setValue('https://example.com/haomai-e');
   const rows = orders();
-  const i = rows.findIndex((r) => r[F.product] === 'D' && r[F.payStatus] === '待對帳');
-  sh.getRange(i + 2, F.payStatus + 1).setValue('下單成功');
-  sh.getRange(i + 2, F.shipStatus + 1).setValue('等開好賣+');
+  const set = (i, pay, ship) => { sh.getRange(i + 2, F.payStatus + 1).setValue(pay); sh.getRange(i + 2, F.shipStatus + 1).setValue(ship); sh.getRange(i + 2, F.haomaiNo + 1).setValue(''); };
+  const d = rows.findIndex((r) => r[F.product] === 'D' && r[F.payStatus] === '待對帳');
+  const e = rows.findIndex((r) => r[F.product] === 'E' && r[F.payStatus] === '待對帳');
+  set(d, '下單成功', '請到好賣+下單'); // D 團沒有好賣+連結
+  set(e, '下單成功', '等開好賣+'); // E 團有好賣+連結
   const before = orders();
   const n = gas.advancePaidOrders();
-  assert.ok(n >= 1);
+  assert.strictEqual(n, 2);
   const after = orders();
-  assert.strictEqual(after[i][F.shipStatus], '請到好賣+下單');
-  after.forEach((r, k) => {
-    const was = before[k];
-    if (was[F.payStatus] === '下單成功' && was[F.shipStatus] === '等開好賣+') assert.strictEqual(r[F.shipStatus], '請到好賣+下單');
-    else assert.deepStrictEqual(r, was);
-  });
+  assert.strictEqual(after[d][F.shipStatus], '等開好賣+', '好賣+還沒開的退回等開好賣+');
+  assert.strictEqual(after[e][F.shipStatus], '請到好賣+下單', '好賣+已開的推進');
+  after.forEach((r, k) => { if (k !== d && k !== e) assert.deepStrictEqual(r, before[k]); });
   assert.strictEqual(gas.advancePaidOrders(), 0, '再跑一次不會再改');
+  // 還原，不影響後面的測試
+  linkCell.setValue('');
+  set(e, '下單成功', '等開好賣+');
 });
 
 test('好賣+：貼上連結後，下單成功的人自動變成「請到好賣+下單」，消費者看得到連結', () => {
@@ -241,7 +249,7 @@ test('好賣+：貼上連結後，下單成功的人自動變成「請到好賣+
   const mine = () => call(owner, 'myOrders').orders.find((o) => o.orderId === 'A-0003');
   const o3 = byId('A-0003');
   call(owner, 'update', { changes: [{ orderId: 'A-0003', version: o3[F.version], fields: { payStatus: '下單成功' } }] });
-  assert.strictEqual(byId('A-0003')[F.shipStatus], '請到好賣+下單', '對完帳就直接請他到好賣+下單');
+  assert.strictEqual(byId('A-0003')[F.shipStatus], '等開好賣+', '好賣+還沒開：對完帳先等開好賣+');
   assert.strictEqual(mine().haomaiUrl, '');
   const res = call(owner, 'setHaomai', { product: 'A', url: 'https://example.com/haomai-a' });
   assert.ok(res.ok);
