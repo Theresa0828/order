@@ -408,8 +408,10 @@
       const d = more('✓ 已對好帳', done, (o) => ({
         key: 'last5', dim: true, flags: [h('span', { class: 'pill green' }, '下單成功')],
         actions: [['改回待對帳', 'sm', () => act(o, { payStatus: '待對帳' }, (o.name || o.orderId) + ' 改回待對帳')]],
-      }), (!!q && done.length > 0) || S.doneOpen, '按「✓ 對到了」的人會在這裡，可以搜尋、改回待對帳', doneBox);
-      if (d) d.addEventListener('toggle', () => { S.doneOpen = d.open; });
+      // 平常收合，團主自己點開才記住；只有搜尋的人「已經對好帳、待對帳裡找不到」時才自動打開給他看
+      }), (!!q && !rows.length && done.length > 0) || S.doneOpen, '按「✓ 對到了」的人會在這裡，可以搜尋、改回待對帳', doneBox);
+      const sum = d && d.querySelector('summary');
+      if (sum) sum.addEventListener('click', () => { S.doneOpen = !d.open; });
     }
   }
 
