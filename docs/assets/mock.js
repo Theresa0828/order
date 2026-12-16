@@ -3,7 +3,7 @@
   'use strict';
   if (window.APP_CONFIG && window.APP_CONFIG.API_URL) return;
 
-  const KEY = 'gb_mock_v10';
+  const KEY = 'gb_mock_v11';
   const ADMINS = ['admin@demo.tw'];
   const FIELDS = ['orderId', 'product', 'productName', 'sourceRow', 'formTime', 'rawEmail', 'email', 'name', 'phone', 'variant', 'qty', 'amount',
     'payLast5', 'payAmount', 'payTime', 'expected', 'payRaw', 'social', 'notify', 'store', 'buyerNote', 'payStatus', 'shipStatus', 'noteCustomer', 'noteInternal',
@@ -95,6 +95,9 @@
     set('E-0007', { rawEmail: 'mei.chen@yahoo.com.tw', email: 'mei.chen@yahoo.com.tw', name: '陳美玲', phone: '0912345678', payLast5: '11223', social: 'meimei_chen' });
     set('B-0015', { payStatus: '金額有誤', noteCustomer: '多匯 100 元，出貨時退' });
     set('E-0004', { changed: '是' });
+    // 取消、退款的訂單（後台「🚫 已取消」看得到）
+    set('D-0020', { payStatus: '已取消', noteCustomer: '買家私訊說不要了' });
+    set('B-0031', { payStatus: '已退款', noteCustomer: '缺貨，已全額退款' });
     // 好賣+已開的團（C）：對完帳的請他到好賣+下單；其他團停在等開好賣+
     rows.forEach((r) => {
       if (r[F.payStatus] !== '下單成功') return;

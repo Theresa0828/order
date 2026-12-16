@@ -12,7 +12,7 @@
   const S = {
     fields: [], rows: [], byId: new Map(), products: [], pay: [], ship: [], user: '',
     lastSync: null, lastReport: null,
-    product: '', view: 'pay', q: { pay: '', hm: '', ship: '', all: '', todo: '' }, limit: PAGE,
+    product: '', view: 'pay', q: { pay: '', hm: '', ship: '', all: '', todo: '', closed: '' }, limit: PAGE,
   };
   const EDIT_KEYS = ['payStatus', 'shipStatus', 'noteCustomer', 'noteInternal', 'email', 'changed', 'haomaiNo'];
 
@@ -217,8 +217,10 @@
       tile('ship', '3', '出貨', count(STAGE.ship))));
     doneBox = S.view === 'pay' ? h('div', { class: 'done-box' }) : null;
     if (doneBox) root.appendChild(doneBox);
+    const closedN = all.filter(closed).length;
     root.appendChild(h('div', { class: 'findall' },
-      h('button', { class: 'btn' + (S.view === 'all' ? ' on' : ''), onclick: () => go('all') }, '👤 找人・看他的全部訂單')));
+      h('button', { class: 'btn' + (S.view === 'all' ? ' on' : ''), onclick: () => go('all') }, '👤 找人・看他的全部訂單'),
+      h('button', { class: 'btn closed-btn' + (S.view === 'closed' ? ' on' : ''), onclick: () => go('closed') }, '🚫 已取消（' + closedN + '）')));
 
     const view = S.view;
     if (view === 'hm') root.appendChild(haomaiPanel());
@@ -231,7 +233,7 @@
   function go(view) { S.view = view; S.limit = PAGE; render(); window.scrollTo(0, 0); }
 
   function searchBox(view) {
-    const ph = { pay: '輸入後五碼或脆／LINE 帳號', hm: '好賣+訂單編號、姓名或電話', ship: '姓名、電話或脆帳號', all: '姓名、電話、後五碼、脆帳號或 Email' }[view];
+    const ph = { pay: '輸入後五碼或脆／LINE 帳號', hm: '好賣+訂單編號、姓名或電話', ship: '姓名、電話或脆帳號', all: '姓名、電話、後五碼、脆帳號或 Email', closed: '姓名、電話、後五碼或脆帳號' }[view];
     const input = h('input', {
       type: 'search', placeholder: ph, value: S.q[view], 'aria-label': '搜尋',
       inputmode: 'search', autocomplete: 'off',
@@ -261,7 +263,7 @@
     PID = personIds();
     SAME = new Map();
     S.rows.forEach((o) => { if (!closed(o)) { const k = PID.get(o.orderId) + '|' + o.product; SAME.set(k, (SAME.get(k) || 0) + 1); } });
-    ({ pay: viewPay, hm: viewHm, ship: viewShip, all: viewAll, todo: viewTodo })[S.view]();
+    ({ pay: viewPay, hm: viewHm, ship: viewShip, all: viewAll, todo: viewTodo, closed: viewClosed })[S.view]();
   }
 
   // ---------- 同一個人 ----------
@@ -362,6 +364,25 @@
   function pick(fn) {
     const q = S.q[S.view];
     return mine().filter((o) => !closed(o) && fn(o) && matches(o, q)).sort(byTime);
+  }
+
+  // ---------- 已取消／已退款 ----------
+  // 最近取消的排前面；可以恢復（有後五碼回到待對帳，沒有就回到沒填後五碼），或標成已退款
+  function viewClosed() {
+    const q = S.q.closed;
+    const rows = mine().filter((o) => closed(o) && matches(o, q))
+      .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+    const nc = rows.filter((o) => o.payStatus === '已取消').length;
+    if (rows.length) body.appendChild(h('div', { class: 'count-line' }, '已取消 ' + nc + ' 筆・已退款 ' + (rows.length - nc) + ' 筆'));
+    const back = (o) => (o.payLast5 ? '待對帳' : '未匯款');
+    list(rows, (o) => ({
+      key: 'name', dim: true, showNote: true,
+      flags: [h('span', { class: 'pill gray' }, o.payStatus), o.updatedAt ? h('span', { class: 'fine' }, String(o.updatedAt).slice(0, 16)) : null].filter(Boolean),
+      actions: o.payStatus === '已取消'
+        ? [['恢復訂單', 'sm', () => act(o, { payStatus: back(o) }, (o.name || o.orderId) + ' 已恢復，回到' + (back(o) === '待對帳' ? '待對帳' : '沒填後五碼'))],
+          ['已退款', 'sm', () => act(o, { payStatus: '已退款' }, (o.name || o.orderId) + ' 標成已退款')]]
+        : [['改回已取消', 'sm', () => act(o, { payStatus: '已取消' }, (o.name || o.orderId) + ' 改回已取消')]],
+    }), q ? '找不到「' + q + '」' : '沒有取消的訂單');
   }
 
   // ---------- ① 對帳 ----------
