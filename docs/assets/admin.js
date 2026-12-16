@@ -497,7 +497,7 @@
       h('div', { class: 'fine', style: 'margin-top:8px' }, '到好賣+「訂單管理」匯出訂單，把下載的檔案選進來：自動填好賣+訂單編號、寄件編號，已寄出的變成「已出貨」。'),
       GB.MOCK ? h('button', { class: 'btn full', style: 'margin-top:8px', onclick: async () => {
         try {
-          const res = await fetch('haomai-orders-sample.xlsx');
+          const res = await fetch('haomai-orders-sample.csv');
           if (!res.ok) throw new Error();
           runImport(new File([await res.blob()], '好賣+訂單檔範例.xlsx'));
         } catch (e) { toast('範例檔讀不到', true); }
@@ -587,7 +587,7 @@
   }
   async function parseHaomai(X, file) {
     if (file.size > 10 * 1024 * 1024) throw new Error('檔案太大了（超過 10MB），請確認是好賣+匯出的訂單檔');
-    const wb = X.read(await file.arrayBuffer(), { type: 'array' });
+    const wb = X.read(await file.arrayBuffer(), { type: 'array', raw: true }); // raw：CSV 的店號 022130 不要變成數字
     const ws = wb.Sheets[wb.SheetNames[0]];
     const aoa = X.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' });
     const hi = aoa.findIndex((r) => r.indexOf('訂單編號') >= 0 && r.indexOf('商品名稱') >= 0);
