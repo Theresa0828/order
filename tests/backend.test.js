@@ -1096,6 +1096,37 @@ test('試算表裡直接打的好賣+連結：不是 https:// 的一律不給消
   sh.getRange(r + 1, c + 1).setValue(before);
 });
 
+test('權限表：消費者／團主／出貨幫手 每個操作能不能用（和 README「角色與權限」一致）', () => {
+  const helper = 'perm.helper@gmail.com';
+  const sh = E.master.getSheetByName('管理員');
+  sh.appendRow([helper, '幫手', '是', '出貨幫手']);
+  E.cache.clear();
+  const ADMIN_ONLY = ['sync', 'update', 'log', 'exportHaomai', 'importHaomai', 'makeBatch', 'unbatch', 'previewAs', 'reply'];
+  const SHIP = ['shipList', 'shipMark', 'shipBatch'];
+  const denied = (who, a) => ['FORBIDDEN', 'HELPER'].includes(call(who, a, { changes: [], orderIds: [], items: [] }).error);
+  // 消費者（不在管理員名單）：後台、出貨幫手頁都不行
+  ADMIN_ONLY.concat(SHIP, ['adminList']).forEach((a) => assert.ok(denied('someone.else@gmail.com', a), '消費者 ' + a));
+  // 出貨幫手：出貨幫手頁可以，後台一律不行（含回覆消費者訊息）
+  ADMIN_ONLY.forEach((a) => assert.ok(denied(helper, a), '出貨幫手 ' + a));
+  assert.strictEqual(call(helper, 'adminList').error, 'HELPER');
+  assert.ok(call(helper, 'shipList').ok);
+  // 團主：全部可以
+  assert.ok(call(owner, 'adminList').ok);
+  assert.ok(call(owner, 'shipList').ok);
+  assert.strictEqual(call(owner, 'shipList').isAdmin, true);
+  // 角色欄寫「團主」或空白＝團主；名稱欄寫什麼都不影響
+  const r = sh.getDataRange().getValues().findIndex((x) => x[0] === helper) + 1;
+  sh.getRange(r, 4).setValue('');
+  E.cache.clear();
+  assert.ok(call(helper, 'adminList').ok, '角色空白＝團主');
+  sh.getRange(r, 4).setValue('出貨幫手');
+  sh.getRange(r, 3).setValue('否');
+  E.cache.clear();
+  SHIP.concat(['adminList']).forEach((a) => assert.ok(denied(helper, a), '停用的出貨幫手 ' + a));
+  sh.getRange(r, 1, 1, 4).setValues([['', '', '', '']]);
+  E.cache.clear();
+});
+
 test('教學影片連結：https 才顯示，其他當沒填', () => {
   const sh = E.master.getSheetByName('設定');
   const n = sh.getDataRange().getValues().length;
