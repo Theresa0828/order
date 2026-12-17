@@ -291,6 +291,7 @@ details.more[open] > summary { margin-bottom: 12px; }
 .ask .sheet { max-width: 420px; }
 .ask-msg { font-size: 19px; font-weight: 800; margin: 6px 0 18px; text-align: center; white-space: pre-line; overflow-wrap: anywhere; }
 .ask-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ask-btns .btn:only-child { grid-column: 1 / -1; }
 
 /* ---------- 消費者：我的訂單 ---------- */
 .sum { display: flex; justify-content: space-between; align-items: baseline; margin: 2px 4px 10px; font-weight: 700; color: var(--muted); }
@@ -474,6 +475,8 @@ details.more[open] > summary { margin-bottom: 12px; }
 .sp-search input { font-size: 20px; }
 .sp-count { text-align: center; }
 .sp-count.ok { background: var(--green-soft); }
+.sp-count.bad { background: var(--red-soft, #FDE7E5); border-color: var(--red, #B3261E); }
+.sp-count.bad .sp-rule { color: var(--red, #B3261E); }
 .sp-nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .sp-nums b { display: block; font-size: 40px; line-height: 1.05; }
 .sp-nums span { font-size: 14px; font-weight: 800; color: var(--muted); }
@@ -493,6 +496,9 @@ details.more[open] > summary { margin-bottom: 12px; }
 .print-tbl th, .print-tbl td { border: 1px solid #999; padding: 6px 8px; text-align: left; }
 .print-tbl td.b { font-weight: 900; }
 .print-tbl td.box { text-align: center; font-size: 20px; }
+.print-tbl td.mono, .print-tbl td.b, .print-tbl td:nth-child(2), .print-tbl th { white-space: nowrap; }
+.print-bg .sheet { overflow-x: auto; }
+@media (max-width: 480px) { .print-tbl { font-size: 13px; } .print-tbl th, .print-tbl td { padding: 5px 4px; } }
 .print-title { margin: 8px 0 2px; font-size: 18px; }
 @media print {
   body.printing > *:not(.print-bg) { display: none !important; }

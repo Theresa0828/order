@@ -286,12 +286,12 @@
   // ---------- ③ 交寄 ----------
   function viewSend(g) {
     const ok = g.packed === g.n && g.labeled === g.n;
-    root.appendChild(h('div', { class: 'card sp-count' + (ok ? ' ok' : '') },
+    root.appendChild(h('div', { class: 'card sp-count' + (ok ? ' ok' : g.done ? '' : ' bad') },
       h('div', { class: 'sp-nums' },
         h('div', null, h('b', null, g.n), h('span', null, '應寄包裹')),
         h('div', null, h('b', null, g.packed), h('span', null, '包好')),
         h('div', null, h('b', null, g.labeled), h('span', null, '貼好'))),
-      h('p', { class: 'sp-rule' }, ok ? '✓ 三個數字一樣，可以寄了' : '三個數字一樣才寄。不一樣先回 ① ② 找出是哪一個')));
+      h('p', { class: 'sp-rule' }, ok ? '✓ 三個數字一樣，可以寄了' : '✋ 數字不一樣，先不要寄。回 ① ② 找出是哪一個')));
     if (g.done) {
       root.appendChild(h('div', { class: 'card done-state' }, GB.drop('drop-big'), h('div', { class: 'big' }, '這批寄出了 ✓'), h('p', { class: 'fine' }, '消費者會看到「已出貨」，等全家簡訊取貨'),
         h('button', { class: 'btn ghost sm', onclick: () => unship(g) }, '按錯了，改回還沒寄')));
@@ -302,7 +302,7 @@
         h('li', null, '再數一次包裹：應該是 ', h('b', null, g.n), ' 個，手上不能剩標籤'),
         h('li', null, '拿到全家櫃檯交寄（滿 50 件可以申請全家「收貨通」免費到府收）'),
         h('li', null, '寄出後按下面的按鈕')),
-      h('button', { class: 'btn go big full', disabled: !g.withNo, onclick: () => send(g) }, '✓ 這批都交寄了'),
+      h('button', { class: 'btn big full ' + (ok ? 'go' : 'ghost'), disabled: !g.withNo, onclick: () => send(g) }, ok ? '✓ 這批都交寄了' : '數字還不一樣（確定都寄了才按）'),
       !g.withNo ? h('p', { class: 'fine' }, '還沒有寄件編號，不能寄') : null));
   }
 

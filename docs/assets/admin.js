@@ -437,7 +437,7 @@
     const who = Array.from(new Set(rows.map((o) => (o.social ? '@' + o.social : maskName(o.name))).filter(Boolean)));
     const url = new URL(CONSUMER_URL, location.href).href;
     const text = '📍 請還沒填取貨門市的朋友，到訂單查詢頁填全家門市（店號＋店名），團主才能幫你寄出喔！\n⚠ 團主開始把訂單交給好賣+寄送後，就不能再改門市，請填你確定會去取貨的店。\n' + url + '\n\n' + who.join('、');
-    try { await navigator.clipboard.writeText(text); toast('已複製，貼到群組就好'); } catch (e) { GB.ask(text, '好'); }
+    try { await navigator.clipboard.writeText(text); toast('已複製，貼到群組就好'); } catch (e) { GB.tell(text); }
   }
   const maskName = (n) => { const c = Array.from(String(n || '')); return c.length <= 1 ? c.join('') : c[0] + '○' + (c.length > 2 ? c[c.length - 1] : ''); };
 
@@ -681,7 +681,7 @@
         const live = S.rows.filter((o) => o.batch === b && !closed(o));
         lines.push('第 ' + b + ' 批：有寄件編號 ' + live.filter((o) => o.shipNo).length + ' / ' + live.length + (live.every((o) => o.shipNo) ? '，出貨幫手可以貼單了' : ''));
       });
-      await GB.ask(lines.join('\n'), '好');
+      await GB.tell(lines.join('\n'));
     } catch (e) { toast(e.message, true); }
   }
 

@@ -54,19 +54,22 @@
   const ls = store('localStorage');
 
   /** 頁面內的確認視窗（取代瀏覽器的 confirm，手機上比較好按） */
-  function ask(msg, yes, danger) {
+  function ask(msg, yes, danger, only) {
     return new Promise((resolve) => {
       const done = (v) => { bg.remove(); resolve(v); };
       const bg = h('div', { class: 'sheet-bg ask', onclick: (e) => { if (e.target === bg) done(false); } },
         h('div', { class: 'sheet', role: 'alertdialog', 'aria-label': msg },
           h('p', { class: 'ask-msg' }, msg),
           h('div', { class: 'ask-btns' },
-            h('button', { class: 'btn big', onclick: () => done(false) }, '不要'),
+            only ? null : h('button', { class: 'btn big', onclick: () => done(false) }, '不要'),
             h('button', { class: 'btn big ' + (danger ? 'danger' : 'go'), onclick: () => done(true) }, yes || '確定'))));
       document.body.appendChild(bg);
       bg.querySelector('.ask-btns .btn:last-child').focus();
     });
   }
+
+  /** 只是告訴使用者一件事（只有一顆「好」） */
+  function tell(msg) { return ask(msg, '好', false, true); }
 
   /** 小水滴 logo */
   function drop(cls) {
@@ -249,5 +252,5 @@
       h('button', { onclick: () => { GB.resetDemo(); } }, '重設')));
   }
 
-  window.GB = { CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, ls, ss, resetDemo, handleInAppBrowser, renderSignIn, getToken, signOut, api, mockBanner, decodeJwt };
+  window.GB = { CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, ls, ss, resetDemo, handleInAppBrowser, renderSignIn, getToken, signOut, api, mockBanner, decodeJwt };
 })();
