@@ -149,7 +149,11 @@
 
   // 還沒填門市、還能填的訂單（最上面的填門市區塊一次填這些）
   const needStore = (orders) => (orders || []).filter((x) => !x.storeCode && !x.storeLocked && x.payStatus !== '已取消' && x.payStatus !== '已退款');
-  const toTop = () => { const el = document.getElementById('store-top'); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); const i = el.querySelector('input'); if (i) i.focus({ preventScroll: true }); } };
+  const toTop = () => {
+    if (!storeTopOpen) { storeTopOpen = true; render(); } // 收起來的（還在對帳）先打開
+    const el = document.getElementById('store-top');
+    if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); const i = el.querySelector('input'); if (i) i.focus({ preventScroll: true }); }
+  };
 
   const onlyStore = (o, pr) => pr.at === 2 && !o.storeCode; // 下單成功、只差填門市
 
