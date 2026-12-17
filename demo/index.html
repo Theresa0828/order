@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>一滴成島 新出貨流程試用</title>
-<meta name="claude:search" content="團購對帳與出貨系統的試用頁，用假資料展示團主後台和消費者查詢頁。團主用匯款後五碼對帳、匯出好賣+匯單檔、匯入好賣+訂單檔自動出貨，消費者用手機查自己的訂單進度並填全家取貨門市。橘色、淺藍與奶油色的手作風格，兩個手機畫面並排。">
+<meta name="claude:search" content="團購對帳與出貨系統的試用頁，用假資料展示團主後台和消費者查詢頁。團主用匯款後五碼對帳、分出貨批次、匯出好賣+匯單檔、匯入好賣+訂單檔；出貨幫手照序號包貨、照標籤貼單、整批交寄；消費者用手機查訂單進度並填全家取貨門市。橘色、淺藍與奶油色的手作風格，三個手機畫面並排。">
 <style>
 :root{color-scheme:light;--o:#E5763A;--os:#FBE3D3;--b:#7FB6D3;--bs:#DDEEF6;--ink:#2F2C2A;--cream:#FFF8EE;--mut:#6D6762}
 *{box-sizing:border-box;min-width:0}
@@ -20,11 +20,12 @@ h1{font-size:clamp(28px,5vw,44px);line-height:1.1;margin:6px 0 0;font-weight:900
 .tabs{display:none;gap:8px;padding:12px 16px 0;max-width:1240px;margin:0 auto}
 .tabs button{flex:1;font:inherit;font-weight:900;font-size:17px;border:2.5px solid var(--ink);border-radius:99px;background:#fff;padding:10px;min-height:48px;cursor:pointer}
 .tabs button[aria-selected=true]{background:var(--ink);color:var(--cream)}
-main{max-width:1240px;margin:0 auto;padding:16px;display:flex;justify-content:center;gap:40px;align-items:flex-start}
-.phone{flex:0 1 410px;display:flex;flex-direction:column;gap:10px}
+main{max-width:1320px;margin:0 auto;padding:16px;display:flex;justify-content:center;gap:24px;align-items:flex-start}
+.phone{flex:0 1 410px;min-width:0;display:flex;flex-direction:column;gap:10px}
 .phone h2{margin:0;font-size:19px;font-weight:900;display:flex;align-items:center;gap:8px}
 .phone h2 span{background:var(--o);border:2px solid var(--ink);border-radius:99px;font-size:13px;padding:1px 10px}
 .phone.c h2 span{background:var(--b)}
+.phone.s h2 span{background:#DFF1E5}
 .frame{border:3px solid var(--ink);border-radius:34px;box-shadow:5px 5px 0 var(--ink);background:var(--ink);padding:10px;overflow:hidden}
 iframe{display:block;width:100%;height:760px;border:0;border-radius:24px;background:var(--cream)}
 .try{max-width:1240px;margin:8px auto 0;padding:0 16px 40px}
@@ -37,7 +38,7 @@ iframe{display:block;width:100%;height:760px;border:0;border-radius:24px;backgro
 .try li:nth-child(4) b.n{background:#DFF1E5}
 .try li p{margin:8px 0 0;color:var(--mut)}
 code{font-family:ui-monospace,Consolas,monospace;background:var(--bs);border-radius:6px;padding:1px 6px;color:var(--ink);font-weight:700}
-@media(max-width:900px){
+@media(max-width:1100px){
   .tabs{display:flex}
   main{display:block;padding-top:12px}
   .phone{display:none}.phone.on{display:flex}
@@ -57,12 +58,17 @@ code{font-family:ui-monospace,Consolas,monospace;background:var(--bs);border-rad
 </header>
 <div class="tabs" role="tablist">
   <button role="tab" id="t-a" aria-selected="true" data-k="a">團主後台</button>
-  <button role="tab" id="t-c" aria-selected="false" data-k="c">消費者看到的</button>
+  <button role="tab" id="t-s" aria-selected="false" data-k="s">出貨幫手</button>
+  <button role="tab" id="t-c" aria-selected="false" data-k="c">消費者</button>
 </div>
 <main>
   <section class="phone a on" id="p-a">
-    <h2>團主後台 <span>團主、幫手用</span></h2>
+    <h2>團主後台 <span>團主用</span></h2>
     <div class="frame"><iframe src="admin.html" title="團主後台"></iframe></div>
+  </section>
+  <section class="phone s" id="p-s">
+    <h2>出貨幫手頁 <span>手機用</span></h2>
+    <div class="frame"><iframe src="ship.html" title="出貨幫手頁"></iframe></div>
   </section>
   <section class="phone c" id="p-c">
     <h2>消費者查詢頁 <span>用 Gmail 登入</span></h2>
@@ -72,24 +78,25 @@ code{font-family:ui-monospace,Consolas,monospace;background:var(--bs);border-rad
 <section class="try">
   <h3>試試看新的出貨流程</h3>
   <ol>
-    <li><b class="n">1</b><b>消費者填門市</b><p>在消費者畫面找「最短的捷徑就是繞遠路吊飾」，按「用這間」帶入表單上寫的門市，或照全家門市地圖填 <code>6 碼店號</code>＋<code>店名</code>，按「確認門市」。勾選後另一筆也一起填好。</p></li>
-    <li><b class="n">2</b><b>團主看誰沒填</b><p>後台按 ② 門市，看還沒填門市的人；按「📋 複製提醒文字」貼到群組。</p></li>
-    <li><b class="n">3</b><b>匯出好賣+匯單檔</b><p>按 ③ 匯出，再按「📤 匯出好賣+匯單檔」，會下載好賣+「大量匯單」格式的 .xls。這些訂單變成「已匯入好賣+」，消費者就不能再改門市。</p></li>
-    <li><b class="n">4</b><b>匯入好賣+訂單檔</b><p>按 ④ 出貨 →「🧪 試用：匯入範例好賣+訂單檔」（正式版是選好賣+匯出的檔案）：A-0012、C-0003 自動填上好賣+編號，C-0003 變已出貨；E-0015 的門市對不上，會出現在「要處理」。</p></li>
+    <li><b class="n">1</b><b>消費者填門市</b><p>消費者畫面找「最短的捷徑就是繞遠路吊飾」，按「用這間」或照全家門市地圖填 <code>6 碼店號</code>＋<code>店名</code>。</p></li>
+    <li><b class="n">2</b><b>團主分批</b><p>後台 ③ 分批 → 選「機甲吊飾」的「📦 建立第 E1 批」。每筆會拿到序號，例如 <code>E1-03</code>。</p></li>
+    <li><b class="n">3</b><b>出貨幫手包貨</b><p>出貨幫手頁 → 點 <code>A1</code> → ① 包貨：照序號包，按「包好了」。可以「🖨 印撿貨單」。</p></li>
+    <li><b class="n">4</b><b>團主匯出、匯入好賣+</b><p>後台 ④ 出貨 → 批次卡片按「📤 匯出」→「🧪 試用：模擬好賣+匯出的訂單檔」，每筆就有寄件編號。</p></li>
+    <li><b class="n">5</b><b>出貨幫手貼單、交寄</b><p>出貨幫手頁 → <code>C2</code> → ② 貼單：輸入標籤上的末 3 碼 <code>678</code>（有兩個同名同末碼），按「貼好了」→ ③ 交寄。</p></li>
   </ol>
-  <p class="fine" style="margin-top:18px">沒有 Gmail 的人：在消費者畫面按「登出」，用下方的「電話＋末五碼」查詢（試試 <code>0912345678</code>＋<code>11223</code>）。・<a href="privacy.html">隱私權政策</a></p>
+  <p class="fine" style="margin-top:18px">在後台或出貨幫手頁按完，其他畫面按「⟳」或重新整理就會更新。消費者畫面的 <code>C-0008</code> 是「包貨理貨中」。・<a href="privacy.html">隱私權政策</a></p>
 </section>
 <script>
 {
   const pick = (k) => {
-    for (const x of ['a', 'c']) {
+    for (const x of ['a', 's', 'c']) {
       document.getElementById('t-' + x).setAttribute('aria-selected', String(x === k));
       document.getElementById('p-' + x).classList.toggle('on', x === k);
     }
   };
   document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => pick(b.dataset.k)));
   document.getElementById('reset').addEventListener('click', () => {
-    try { localStorage.removeItem('gb_mock_v12'); sessionStorage.clear(); } catch (e) { /* 儲存空間被封鎖時，重新載入就會重來 */ }
+    try { localStorage.removeItem('gb_mock_v13'); sessionStorage.clear(); } catch (e) { /* 儲存空間被封鎖時，重新載入就會重來 */ }
     document.querySelectorAll('iframe').forEach((f) => { f.src = f.getAttribute('src'); });
   });
 }

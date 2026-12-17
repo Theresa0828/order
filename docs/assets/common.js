@@ -5,8 +5,8 @@
   const MOCK = !CFG.API_URL;
   // 試用版會把兩個頁面並排，各自用不同的示範帳號登入，所以登入資料分開存
   // consumer.html?as=訂單編號 是團主在後台按「看他的畫面」，要用團主的登入
-  const PREVIEW_AS = /admin|privacy/.test(location.pathname) ? '' : (new URLSearchParams(location.search).get('as') || '');
-  const PAGE = /admin/.test(location.pathname) || PREVIEW_AS ? 'admin' : 'consumer';
+  const PREVIEW_AS = /admin|privacy|ship/.test(location.pathname) ? '' : (new URLSearchParams(location.search).get('as') || '');
+  const PAGE = /ship/.test(location.pathname) ? 'ship' : /admin/.test(location.pathname) || PREVIEW_AS ? 'admin' : 'consumer';
   const DEMO_USER = MOCK && CFG.DEMO_USERS ? CFG.DEMO_USERS[PAGE] : '';
   // 防點擊劫持：正式頁面不能被別的網站用 iframe 包起來（試用版本來就是用 iframe 並排）
   if (!CFG.DEMO_USERS && window.top !== window.self) {
@@ -233,7 +233,7 @@
   }
 
   function resetDemo() {
-    ls.del('gb_mock_v12');
+    ls.del('gb_mock_v13');
     try { sessionStorage.clear(); } catch (e) { /* ignore */ }
     if (DEMO_USER) ss.set(TOKEN_KEY, 'mock:' + DEMO_USER);
     location.reload();

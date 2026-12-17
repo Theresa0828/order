@@ -138,7 +138,7 @@ a { color: var(--drop2); }
 .order .amt { font-size: 19px; font-weight: 900; white-space: nowrap; }
 .order .sub { font-size: 14px; color: var(--muted); margin-top: 2px; }
 
-.track { display: grid; grid-template-columns: repeat(4, 1fr); margin: 16px 0 4px; position: relative; }
+.track { display: grid; grid-template-columns: repeat(5, 1fr); margin: 16px 0 4px; position: relative; }
 .track .st { text-align: center; position: relative; font-size: 13px; font-weight: 800; color: var(--muted); }
 .track .st::before {
   content: ""; position: absolute; top: 13px; left: -50%; right: 50%; height: 4px; background: #E9E1D6; z-index: 0;
@@ -421,3 +421,84 @@ details.more[open] > summary { margin-bottom: 12px; }
 .form select:disabled { opacity: .55; cursor: not-allowed; }
 .fine.pad { padding: 4px 6px 10px; }
 .done-box .more { margin: 0 0 10px; }
+
+/* ---------- 出貨批次（後台 ④ 出貨、③ 分批）---------- */
+.batch-new { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: 2px dashed rgba(47,44,42,.25); }
+.batch-new .btn { white-space: nowrap; }
+.b-id {
+  flex: none; min-width: 52px; height: 52px; padding: 0 8px; border-radius: 14px; border: var(--bw) solid var(--ink); background: var(--o);
+  display: grid; place-items: center; font-weight: 900; font-size: 22px; font-family: ui-monospace, Consolas, monospace;
+}
+.b-id.big { min-width: 64px; height: 64px; font-size: 28px; }
+.batch-card .row { margin-bottom: 8px; }
+.bsteps { list-style: none; margin: 8px 0 4px; padding: 0; display: grid; gap: 6px; }
+.bsteps li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; border: 2px solid #E7DCCD; background: #fff; }
+.bsteps li.now { border-color: var(--ink); background: var(--o-soft); }
+.bsteps li.done { background: var(--green-soft); border-color: transparent; }
+.bsteps li b { font-size: 15px; }
+.bsteps .bdot { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-weight: 900; border: 2px solid #CFC6BA; color: var(--muted); background: #fff; }
+.bsteps li.now .bdot { border-color: var(--ink); color: var(--ink); background: var(--o); }
+.bsteps li.done .bdot { border-color: var(--green); background: var(--green); color: #fff; }
+.bsteps li .btn { flex: none; white-space: nowrap; }
+.warn-box { margin: 8px 0; padding: 8px 12px; border-radius: 12px; background: var(--red-soft); border: 2px solid var(--red); font-weight: 800; font-size: 15px; }
+.warn-box.big { font-size: 16px; }
+.seq { background: var(--ink); color: var(--cream); border-radius: 8px; padding: 0 6px; font-size: .9em; }
+.b-orders { margin-top: 6px; }
+
+/* ---------- 出貨幫手頁 ---------- */
+.sp-h1 { font-size: 24px; font-weight: 900; margin: 6px 0 4px; line-height: 1.2; }
+.sp-head { display: flex; align-items: center; gap: 12px; margin: 10px 0 12px; }
+.sp-batch { display: block; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.sp-batch:active { transform: translate(2px, 2px); box-shadow: none; }
+.sp-bar { margin-top: 8px; }
+.sp-bar-t { display: flex; justify-content: space-between; font-size: 14px; font-weight: 800; }
+.sp-track { height: 10px; border-radius: 99px; background: #EFE7DC; overflow: hidden; border: 1.5px solid var(--ink); }
+.sp-fill { height: 100%; background: var(--o); }
+.sp-fill.full { background: var(--green); }
+.steps.three { grid-template-columns: repeat(3, 1fr); }
+.steps.three .c { font-size: 20px; }
+.sp-how ol { margin: 0 0 10px; padding-left: 22px; }
+.sp-how li { margin: 3px 0; }
+.sp-toggle { display: flex; align-items: center; gap: 8px; margin: 4px 0 10px; font-weight: 800; min-height: 44px; cursor: pointer; }
+.sp-toggle input { width: 22px; height: 22px; accent-color: var(--o); }
+.sp-row { display: flex; align-items: center; gap: 12px; padding: 12px; }
+.sp-row.done { background: var(--green-soft); }
+.sp-seq { flex: none; font-size: 22px; font-weight: 900; background: var(--ink); color: var(--cream); border-radius: 10px; padding: 6px 8px; }
+.sp-name { font-size: 19px; font-weight: 900; line-height: 1.25; }
+.sp-l3 { margin-left: 8px; font-size: 15px; background: var(--b-soft); border: 1.5px solid var(--ink); border-radius: 8px; padding: 0 6px; white-space: nowrap; }
+.sp-sub { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 14px; color: var(--muted); margin-top: 2px; }
+.sp-item { font-size: 17px; font-weight: 800; color: var(--ink); }
+.sp-twin { margin-top: 4px; font-size: 13px; font-weight: 800; color: var(--red); }
+.sp-btn { flex: none; min-height: 52px; min-width: 92px; font-size: 16px; }
+.btn.sp-on { background: var(--green); color: #fff; border-color: var(--green); }
+.sp-search input { font-size: 20px; }
+.sp-count { text-align: center; }
+.sp-count.ok { background: var(--green-soft); }
+.sp-nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.sp-nums b { display: block; font-size: 40px; line-height: 1.05; }
+.sp-nums span { font-size: 14px; font-weight: 800; color: var(--muted); }
+.sp-rule { margin: 10px 0 0; font-weight: 900; }
+.sp-steps { margin: 0 0 12px; padding-left: 22px; }
+.sp-steps li { margin: 4px 0; }
+@media (max-width: 420px) {
+  .sp-row { flex-wrap: wrap; }
+  .sp-row .grow { flex: 1 1 calc(100% - 120px); }
+  .sp-btn { flex: 1 1 100%; }
+  .bsteps li { flex-wrap: wrap; }
+  .bsteps li .grow { flex: 1 1 calc(100% - 40px); }
+  .bsteps li .btn { margin-left: 38px; }
+}
+/* 列印：只印撿貨單／貼單對照表 */
+.print-tbl { width: 100%; border-collapse: collapse; font-size: 15px; margin: 8px 0; }
+.print-tbl th, .print-tbl td { border: 1px solid #999; padding: 6px 8px; text-align: left; }
+.print-tbl td.b { font-weight: 900; }
+.print-tbl td.box { text-align: center; font-size: 20px; }
+.print-title { margin: 8px 0 2px; font-size: 18px; }
+@media print {
+  body.printing > *:not(.print-bg) { display: none !important; }
+  body.printing .print-bg { position: static; background: none; display: block; }
+  body.printing .print-area { box-shadow: none; border: 0; max-height: none; overflow: visible; width: 100%; max-width: none; }
+  body.printing .no-print { display: none !important; }
+}
+
+.st-lock { margin: 4px 0 10px; font-size: 14px; padding: 6px 10px; border-radius: 10px; background: var(--o-soft); }

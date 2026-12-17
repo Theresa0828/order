@@ -86,7 +86,7 @@
     render(res);
   }
 
-  // 每筆訂單目前停在哪一步（at 之前都已完成）：0 對帳、1 下單成功、2 填門市、3 出貨、4 全部完成
+  // 每筆訂單目前停在哪一步（at 之前都已完成）：0 對帳、1 下單成功、2 填門市、3 包貨、4 出貨、5 全部完成
   // pill = 卡片右上角的狀態；tab = 屬於哪個分頁；todo = 需要消費者自己動手；store = 顯示填門市的地方
   function progress(o) {
     const p = o.payStatus, s = o.shipStatus;
@@ -97,10 +97,12 @@
     if (p === '未匯款') return { at: 0, todo: true, store, pill: ['未匯款', 'gray'], tab: 'pay', msg: ['act', '未收到款項', '請匯好後，在下方「訂單問題聯絡」內，回覆您的匯款末五碼'] };
     if (p === '待對帳') return { at: 0, store, pill: ['對帳中', 'b'], tab: 'pay', msg: ['wait', '⏳ 團主對帳中', hasStore ? '取貨門市已填好，對帳需要時間，謝謝耐心等待' : '對帳需要時間，可以先在下方填好取貨門市'] };
     if (s === '缺貨') return { at: 3, bad: true, pill: ['缺貨', 'red'], tab: 'ok', msg: ['bad', '部分商品缺貨', '請看下方團主的話'] };
-    if (s === '已出貨') return { at: 4, pill: ['已出貨', 'green'], tab: 'shipped', msg: ['ok', '📦 已出貨', '到貨後全家會傳簡訊通知取貨' + pickupPay()] };
-    if (s === '已匯入好賣+' || s === '已在好賣+下單') return { at: 3, pill: ['準備出貨', 'green'], tab: 'ok', msg: ['ok', '✓ 門市確認好了，準備寄出', '寄出後這裡會更新' + pickupPay()] };
+    if (s === '已出貨') return { at: 5, pill: ['已出貨', 'green'], tab: 'shipped', msg: ['ok', '📦 已出貨', '包裹到店時全家會傳簡訊，收到後 7 天內到店取貨' + pickupPay()] };
+    if (o.packing || s === '已匯入好賣+' || s === '已在好賣+下單') {
+      return { at: 3, store, pill: ['包貨理貨中', 'green'], tab: 'ok', msg: ['ok', '📦 包貨理貨中', '團主正在包貨，寄出後這裡會更新' + pickupPay()] };
+    }
     if (!hasStore) return { at: 2, todo: true, store, pill: ['請填門市', 'o'], tab: 'ok', msg: ['act', '👉 請填取貨門市', '團主會照你填的全家門市寄出'] };
-    return { at: 3, store, pill: ['等出貨', 'green'], tab: 'ok', msg: ['ok', '✓ 下單成功，門市已填好', '團主統一寄出時，這裡會更新'] };
+    return { at: 3, store, pill: ['等包貨', 'green'], tab: 'ok', msg: ['ok', '✓ 下單成功，門市已填好', '團主開始包貨時，這裡會更新'] };
   }
   // 取貨時要付的錢（好賣+取貨付款：商品金額＋運費）
   function pickupPay() {
@@ -109,7 +111,7 @@
     return n > 0 ? '・取貨時要付 ' + money(n) : '';
   }
 
-  const STEPS = ['對帳', '下單成功', '填門市', '出貨'];
+  const STEPS = ['對帳', '下單成功', '填門市', '包貨', '出貨'];
   function track(pr) {
     return h('div', { class: 'track', 'aria-label': '進度' }, STEPS.map((label, i) => {
       let cls = 'st';
@@ -171,7 +173,8 @@
       if (n.length < 2) { GB.toast('請填店名，例如「六張黎店」', true); name.focus(); return; }
       if (GB.PREVIEW_AS) { GB.toast('這是預覽畫面，不能代替消費者填門市', true); return; }
       const applyAll = !!(all && all.checked);
-      const ok = await GB.ask('包裹寄到\n' + storeLabel(c, n) + '\n\n請再對一次門市地圖上的店號和店名' + (applyAll ? '\n（另外 ' + others.length + ' 筆也寄到這間）' : ''), '對，寄到這間');
+      const ok = await GB.ask('包裹寄到\n' + storeLabel(c, n) + '\n\n請再對一次門市地圖上的店號和店名' + (applyAll ? '\n（另外 ' + others.length + ' 筆也寄到這間）' : '') +
+        '\n\n⚠ 團主開始把訂單交給好賣+寄送後，就不能再改門市', '對，寄到這間');
       if (!ok) return;
       btn.disabled = true;
       try {
@@ -199,6 +202,7 @@
         h('label', null, h('span', null, '店號（6 碼）'), code),
         h('label', null, h('span', null, '店名'), name)),
       all ? h('label', { class: 'st-all' }, all, h('span', null, '我另外 ' + others.length + ' 筆還沒填門市的訂單也寄到這間（每筆還是分開寄）')) : null,
+      h('p', { class: 'st-lock' }, '⚠ 團主開始把訂單交給好賣+寄送後，就', h('b', null, '不能再改門市'), '。請填你確定會去取貨的店。'),
       btn,
       o.storeCode ? h('button', { class: 'btn ghost', type: 'button', onclick: () => { storeEditing.delete(o.orderId); render(); } }, '先不改') : null);
   }
@@ -339,7 +343,8 @@
         pr.closed ? null : track(pr),
         h('div', { class: 'msg ' + mc }, title, sub ? h('small', null, sub) : null),
         pr.store ? storeBox(o, pr) : (o.storeCode ? h('div', { class: 'store-now' },
-          h('div', { class: 'grow' }, h('div', { class: 'fine' }, '📍 取貨門市'), h('b', null, storeLabel(o.storeCode, o.storeName)))) : null),
+          h('div', { class: 'grow' }, h('div', { class: 'fine' }, '📍 取貨門市'), h('b', null, storeLabel(o.storeCode, o.storeName)),
+            o.storeLocked && !pr.closed ? h('div', { class: 'fine' }, '🔒 已交給好賣+寄送，不能再改。有問題請在下方「訂單問題聯絡」留言') : null)) : null),
         o.noteCustomer ? h('div', { class: 'note' }, '團主：' + o.noteCustomer) : null,
         h('div', { class: 'line' }, h('span', null, itemText(o) || o.productName), h('b', null, money(o.amount))),
         h('div', { class: 'chips' },
