@@ -430,6 +430,34 @@ details.more[open] > summary { margin-bottom: 12px; }
 /* ---------- 出貨批次（後台 ④ 出貨、③ 分批）---------- */
 .batch-new { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: 2px dashed rgba(47,44,42,.25); }
 .batch-new .btn { white-space: nowrap; }
+.batch-new.col { flex-direction: column; align-items: stretch; gap: 6px; }
+.batch-new.col .chips { margin-top: 0; }
+.batch-new .fine.b { font-weight: 800; color: var(--ink); }
+button.chip { cursor: pointer; font-weight: 800; min-height: 40px; }
+button.chip.on { border-color: var(--st, var(--ink)); background: var(--st, var(--ink)); color: #fff; }
+button.chip .n { margin-left: 6px; font-size: 12px; opacity: .8; }
+/* 出貨幫手：一堆一張卡 */
+.pile-card { display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; align-items: center; }
+.pile-card.done { background: var(--sts); }
+.pile-name { font-size: 22px; font-weight: 900; line-height: 1.2; }
+.pile-name small { display: block; font-size: 13px; color: var(--muted); font-weight: 800; }
+.pile-cnt { font-size: 28px; font-weight: 900; font-family: ui-monospace, Consolas, monospace; text-align: right; }
+.pile-cnt small { font-size: 15px; color: var(--muted); }
+.pile-card .sp-track { grid-column: 1 / -1; }
+.pile-btns { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.pile-card details { grid-column: 1 / -1; font-size: 14px; color: var(--muted); }
+.pile-card details summary { cursor: pointer; font-weight: 800; padding: 4px 0; }
+.pile-who { display: flex; flex-wrap: wrap; gap: 4px 12px; padding-top: 4px; }
+.pile-who .done { text-decoration: line-through; opacity: .6; }
+.pile-go { font-size: 17px; font-weight: 900; color: var(--st); margin: 2px 0; }
+.pile-go b { background: var(--st); color: #fff; border-radius: 8px; padding: 1px 8px; margin: 0 2px; }
+.pile-left { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+.pile-left span { border: 2px solid var(--st); border-radius: 99px; padding: 3px 10px; font-size: 14px; font-weight: 800; background: #fff; }
+.pile-left span.ok { background: var(--st); color: #fff; }
+.pile-table { width: 100%; border-collapse: collapse; font-size: 15px; margin-top: 8px; }
+.pile-table td { padding: 6px 4px; border-top: 1px solid rgba(47,44,42,.15); }
+.pile-table td.num { text-align: right; font-family: ui-monospace, Consolas, monospace; font-weight: 800; white-space: nowrap; }
+.pile-table tr.bad td { color: var(--red); }
 .b-id {
   flex: none; min-width: 52px; height: 52px; padding: 0 8px; border-radius: 14px; border: var(--bw) solid var(--ink); background: var(--o);
   display: grid; place-items: center; font-weight: 900; font-size: 22px; font-family: ui-monospace, Consolas, monospace;

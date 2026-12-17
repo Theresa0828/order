@@ -14,6 +14,7 @@
     lastSync: null, lastReport: null,
     product: '', view: 'pay', q: { pay: '', store: '', batch: '', ship: '', all: '', todo: '', closed: '', filter: '' }, limit: PAGE,
     filter: 'note',
+    bpick: {}, // 建批次：每一團選的分法（'max'＝條數最多的先，或某一堆）
   };
   const EDIT_KEYS = ['payStatus', 'shipStatus', 'noteCustomer', 'noteInternal', 'email', 'changed', 'haomaiNo', 'storeCode', 'storeName', 'shipNo'];
 
@@ -519,23 +520,45 @@
       body.appendChild(h('div', { class: 'now-hero st-batch' }, GB.icon('batch', GB.once('hero-batch').trim()),
         h('div', { class: 'now-k' }, '現在要做'),
         h('div', { class: 'now-t' }, '建立出貨批次'),
-        h('div', { class: 'now-s' }, '一批最多 ' + BATCH_MAX + ' 筆，系統自動給序號（例：' + nextBatch(first) + '-07）。出貨幫手照序號包貨。'),
+        h('div', { class: 'now-s' }, '一批最多 ' + BATCH_MAX + ' 筆。同款式、同數量的會排在一起變成「一堆」，出貨幫手一堆一堆包，貼單時同一堆隨便拿一個貼。'),
         h('div', { style: 'grid-column:1/-1' },
-          Array.from(groups.entries()).map(([code, os], i) => {
-            const take = os.slice(0, BATCH_MAX);
-            const id = nextBatch(code);
-            return h('div', { class: 'batch-new' },
-              h('div', { class: 'grow' }, h('b', null, pname(code)), h('div', { class: 'fine' }, os.length + ' 筆等分批' + (os.length > BATCH_MAX ? '，先排前 ' + BATCH_MAX + ' 筆' : ''))),
-              h('button', { class: 'btn st' + (i === 0 ? ' cue' + GB.once('cue-batch') : ''), onclick: (e) => makeBatch(code, take, id, e.currentTarget) }, '建立第 ' + id + ' 批（' + take.length + ' 筆）'));
-          })),
+          Array.from(groups.entries()).map(([code, os], i) => batchNew(code, os, i))),
         S.q.batch ? h('div', { class: 'now-s fine' }, '只會排下面搜尋到的這 ' + rows.length + ' 筆') : null));
     }
     list(rows, { key: 'name', showStore: true }, S.q.batch ? '找不到「' + S.q.batch + '」' : '沒有等分批的訂單');
     if (!S.q.batch) body.appendChild(h('p', { class: 'fine pad' }, '還沒填門市的人在 ② 門市；他們填好後才會出現在這裡，排進下一批。'));
   }
 
+  // 一團一列：選分法（條數最多的先／只排某一堆）→ 建立批次
+  function batchNew(code, os, i) {
+    const piles = GB.pile.group(os);
+    let pick = S.bpick[code];
+    if (pick !== 'max' && !piles.some((p) => p.key === pick)) pick = 'max';
+    const take = pick === 'max'
+      ? os.slice().sort((a, b) => GB.pile.cmp(a, b) || byTime(a, b)).slice(0, BATCH_MAX)
+      : piles.find((p) => p.key === pick).items.slice().sort(byTime).slice(0, BATCH_MAX);
+    const inTake = GB.pile.group(take);
+    const id = nextBatch(code);
+    const chip = (key, label, n) => h('button', {
+      class: 'chip' + (pick === key ? ' on' : ''), type: 'button', 'aria-pressed': String(pick === key),
+      onclick: () => { S.bpick[code] = key; render(); },
+    }, label, n !== undefined ? h('span', { class: 'n' }, n + ' 筆') : null);
+    return h('div', { class: 'batch-new col' },
+      h('div', { class: 'grow' }, h('b', null, pname(code)), h('div', { class: 'fine' }, os.length + ' 筆等分批')),
+      h('div', { class: 'fine b' }, '怎麼排這一批'),
+      h('div', { class: 'chips' },
+        chip('max', '條數最多的先'),
+        piles.length > 1 ? piles.map((p) => chip(p.key, '只排 ' + p.name, p.items.length)) : null),
+      h('div', { class: 'fine' }, '這批會有 ' + inTake.length + ' 堆：' + inTake.map((p) => p.name + '（' + p.items.length + '）').join('、')
+        + (take.length < os.length ? '・其他 ' + (os.length - take.length) + ' 筆留到下一批' : '')),
+      h('button', { class: 'btn st' + (i === 0 ? ' cue' + GB.once('cue-batch') : ''), onclick: (e) => makeBatch(code, take, id, e.currentTarget) }, '建立第 ' + id + ' 批（' + take.length + ' 筆・' + inTake.length + ' 堆）'));
+  }
+
   async function makeBatch(code, rows, id, btn) {
-    if (!(await GB.ask('把 ' + rows.length + ' 筆排進第 ' + id + ' 批？\n序號 ' + id + '-01 到 ' + id + '-' + String(rows.length).padStart(2, '0') + '，出貨幫手照序號包貨。', '建立批次'))) return;
+    // 同一堆的序號排在一起，條數多的在前面
+    rows = rows.slice().sort((a, b) => GB.pile.cmp(a, b) || byTime(a, b));
+    const ps = GB.pile.group(rows);
+    if (!(await GB.ask('把 ' + rows.length + ' 筆排進第 ' + id + ' 批？\n分成 ' + ps.length + ' 堆：' + ps.map((p) => p.name + ' ' + p.items.length + ' 個').join('、') + '\n出貨幫手一堆一堆包。', '建立批次'))) return;
     btn.disabled = true;
     try {
       const res = await GB.api('makeBatch', { product: code, orderIds: rows.map((o) => o.orderId) });
@@ -660,7 +683,7 @@
     const canImport = !waitExport.length && withNo < n;
     const exported = live.filter((o) => o.shipStatus === '已匯入好賣+' && !o.shipNo); // 匯出了、還沒拿到寄件編號：還能重下載、改回
     const steps = [
-      [packed === n, 'st-pack', 'pack', '出貨幫手', '包貨', '包好 ' + packed + ' / ' + n + '・包裹上寫「序號 遮名 末3碼」，例：' + (live[0] ? seqLabel(live[0]) + ' ' + GB.maskName(live[0].name) + ' ' + String(live[0].phone || '').replace(/\D/g, '').slice(-3) : b + '-01 許○冠 557'),
+      [packed === n, 'st-pack', 'pack', '出貨幫手', '包貨', '包好 ' + packed + ' / ' + n + '・' + GB.pile.group(live).map((p) => p.name + ' ' + p.items.filter((o) => !!o.packedAt).length + '/' + p.items.length).join('、'),
         h('a', { class: 'btn sm st-line st-pack', href: helper }, '看包貨進度')],
       [!waitExport.length, 'st-hm', 'up', '你', '匯出好賣+匯單檔', waitExport.length ? waitExport.length + ' 筆還沒匯出・可以和包貨同時做'
         : '已匯出・消費者不能再改門市' + (exported.length ? '。上傳失敗或檔案不見：可以再下載一次，或改回未匯出' : ''),

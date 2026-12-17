@@ -3,7 +3,7 @@
   'use strict';
   if (window.APP_CONFIG && window.APP_CONFIG.API_URL) return;
 
-  const KEY = 'gb_mock_v13';
+  const KEY = 'gb_mock_v14';
   const ADMINS = ['admin@demo.tw'];
   const HELPERS = ['helper@demo.tw']; // 出貨幫手：只能用出貨幫手頁
   const BATCH_MAX = 50;
@@ -52,8 +52,9 @@
     const giv = '怡君雅婷家豪志明淑芬冠宇宜蓁承恩佳穎俊傑詩涵柏翰';
     const name = sur[ri(sur.length)] + giv[ri(giv.length)] + giv[ri(giv.length)];
     const email = 'buyer' + pad(i, 3) + p.code.toLowerCase() + '@' + ['gmail.com', 'gmail.com', 'gmail.com', 'yahoo.com.tw'][ri(4)];
-    const n = p.unit ? 1 + ri(3) : 1;
-    const [opt, amount] = p.unit ? ['', n * p.unit] : p.opts[ri(p.opts.length)];
+    const n = p.unit ? 1 + ri(3) : rnd() < 0.7 ? 1 : 2 + ri(2); // 有款式的也有人一次買 2～3 份
+    const [opt, price] = p.unit ? ['', p.unit] : p.opts[ri(p.opts.length)];
+    const amount = n * price;
     const expected = amount + ADJUST;
     const last5 = rnd() < 0.95 ? pad(ri(100000), 5) : '';
     const x = rnd();

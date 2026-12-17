@@ -139,12 +139,12 @@
     g.next = g.done ? 'done' : g.packed < g.n ? 'pack' : g.withNo < g.n ? 'wait' : g.labeled < g.n ? 'label' : 'send';
     return g;
   }
-  // 同一批裡「姓名＋末 3 碼」一樣的：標籤上分不出來，一定要看序號和店名
+  // 同一批裡「姓名＋末 3 碼」一樣、卻在不同堆的：標籤上分不出來，要看店名和訂單編號（同一堆的包裹本來就一樣，拿哪個都可以）
   function twins(g) {
     const k = (x) => x.name + '|' + x.last3;
     const n = new Map();
-    g.live.forEach((x) => n.set(k(x), (n.get(k(x)) || 0) + 1));
-    return (x) => n.get(k(x)) > 1;
+    g.live.forEach((x) => { if (!n.has(k(x))) n.set(k(x), new Set()); n.get(k(x)).add(GB.pile.key(x)); });
+    return (x) => n.get(k(x)).size > 1;
   }
 
   function render() {
@@ -265,22 +265,34 @@
 
   // ---------- ① 包貨 ----------
   function viewPack(g) {
-    const twin = twins(g);
-    root.appendChild(tip('pack', 'tip-pack-' + g.b, '包好一個，按一下 ✓', '一筆一個包裹（同一人兩筆＝兩個）。包裹上寫：序號＋姓名＋末 3 碼，例：' + (g.live[0] ? seqLabel(g.live[0]) + ' ' + writeText(g.live[0]) : g.b + '-01 許○冠 557')));
-    root.appendChild(todoToggle(g.n - g.packed, '只看還沒包的'));
-    const rows = g.live.filter((x) => !S.todoOnly || !x.packed);
-    if (!rows.length && g.packed === g.n) {
+    const piles = GB.pile.group(g.live);
+    root.appendChild(tip('pack', 'tip-pack-' + g.b, '一堆一堆包：同一堆的包裹都一樣', '不用寫名字。包好一個就按一次「＋ 包好一個」，同一堆放在一起，旁邊放張紙寫堆名（例：' + (piles[0] ? piles[0].name : '一組20條 ×1') + '）'));
+    if (g.n && g.packed === g.n) {
       root.appendChild(allDone('pack', g, g.n + ' 個都包好了！', g.withNo ? 'label' : null));
       if (!g.withNo) root.appendChild(h('p', { class: 'fine pad' }, '等團主在好賣+拿到寄件編號，就可以貼單。'));
       return;
     }
-    const list = h('div', { class: 'sp-list st-pack' });
-    rows.forEach((x) => list.appendChild(h('div', { class: 'sp-li' + (x.packed ? ' done' : '') },
-      h('span', { class: 'seqb' }, seqLabel(x)),
-      h('div', { class: 'main' }, h('div', { class: 'wr' }, writeText(x)), h('div', { class: 'sub' }, h('b', null, itemText(x)))),
-      chk(x, 'packed', x.packed),
-      twin(x) ? h('div', { class: 'twin' }, '⚠ 這批還有一個同名、同末 3 碼的，包裹一定要寫序號') : null)));
-    root.appendChild(list);
+    root.appendChild(todoToggle(piles.filter((p) => p.items.some((x) => !x.packed)).length, '只看還沒包好的堆'));
+    let cued = false;
+    piles.forEach((p) => {
+      const n = p.items.length;
+      const k = p.items.filter((x) => x.packed).length;
+      if (S.todoOnly && k === n) return;
+      const next = p.items.find((x) => !x.packed);
+      const last = p.items.slice().reverse().find((x) => x.packed);
+      const msg = (on) => p.name + (on ? ' 包好 ' + (k + 1) : ' 改回 ' + (k - 1)) + ' / ' + n;
+      const cue = next && !cued ? ' cue' + GB.once('cue-pile-' + g.b) : '';
+      if (next) cued = true;
+      root.appendChild(h('div', { class: 'card pile-card st-pack' + (k === n ? ' done' : '') },
+        h('div', { class: 'pile-name' }, h('small', null, k === n ? '✓ 這堆包好了' : n === 1 ? '這堆只有 1 個' : '這堆 ' + n + ' 個都一樣'), p.name),
+        h('div', { class: 'pile-cnt', 'aria-label': '包好 ' + k + ' 個，共 ' + n + ' 個' }, k, h('small', null, ' / ' + n)),
+        h('div', { class: 'sp-track' }, h('div', { class: 'sp-fill', style: 'background:var(--st);width:' + Math.round((k / n) * 100) + '%' })),
+        h('div', { class: 'pile-btns' },
+          next ? h('button', { class: 'btn big st' + cue, onclick: (e) => mark(next, 'packed', true, e.currentTarget, { msg }) }, '＋ 包好一個') : h('span'),
+          last ? h('button', { class: 'btn', 'aria-label': p.name + ' 少算一個', onclick: (e) => mark(last, 'packed', false, e.currentTarget, { msg, noAsk: true }) }, '− 1') : null),
+        h('details', null, h('summary', null, '這堆是誰的（' + n + '）'),
+          h('div', { class: 'pile-who' }, p.items.map((x) => h('span', { class: x.packed ? 'done' : '' }, seqLabel(x) + ' ' + GB.maskName(x.name)))))));
+    });
   }
 
   function chk(x, what, on) {
@@ -292,8 +304,8 @@
     }, on ? '✓' : h('span', { class: 'lbl' }, what === 'packed' ? '包好' : '貼好'));
   }
 
-  async function mark(x, what, on, btn) {
-    if (!on && !(await GB.ask(seqLabel(x) + ' ' + writeText(x) + '\n取消「' + (what === 'packed' ? '包好了' : '貼好了') + '」？', '取消勾選', false, false, '不用'))) return;
+  async function mark(x, what, on, btn, o = {}) {
+    if (!on && !o.noAsk && !(await GB.ask(seqLabel(x) + ' ' + writeText(x) + '\n取消「' + (what === 'packed' ? '包好了' : '貼好了') + '」？', '取消勾選', false, false, '不用'))) return;
     const li = btn.closest('.sp-li');
     btn.disabled = true;
     btn.classList.remove('jelly'); void btn.offsetWidth; btn.classList.add('jelly');
@@ -306,7 +318,7 @@
       if (on && what === 'labeled') S.q = '';
       render();
       if (on && what === 'labeled') { const s = root.querySelector('.sp-search input'); if (s) s.focus({ preventScroll: true }); }
-      toast(seqLabel(x) + (on ? (what === 'packed' ? ' 包好了' : ' 貼好了') : ' 已取消勾選'), false, on ? {
+      toast(o.msg ? o.msg(on) : seqLabel(x) + (on ? (what === 'packed' ? ' 包好了' : ' 貼好了') : ' 已取消勾選'), false, on ? {
         label: '復原', fn: async () => { try { setItem((await GB.api('shipMark', { orderId: x.orderId, what, on: false })).item); render(); } catch (e) { toast(e.message, true); } },
       } : null);
     } catch (e) {
@@ -328,7 +340,11 @@
       return;
     }
     const twin = twins(g);
-    root.appendChild(tip('label', 'tip-label-' + g.b, '拿一張標籤，打上面的手機末 3 碼', '找到序號 → 貼到寫同序號的包裹 → 按 ✓。找不到或有兩個的，先放旁邊，不要猜。'));
+    root.appendChild(tip('label', 'tip-label-' + g.b, '拿一張標籤，打上面的手機末 3 碼', '看要去哪一堆拿 → 從那堆拿一個貼上 → 按 ✓。找不到或有兩個的，先放旁邊，不要猜。'));
+    root.appendChild(h('div', { class: 'pile-left st-label', 'aria-label': '每一堆還剩幾個沒貼' }, GB.pile.group(g.live).map((p) => {
+      const r = p.items.filter((x) => !x.labeled).length;
+      return h('span', { class: r ? '' : 'ok' }, p.name + (r ? ' 剩 ' + r : ' ✓'));
+    })));
     if (g.withNo < g.n) root.appendChild(h('div', { class: 'warn-box' }, '還有 ' + (g.n - g.withNo) + ' 筆沒有寄件編號：請團主再匯入一次好賣+訂單檔'));
     const out = h('div');
     const input = h('input', {
@@ -347,7 +363,7 @@
     const q = S.q.trim().toLowerCase();
     let rows = g.live.filter((x) => !S.todoOnly || !x.labeled);
     if (q) {
-      rows = g.live.filter((x) => (/^\d{3}$/.test(q) ? x.last3 === q : [x.name, x.last3, x.haomaiNo, x.shipNo, storeName(x), seqLabel(x)].join(' ').toLowerCase().includes(q)));
+      rows = g.live.filter((x) => (/^\d{3}$/.test(q) ? x.last3 === q : [x.name, x.last3, x.haomaiNo, x.shipNo, storeName(x), seqLabel(x), GB.pile.name(x)].join(' ').toLowerCase().includes(q)));
       if (!rows.length) { out.appendChild(h('div', { class: 'card done-state' }, h('div', { class: 'big' }, '這批找不到「' + S.q + '」'), h('p', { class: 'fine' }, '可能是別批的標籤，先放旁邊，問團主'))); return; }
       if (rows.length > 1) out.appendChild(h('div', { class: 'warn-box' }, '有 ' + rows.length + ' 個符合：對一下標籤上的姓名、店名或訂單編號'));
     } else if (!rows.length && g.labeled === g.n) {
@@ -360,10 +376,11 @@
     rows.forEach((x) => list.appendChild(h('div', { class: 'sp-li' + (x.labeled ? ' done' : '') },
       h('div', { class: 'l3' }, h('small', null, '末3碼'), x.last3 || '—'),
       h('div', { class: 'main' },
-        h('div', null, h('span', { class: 'seqb' }, seqLabel(x)), ' ', h('b', { style: 'font-size:18px' }, x.name || '（沒填姓名）')),
+        h('div', null, h('b', { style: 'font-size:18px' }, x.name || '（沒填姓名）')),
+        h('div', { class: 'pile-go' }, '去 ', h('b', null, GB.pile.name(x)), ' 那堆拿一個'),
         h('div', { class: 'sub' }, h('span', null, '📍 ' + (storeName(x) || '—')), x.haomaiNo ? h('span', { class: 'mono' }, '訂單 ' + x.haomaiNo) : null)),
       chk(x, 'labeled', x.labeled),
-      twin(x) ? h('div', { class: 'twin' }, '⚠ 同名又同末 3 碼：看標籤上的店名和訂單編號') : null)));
+      twin(x) ? h('div', { class: 'twin' }, '⚠ 同名又同末 3 碼、但在不同堆：看標籤上的店名和訂單編號') : null)));
     out.appendChild(list);
   }
 
@@ -382,7 +399,13 @@
         h('div', null, h('b', null, g.n), h('span', null, '應寄包裹')),
         h('div', null, h('b', null, g.packed), h('span', null, '包好')),
         h('div', null, h('b', null, g.labeled), h('span', null, '貼好'))),
-      h('p', { class: 'sp-rule' }, ok ? '✓ 一樣，可以寄了' : '✋ 不一樣，先不要寄。回 ① ② 看「只看還沒…」找出是哪一個')));
+      h('p', { class: 'sp-rule' }, ok ? '✓ 一樣，可以寄了' : '✋ 不一樣，先不要寄。看下面是哪一堆不對'),
+      h('table', { class: 'pile-table' },
+        h('tr', null, h('td', null, '每一堆'), h('td', { class: 'num' }, '應寄'), h('td', { class: 'num' }, '包好'), h('td', { class: 'num' }, '貼好')),
+        GB.pile.group(g.live).map((p) => {
+          const n = p.items.length, pk = p.items.filter((x) => x.packed).length, lb = p.items.filter((x) => x.labeled).length;
+          return h('tr', { class: pk === n && lb === n ? '' : 'bad' }, h('td', null, p.name), h('td', { class: 'num' }, n), h('td', { class: 'num' }, pk), h('td', { class: 'num' }, lb));
+        }))));
     root.appendChild(h('div', { class: 'card st-send' },
       h('ol', { class: 'sp-steps' },
         h('li', null, '再數一次包裹：', h('b', null, g.n), ' 個，手上不能剩標籤'),

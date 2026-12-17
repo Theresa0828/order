@@ -109,6 +109,30 @@
     return a[0] + '○'.repeat(a.length - 2) + a[a.length - 1];
   }
 
+  // ---------- 一堆：同款式＋同數量的包裹內容一模一樣，可以混著貼 ----------
+  const CN = { 單: 1, 一: 1, 二: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+  const qtyOf = (x) => { const n = Number(x.qty); return n > 0 ? n : 1; };
+  // 一份裡有幾條／幾個：「一組20條」→ 20、「三個」→ 3，看不出來就當 1
+  function perUnit(v) {
+    v = String(v || '');
+    const d = v.match(/(\d+)/);
+    if (d) return Number(d[1]) || 1;
+    const c = v.match(/([單一二兩三四五六七八九十])\s*[個條入件組]/);
+    return c ? CN[c[1]] : 1;
+  }
+  const pile = {
+    key: (x) => String(x.variant || '').trim() + '|' + qtyOf(x),
+    name: (x) => [String(x.variant || '').trim(), '×' + qtyOf(x)].filter(Boolean).join(' '),
+    size: (x) => perUnit(x.variant) * qtyOf(x), // 這一包總共幾條／幾個
+    // 條數多的排前面；一樣多的，同一堆排在一起
+    cmp: (a, b) => pile.size(b) - pile.size(a) || pile.key(a).localeCompare(pile.key(b)),
+    group(xs) {
+      const m = new Map();
+      xs.slice().sort(pile.cmp).forEach((x) => { const k = pile.key(x); if (!m.has(k)) m.set(k, { key: k, name: pile.name(x), size: pile.size(x), items: [] }); m.get(k).items.push(x); });
+      return Array.from(m.values());
+    },
+  };
+
   /** 只是告訴使用者一件事（只有一顆「好」） */
   function tell(msg) { return ask(msg, '好', false, true); }
 
@@ -294,5 +318,5 @@
       h('button', { onclick: () => { GB.resetDemo(); } }, '重設')));
   }
 
-  window.GB = { CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, icon, once, doneMark, maskName, ls, ss, resetDemo, handleInAppBrowser, renderSignIn, getToken, signOut, api, mockBanner, decodeJwt };
+  window.GB = { CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, icon, once, doneMark, maskName, pile, ls, ss, resetDemo, handleInAppBrowser, renderSignIn, getToken, signOut, api, mockBanner, decodeJwt };
 })();
