@@ -307,7 +307,7 @@
     const who = [o.name, o.social ? '@' + o.social : ''].filter(Boolean).join(' ');
     const info = opt.key === 'last5' || opt.key === 'haomai'
       ? [who, what]
-      : [o.social ? '@' + o.social : o.phone, what, opt.key === 'name+5' && o.payLast5 ? '後五碼 ' + o.payLast5 : '', o.haomaiNo ? '好賣+ ' + o.haomaiNo : ''];
+      : [o.social ? '@' + o.social : o.phone, what, opt.key === 'name+5' && o.payLast5 ? '後五碼 ' + o.payLast5 : '', o.haomaiNo ? '好賣+訂單 ' + o.haomaiNo : '', o.shipNo ? '寄件編號 ' + o.shipNo : ''];
     const payView = opt.key === 'last5' && o.expected !== '' && o.expected !== undefined;
     const flags = (opt.flags || []).slice();
     if (payView && String(o.amountCheck).indexOf('不符') === 0) flags.push(h('span', { class: 'pill red' }, '他填 ' + money(o.payAmount)));
@@ -481,13 +481,16 @@
     body.appendChild(importCard());
     list(pick(STAGE.ship), (o) => ({
       key: 'name', showStore: true,
-      flags: [o.haomaiNo ? h('span', { class: 'pill gray mono' }, '好賣+ ' + o.haomaiNo) : h('span', { class: 'pill o' }, '還沒匯入好賣+訂單檔')],
+      flags: [
+        o.haomaiNo ? h('span', { class: 'pill gray mono' }, '好賣+訂單 ' + o.haomaiNo) : h('span', { class: 'pill o' }, '還沒匯入好賣+訂單檔'),
+        o.shipNo ? h('span', { class: 'pill b mono' }, '寄件編號 ' + o.shipNo) : null,
+      ].filter(Boolean),
       actions: [
         ['✓ 已出貨', 'go', () => act(o, { shipStatus: '已出貨' }, (o.name || o.orderId) + ' 已出貨')],
         ['缺貨', 'sm', () => act(o, { shipStatus: '缺貨' }, (o.name || o.orderId) + ' 移到「要處理」')],
       ],
     }), S.q.ship ? '找不到「' + S.q.ship + '」' : '都出完了！');
-    more('已出貨', pick(STAGE.shipped).reverse(), (o) => ({ key: 'name', dim: true, showStore: true, flags: o.shipNo ? [h('span', { class: 'pill gray mono' }, '寄件 ' + o.shipNo)] : [] }));
+    more('已出貨', pick(STAGE.shipped).reverse(), (o) => ({ key: 'name', dim: true, showStore: true, flags: o.shipNo ? [h('span', { class: 'pill b mono' }, '寄件編號 ' + o.shipNo)] : [] }));
   }
 
   function importCard() {

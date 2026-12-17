@@ -346,6 +346,7 @@
           h('span', { class: 'chip' }, '匯款末五碼 ', h('b', { class: 'mono' }, o.payLast5 || '還沒填')),
           o.expected !== '' && o.expected !== undefined && o.expected !== o.amount ? h('span', { class: 'chip' }, '應匯 ', h('b', null, money(o.expected))) : null,
           o.formTime ? h('span', { class: 'chip' }, '下單 ', h('b', null, String(o.formTime).slice(0, 10))) : null,
+          o.haomaiNo ? h('span', { class: 'chip' }, '好賣+訂單編號 ', h('b', { class: 'mono' }, o.haomaiNo)) : null,
           o.shipNo ? h('span', { class: 'chip' }, '寄件編號 ', h('b', { class: 'mono' }, o.shipNo)) : null),
         h('div', { class: 'who' }, [o.name, o.phone].filter(Boolean).join('・')),
         pr.closed ? null : askBox(o)));
