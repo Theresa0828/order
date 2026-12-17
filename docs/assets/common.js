@@ -54,18 +54,57 @@
   const ls = store('localStorage');
 
   /** 頁面內的確認視窗（取代瀏覽器的 confirm，手機上比較好按） */
-  function ask(msg, yes, danger, only) {
+  // msg 可以是文字或畫面元素；no＝左邊按鈕的字（預設「不要」）
+  function ask(msg, yes, danger, only, no) {
     return new Promise((resolve) => {
       const done = (v) => { bg.remove(); resolve(v); };
+      const text = typeof msg === 'string';
       const bg = h('div', { class: 'sheet-bg ask', onclick: (e) => { if (e.target === bg) done(false); } },
-        h('div', { class: 'sheet', role: 'alertdialog', 'aria-label': msg },
-          h('p', { class: 'ask-msg' }, msg),
+        h('div', { class: 'sheet', role: 'alertdialog', 'aria-label': text ? msg : (yes || '確認') },
+          h(text ? 'p' : 'div', { class: 'ask-msg' }, msg),
           h('div', { class: 'ask-btns' },
-            only ? null : h('button', { class: 'btn big', onclick: () => done(false) }, '不要'),
+            only ? null : h('button', { class: 'btn big', onclick: () => done(false) }, no || '不要'),
             h('button', { class: 'btn big ' + (danger ? 'danger' : 'go'), onclick: () => done(true) }, yes || '確定'))));
       document.body.appendChild(bg);
       bg.querySelector('.ask-btns .btn:last-child').focus();
     });
+  }
+
+  // ---------- 出貨各步驟的圖示（同一套線條、同粗細）----------
+  // 顏色：分批＝藍、好賣+＝灰、包貨＝牛皮紙棕、貼單＝紫、交寄＝綠；紅色只用在錯誤和警告
+  const ICONS = {
+    batch: '<path class="i-top" d="M12 3 3 7.5l9 4.5 9-4.5z"/><path d="M3 12l9 4.5 9-4.5"/><path d="M3 16.5 12 21l9-4.5"/>',
+    pack: '<path d="M3 8 12 4l9 4v9l-9 4-9-4z"/><path d="M3 8l9 4 9-4M12 12v9"/><path class="i-lid" d="M7.5 6 16.5 10"/>',
+    label: '<g class="i-swing"><path d="M3.5 12.5V4.5h8l9 9-8 8z"/><circle cx="7.8" cy="8.8" r="1.6"/></g>',
+    send: '<g class="i-drive"><path d="M2 6.5h11v9.5H2z"/><path d="M13 9.5h4l4 4v2.5h-8z"/><circle cx="6" cy="18" r="2"/><circle cx="17" cy="18" r="2"/></g>',
+    up: '<path class="i-arrow" d="M12 15V4M7.5 8.5 12 4l4.5 4.5"/><path d="M4 14v6h16v-6"/>',
+    down: '<path class="i-arrow" d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M4 14v6h16v-6"/>',
+    lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path class="i-shackle" d="M8.5 11V7.5a3.5 3.5 0 0 1 7 0V11"/>',
+  };
+  function icon(name, cls) {
+    const sp = document.createElement('span');
+    sp.className = 'ic ic-' + name + (cls ? ' ' + cls : '');
+    sp.setAttribute('aria-hidden', 'true');
+    sp.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + (ICONS[name] || '') + '</svg>';
+    return sp;
+  }
+  // 動畫只在第一次看到時播（回到同一個畫面不重播）
+  const played = new Set();
+  function once(key) { if (played.has(key)) return ''; played.add(key); return ' play'; }
+  // 140 打勾完成：先畫圓再打勾
+  function doneMark(cls) {
+    const sp = document.createElement('span');
+    sp.className = 'done-mark' + (cls || '');
+    sp.setAttribute('aria-hidden', 'true');
+    sp.innerHTML = '<svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="22" fill="none" stroke="currentColor" stroke-width="4"/><path d="M15 27l7.5 7.5L37.5 19" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    return sp;
+  }
+  // 遮住姓名中間（包裹外面看得到，只留頭尾）：許怡冠 → 許○冠、陳琳 → 陳○
+  function maskName(n) {
+    const a = Array.from(String(n || '').trim());
+    if (a.length <= 1) return a.join('');
+    if (a.length === 2) return a[0] + '○';
+    return a[0] + '○'.repeat(a.length - 2) + a[a.length - 1];
   }
 
   /** 只是告訴使用者一件事（只有一顆「好」） */
@@ -252,5 +291,5 @@
       h('button', { onclick: () => { GB.resetDemo(); } }, '重設')));
   }
 
-  window.GB = { CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, ls, ss, resetDemo, handleInAppBrowser, renderSignIn, getToken, signOut, api, mockBanner, decodeJwt };
+  window.GB = { CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, icon, once, doneMark, maskName, ls, ss, resetDemo, handleInAppBrowser, renderSignIn, getToken, signOut, api, mockBanner, decodeJwt };
 })();

@@ -173,8 +173,15 @@
       if (n.length < 2) { GB.toast('請填店名，例如「六張黎店」', true); name.focus(); return; }
       if (GB.PREVIEW_AS) { GB.toast('這是預覽畫面，不能代替消費者填門市', true); return; }
       const applyAll = !!(all && all.checked);
-      const ok = await GB.ask('包裹寄到\n' + storeLabel(c, n) + '\n\n請再對一次門市地圖上的店號和店名' + (applyAll ? '\n（另外 ' + others.length + ' 筆也寄到這間）' : '') +
-        '\n\n⚠ 團主開始把訂單交給好賣+寄送後，就不能再改門市', '對，寄到這間');
+      // 43 印章（蓋上「寄到這間」）＋74 螢光筆（劃出不能改的那句）：重點一眼看到，字越少越好
+      const ok = await GB.ask(h('div', { class: 'st-confirm' },
+        h('p', { class: 'st-ask' }, '跟門市地圖對一下'),
+        h('div', { class: 'st-card' },
+          h('span', { class: 'stamp play', 'aria-hidden': 'true' }, '寄到這間'),
+          h('div', { class: 'nm' }, '全家' + n.replace(/^全家(便利商店)?/, '')),
+          h('div', { class: 'cd' }, c)),
+        applyAll ? h('div', { class: 'st-also' }, '另外 ' + others.length + ' 筆也寄這間') : null,
+        h('div', { class: 'st-lock2' }, GB.icon('lock', 'play'), h('span', { class: 'hl play' }, '交給好賣+後就不能改'))), '對，寄到這間', false, false, '再改一下');
       if (!ok) return;
       btn.disabled = true;
       try {
@@ -202,7 +209,7 @@
         h('label', null, h('span', null, '店號（6 碼）'), code),
         h('label', null, h('span', null, '店名'), name)),
       all ? h('label', { class: 'st-all' }, all, h('span', null, '我另外 ' + others.length + ' 筆還沒填門市的訂單也寄到這間（每筆還是分開寄）')) : null,
-      h('p', { class: 'st-lock' }, '⚠ 團主開始把訂單交給好賣+寄送後，就', h('b', null, '不能再改門市'), '。請填你確定會去取貨的店。'),
+      h('p', { class: 'st-lock' }, GB.icon('lock'), ' ', h('span', { class: 'hl' + GB.once('hl-' + o.orderId) }, '交給好賣+後就不能改門市'), '，請填確定會去取貨的店'),
       btn,
       o.storeCode ? h('button', { class: 'btn ghost', type: 'button', onclick: () => { storeEditing.delete(o.orderId); render(); } }, '先不改') : null);
   }

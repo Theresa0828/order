@@ -210,14 +210,14 @@
         h('span', null, '⚠ ' + todoN + ' 筆要處理'), '›'));
     }
 
-    const tile = (view, n, t, c) => h('button', {
-      class: 'step' + (S.view === view ? ' on' : '') + (c ? '' : ' zero'), onclick: () => go(view),
+    const tile = (view, n, t, c, st) => h('button', {
+      class: 'step' + (st ? ' st ' + st : '') + (S.view === view ? ' on' : '') + (c ? '' : ' zero'), onclick: () => go(view),
     }, h('div', { class: 'n' }, n), h('div', { class: 't' }, t), h('div', { class: 'c' }, c));
     root.appendChild(h('div', { class: 'steps' },
       tile('pay', '1', '對帳', count(STAGE.pay)),
       tile('store', '2', '門市', count(STAGE.store)),
-      tile('batch', '3', '分批', count(STAGE.batch)),
-      tile('ship', '4', '出貨', count(STAGE.ship))));
+      tile('batch', '3', '分批', count(STAGE.batch), 'st-batch'),
+      tile('ship', '4', '出貨', count(STAGE.ship), 'st-send')));
     doneBox = S.view === 'pay' ? h('div', { class: 'done-box' }) : null;
     if (doneBox) root.appendChild(doneBox);
     const closedN = all.filter(closed).length;
@@ -456,16 +456,20 @@
     const groups = new Map();
     rows.slice().sort((a, b) => String(a.product).localeCompare(String(b.product))).forEach((o) => { if (!groups.has(o.product)) groups.set(o.product, []); groups.get(o.product).push(o); });
     if (rows.length) {
-      body.appendChild(h('div', { class: 'card soft-o' },
-        h('div', { class: 'fine' }, '已對帳、門市填好的人。按「建立出貨批次」：一批最多 ' + BATCH_MAX + ' 筆，依下單順序給序號（例：E1-07），出貨幫手照序號包貨、在包裹上寫「序號＋姓名＋手機末 3 碼」。'),
-        Array.from(groups.entries()).map(([code, os]) => {
-          const take = os.slice(0, BATCH_MAX);
-          const id = nextBatch(code);
-          return h('div', { class: 'batch-new' },
-            h('div', { class: 'grow' }, h('b', null, pname(code)), h('div', { class: 'fine' }, os.length + ' 筆等分批' + (os.length > BATCH_MAX ? '，先排前 ' + BATCH_MAX + ' 筆' : ''))),
-            h('button', { class: 'btn go', onclick: (e) => makeBatch(code, take, id, e.currentTarget) }, '📦 建立第 ' + id + ' 批（' + take.length + ' 筆）'));
-        }),
-        S.q.batch ? h('div', { class: 'fine' }, '只會排下面搜尋到的這 ' + rows.length + ' 筆') : null));
+      const first = groups.keys().next().value;
+      body.appendChild(h('div', { class: 'now-hero st-batch' }, GB.icon('batch', GB.once('hero-batch').trim()),
+        h('div', { class: 'now-k' }, '現在要做'),
+        h('div', { class: 'now-t' }, '建立出貨批次'),
+        h('div', { class: 'now-s' }, '一批最多 ' + BATCH_MAX + ' 筆，系統自動給序號（例：' + nextBatch(first) + '-07）。出貨幫手照序號包貨。'),
+        h('div', { style: 'grid-column:1/-1' },
+          Array.from(groups.entries()).map(([code, os], i) => {
+            const take = os.slice(0, BATCH_MAX);
+            const id = nextBatch(code);
+            return h('div', { class: 'batch-new' },
+              h('div', { class: 'grow' }, h('b', null, pname(code)), h('div', { class: 'fine' }, os.length + ' 筆等分批' + (os.length > BATCH_MAX ? '，先排前 ' + BATCH_MAX + ' 筆' : ''))),
+              h('button', { class: 'btn st' + (i === 0 ? ' cue' + GB.once('cue-batch') : ''), onclick: (e) => makeBatch(code, take, id, e.currentTarget) }, '建立第 ' + id + ' 批（' + take.length + ' 筆）'));
+          })),
+        S.q.batch ? h('div', { class: 'now-s fine' }, '只會排下面搜尋到的這 ' + rows.length + ' 筆') : null));
     }
     list(rows, { key: 'name', showStore: true }, S.q.batch ? '找不到「' + S.q.batch + '」' : '沒有等分批的訂單');
     if (!S.q.batch) body.appendChild(h('p', { class: 'fine pad' }, '還沒填門市的人在 ② 門市；他們填好後才會出現在這裡，排進下一批。'));
@@ -521,8 +525,14 @@
 
   function viewShip() {
     const q = S.q.ship;
-    body.appendChild(importCard());
+    ensureInput();
     const open = batches((x) => !isDone(x) && liveOf(x.os).length > 0 && (!q || x.os.some((o) => matches(o, q))));
+    // 先挑團主自己有事要做的那批（匯出、拿寄件編號、交寄），都沒有才顯示在等出貨幫手
+    const mineToDo = (x) => { const i = batchInfo(x.b, x.os); return i.waitExport.length || (i.packed === i.n && i.withNo < i.n) || (i.withNo === i.n && i.labeled === i.n); };
+    if (open.length) body.appendChild(shipHero(open.find(mineToDo) || open[0]));
+    body.appendChild(h('div', { class: 'helper-row' }, h('span', { class: 'lbl' }, '出貨幫手頁（包貨、貼單用）'),
+      h('button', { class: 'btn sm', onclick: () => copyHelper() }, '複製連結給出貨幫手'),
+      h('a', { class: 'btn sm', href: SHIP_PAGE }, '打開')));
     if (!open.length) {
       body.appendChild(h('div', { class: 'card done-state' }, GB.drop('drop-big'), h('div', { class: 'big' }, q ? '找不到「' + q + '」' : '沒有要出貨的批次'),
         q ? null : h('p', { class: 'fine' }, '到 ③ 分批 建立出貨批次')));
@@ -534,6 +544,51 @@
       done.forEach((x) => d.appendChild(batchCard(x.b, x.os)));
       body.appendChild(d);
     }
+  }
+
+  function batchInfo(b, os) {
+    const live = liveOf(os);
+    const n = live.length;
+    const cnt = (fn) => live.filter(fn).length;
+    return { b, os, live, n, packed: cnt((o) => !!o.packedAt), waitExport: live.filter((o) => o.shipStatus === '未匯入'),
+      withNo: cnt((o) => !!o.shipNo), labeled: cnt((o) => !!o.labeledAt), shipped: cnt((o) => o.shipStatus === '已出貨') };
+  }
+  const helperUrl = (b, t) => new URL(SHIP_PAGE + (b ? '?b=' + encodeURIComponent(b) + (t ? '&t=' + t : '') : ''), location.href).href;
+  async function copyHelper(b) {
+    const url = helperUrl(b);
+    try { await navigator.clipboard.writeText(url); toast('已複製出貨幫手頁連結，傳給出貨幫手就好'); } catch (e) { GB.tell(url); }
+  }
+
+  // 現在要做：一進 ④ 就知道下一步（先看團主自己要做的，再看是不是在等出貨幫手）
+  function shipHero(x) {
+    const i = batchInfo(x.b, x.os);
+    const name = '第 ' + i.b + ' 批（' + i.n + ' 筆）';
+    let st, ic, title, sub, btn;
+    if (i.waitExport.length) {
+      st = 'st-hm'; ic = 'up'; title = '匯出' + name + '給好賣+';
+      sub = '下載檔案 → 到好賣+「大量匯單」上傳。出貨幫手可以同時包貨。';
+      btn = h('button', { class: 'btn big full st cue' + GB.once('cue-x-' + i.b), onclick: (e) => runExport(i.waitExport, e.currentTarget, i.b) }, '匯出好賣+匯單檔');
+    } else if (i.packed === i.n && i.withNo < i.n) {
+      st = 'st-hm'; ic = 'down'; title = '拿' + name + '的寄件編號';
+      sub = '包好了。到好賣+取得寄件編號 → 匯出訂單檔 → 回來選檔案（照下面卡片的 a、b、c）。';
+      btn = h('button', { class: 'btn big full st cue' + GB.once('cue-i-' + i.b), onclick: pickImport }, '選好賣+訂單檔');
+    } else if (i.packed < i.n) {
+      st = 'st-pack'; ic = 'pack'; title = '等出貨幫手包貨';
+      sub = name + '包好 ' + i.packed + ' / ' + i.n + '。全部包好，你再去好賣+拿寄件編號（拿了 14 天內要寄）。';
+    } else if (i.labeled < i.n) {
+      st = 'st-label'; ic = 'label'; title = '等出貨幫手貼單';
+      sub = name + '貼好 ' + i.labeled + ' / ' + i.n;
+    } else {
+      st = 'st-send'; ic = 'send'; title = name + '可以交寄了';
+      sub = '包好、貼好都 ' + i.n + ' / ' + i.n + '。寄完由出貨幫手或你按「這批已寄出」。';
+      btn = h('button', { class: 'btn big full st cue' + GB.once('cue-s-' + i.b), onclick: () => shipBatch(i.b, i.live) }, '這批已寄出');
+    }
+    const wait = !btn;
+    return h('div', { class: 'now-hero ' + st }, GB.icon(ic, GB.once('hero-' + i.b + ic).trim()),
+      h('div', { class: 'now-k' }, wait ? '現在' : '現在要做'),
+      h('div', { class: 'now-t' }, title),
+      h('div', { class: 'now-s' }, sub),
+      btn || h('button', { class: 'btn full', onclick: () => copyHelper(i.b) }, '複製這批的連結給出貨幫手'));
   }
 
   function batchCard(b, os) {
@@ -548,26 +603,38 @@
     const shipped = cnt((o) => o.shipStatus === '已出貨');
     const bad = cnt(mismatch);
     const helper = SHIP_PAGE + '?b=' + encodeURIComponent(b);
+    // [做完了嗎, 顏色, 圖示, 誰做, 標題, 說明, 按鈕]
+    const canImport = !waitExport.length && withNo < n;
     const steps = [
-      [packed === n, '出貨幫手包貨', '包好 ' + packed + ' / ' + n + '・包裹上寫「序號＋姓名＋末 3 碼」',
-        h('a', { class: 'btn sm', href: helper }, '📱 出貨幫手頁')],
-      [!waitExport.length, '匯出這批的好賣+匯單檔', waitExport.length ? waitExport.length + ' 筆還沒匯出' : '已匯出・消費者不能再改門市',
-        waitExport.length ? h('button', { class: 'btn go sm', onclick: (e) => runExport(waitExport, e.currentTarget, b) }, '📤 匯出') : null],
-      [withNo === n, '好賣+取得寄件編號，再匯入好賣+訂單檔', '有寄件編號 ' + withNo + ' / ' + n + '・取得後 14 天內要寄出',
-        !waitExport.length && withNo < n ? h('button', { class: 'btn sm', onclick: () => pickImport() }, '📥 匯入') : null],
-      [labeled === n, '出貨幫手貼單', '貼好 ' + labeled + ' / ' + n, withNo ? h('a', { class: 'btn sm', href: helper + '&t=label' }, '🏷️ 貼單') : null],
-      [shipped === n, '交寄，按「這批已寄出」', shipped ? '已寄出 ' + shipped + ' / ' + n : '消費者會看到「已出貨，等簡訊取貨」',
-        shipped < n && withNo ? h('button', { class: 'btn go sm', onclick: () => shipBatch(b, live) }, '✓ 這批已寄出') : null],
+      [packed === n, 'st-pack', 'pack', '出貨幫手', '包貨', '包好 ' + packed + ' / ' + n + '・包裹上寫「序號 遮名 末3碼」，例：' + (live[0] ? seqLabel(live[0]) + ' ' + GB.maskName(live[0].name) + ' ' + String(live[0].phone || '').replace(/\D/g, '').slice(-3) : b + '-01 許○冠 557'),
+        h('a', { class: 'btn sm st-line st-pack', href: helper }, '看包貨進度')],
+      [!waitExport.length, 'st-hm', 'up', '你', '匯出好賣+匯單檔', waitExport.length ? waitExport.length + ' 筆還沒匯出・可以和包貨同時做' : '已匯出・消費者不能再改門市',
+        waitExport.length ? h('button', { class: 'btn st sm', onclick: (e) => runExport(waitExport, e.currentTarget, b) }, '匯出') : null],
+      [withNo === n, 'st-hm', 'down', '你', '拿寄件編號，匯入系統', '有寄件編號 ' + withNo + ' / ' + n,
+        canImport ? h('div', null,
+          h('ol', { class: 'sub-steps', type: 'a' },
+            h('li', null, packed < n ? h('b', { style: 'color:var(--red)' }, '等包好 ' + n + ' 個再做（現在 ' + packed + '）') : '包好了 ✓'),
+            h('li', null, '好賣+「訂單管理」勾這批 ' + n + ' 筆 → 按「取得寄件編號」（取得後 14 天內要寄）'),
+            h('li', null, '同一頁按「匯出」，下載 Excel'),
+            h('li', null, '回來按下面的按鈕，選剛剛下載的檔')),
+          h('div', { class: 'acts' },
+            h('button', { class: 'btn st sm', onclick: pickImport }, '選好賣+訂單檔'),
+            GB.MOCK ? h('button', { class: 'btn sm', onclick: simulateHaomai }, '試用：假裝已下載') : null)) : null],
+      [labeled === n, 'st-label', 'label', '出貨幫手', '貼單', '貼好 ' + labeled + ' / ' + n, withNo ? h('a', { class: 'btn sm st-line st-label', href: helper + '&t=label' }, '看貼單進度') : null],
+      [shipped === n, 'st-send', 'send', '出貨幫手', '交寄', shipped ? '已寄出 ' + shipped + ' / ' + n : '寄完按「這批已寄出」，消費者會看到「已出貨」',
+        shipped < n && withNo ? h('button', { class: 'btn st sm', onclick: () => shipBatch(b, live) }, '這批已寄出') : null],
     ];
     const at = steps.findIndex((x) => !x[0]);
+    const nowSet = new Set([at]);
+    if (at === 0 && !steps[1][0]) nowSet.add(1); // 包貨和匯出可以同時做
     const listBox = h('details', { class: 'more b-orders' }, h('summary', null, '這批的 ' + os.length + ' 筆'));
     os.forEach((o) => listBox.appendChild(card(o, {
       key: 'seq', showStore: true, dim: closed(o),
       flags: [closed(o) ? h('span', { class: 'pill red' }, o.payStatus + '・不要寄') : null,
-        o.packedAt ? h('span', { class: 'pill green' }, '包好') : null,
+        o.packedAt ? h('span', { class: 'pill st st-pack' }, '包好') : null,
         o.haomaiNo ? h('span', { class: 'pill gray mono' }, '好賣+訂單 ' + o.haomaiNo) : null,
         o.shipNo ? h('span', { class: 'pill b mono' }, '寄件編號 ' + o.shipNo) : null,
-        o.labeledAt ? h('span', { class: 'pill green' }, '貼好') : null].filter(Boolean),
+        o.labeledAt ? h('span', { class: 'pill st st-label' }, '貼好') : null].filter(Boolean),
       actions: o.shipStatus === '未匯入' || o.shipStatus === '缺貨'
         ? [['移出這批', 'sm', () => unbatch([o.orderId], (o.name || o.orderId) + ' 移出第 ' + b + ' 批，回到 ③ 分批', b)]] : [],
     })));
@@ -576,14 +643,15 @@
       h('div', { class: 'row' },
         h('div', { class: 'b-id' }, b),
         h('div', { class: 'grow' }, h('b', null, pname(b.charAt(0)) + '・第 ' + b.slice(1) + ' 批'), h('div', { class: 'fine' }, n + ' 個包裹' + (at < 0 ? '・全部寄出了' : ''))),
-        at < 0 ? h('span', { class: 'pill green' }, '已寄出') : null),
+        at < 0 ? h('span', { class: 'pill st st-send' }, '已寄出') : null),
       gone.length ? h('div', { class: 'warn-box' }, '⚠ ' + gone.length + ' 筆排進來後取消了：' + gone.map((o) => seqLabel(o) + ' ' + (o.name || '')).join('、') +
         '。包裹拿出來不要寄' + (gone.some((o) => o.shipStatus !== '未匯入') ? '，也要到好賣+取消那筆訂單' : '')) : null,
       bad ? h('div', { class: 'warn-box' }, '⚠ ' + bad + ' 筆好賣+的門市和消費者填的不一樣，在「要處理」') : null,
-      h('ol', { class: 'bsteps' }, steps.map(([d, t, sub, btn], i) => h('li', { class: d ? 'done' : i === at ? 'now' : '' },
-        h('span', { class: 'bdot', 'aria-hidden': 'true' }, d ? '✓' : String(i + 1)),
-        h('div', { class: 'grow' }, h('b', null, t), h('div', { class: 'fine' }, sub)),
-        d && i !== 4 ? null : btn))),
+      h('ol', { class: 'bsteps' }, steps.map(([d, st, ic, who, t, sub, btn], i) => h('li', { class: st + (d ? ' done' : nowSet.has(i) ? ' now' : '') },
+        h('span', { class: 'bdot', 'aria-hidden': 'true' }, d ? '✓' : GB.icon(ic)),
+        h('div', { class: 'grow' }, h('b', null, (i + 1) + ' ' + t), h('span', { class: 'who' }, who), h('div', { class: 'fine' }, sub),
+          btn && !(d && i !== 4) && btn.tagName === 'DIV' ? btn : null),
+        d && i !== 4 ? null : btn && btn.tagName !== 'DIV' ? btn : null))),
       listBox,
       !shipped && !live.some((o) => o.shipStatus !== '未匯入') && allIds.length
         ? h('button', { class: 'btn ghost sm', style: 'margin-top:6px', onclick: async () => (await GB.ask('解散第 ' + b + ' 批？\n' + allIds.length + ' 筆回到 ③ 分批，序號會清掉。', '解散', true)) && unbatch(allIds, '第 ' + b + ' 批已解散') }, '解散這批') : null);
@@ -637,23 +705,19 @@
     }
   }
 
+  // 好賣+訂單檔：在批次卡片第 3 步按「選好賣+訂單檔」
   let fileInput = null;
   const pickImport = () => fileInput && fileInput.click();
-  function importCard() {
-    const input = h('input', { type: 'file', accept: '.xlsx,.xls,.csv', class: 'hidden', onchange: () => { if (input.files[0]) runImport(input.files[0]); input.value = ''; } });
-    fileInput = input;
-    return h('div', { class: 'card soft-b' },
-      h('button', { class: 'btn big full', onclick: () => input.click() }, '📥 匯入好賣+訂單檔'),
-      h('div', { class: 'fine', style: 'margin-top:8px' }, '在好賣+取得寄件編號後，到「訂單管理」匯出訂單，把下載的檔案選進來：自動填上每筆的好賣+訂單編號和寄件編號，出貨幫手就能貼單。'),
-      GB.MOCK ? h('button', { class: 'btn full', style: 'margin-top:8px', onclick: simulateHaomai }, '🧪 試用：模擬好賣+匯出的訂單檔') : null,
-      h('a', { class: 'btn ghost full', style: 'margin-top:8px', href: SHIP_PAGE }, '📱 打開出貨幫手頁（包貨、貼單用）'),
-      input);
+  function ensureInput() {
+    if (fileInput && document.body.contains(fileInput)) return;
+    fileInput = h('input', { type: 'file', accept: '.xlsx,.xls,.csv', class: 'hidden', 'aria-hidden': 'true', onchange: () => { if (fileInput.files[0]) runImport(fileInput.files[0]); fileInput.value = ''; } });
+    document.body.appendChild(fileInput);
   }
 
   // 試用版：用「已匯出、還沒有寄件編號」的訂單，做一份跟好賣+一樣格式的訂單檔（022132 的店名用全家的正式名稱，示範門市對不上）
   function simulateHaomai() {
     const rows = S.rows.filter((o) => !closed(o) && o.shipStatus === '已匯入好賣+' && !o.shipNo);
-    if (!rows.length) { toast('先在批次卡片按「📤 匯出」，好賣+才會有這批訂單', true); return; }
+    if (!rows.length) { toast('先在批次卡片按「匯出」，好賣+才會有這批訂單', true); return; }
     const STORE = { '022130': '六張黎店', '022131': '樹林新柑園店', '022132': '八德新市店' };
     const rnd = (n) => Array.from({ length: n }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'.charAt(Math.floor(Math.random() * 32))).join('');
     const csv = (v) => '"' + String(v).replace(/"/g, '""') + '"';
