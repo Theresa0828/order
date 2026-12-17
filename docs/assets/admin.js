@@ -494,12 +494,13 @@
   }
 
   async function copyReminder(rows) {
-    const who = Array.from(new Set(rows.map((o) => (o.social ? '@' + o.social : maskName(o.name))).filter(Boolean)));
+    // 群組裡只公布「名字第一個字＋手機末 3 碼」（例：陳 678），依末 3 碼排，好找又不露全名
+    const tag = (o) => { const d = String(o.phone || '').replace(/\D/g, ''); const f = Array.from(String(o.name || '').trim())[0] || ''; return (f + ' ' + (d.length >= 3 ? d.slice(-3) : '')).trim(); };
+    const who = Array.from(new Set(rows.slice().sort((a, b) => String(a.phone || '').replace(/\D/g, '').slice(-3).localeCompare(String(b.phone || '').replace(/\D/g, '').slice(-3))).map(tag).filter(Boolean)));
     const url = new URL(CONSUMER_URL, location.href).href;
-    const text = '📍 請還沒填取貨門市的朋友，到訂單查詢頁填全家門市（店號＋店名），團主才能幫你寄出喔！\n⚠ 團主開始把訂單交給好賣+寄送後，就不能再改門市，請填你確定會去取貨的店。\n' + url + '\n\n' + who.join('、');
+    const text = '📍 請還沒填取貨門市的朋友，到訂單查詢頁填全家門市（店號＋店名），團主才能幫你寄出喔！\n⚠ 團主開始把訂單交給好賣+寄送後，就不能再改門市，請填你確定會去取貨的店。\n' + url + '\n\n還沒填的人（名字第一個字＋手機末 3 碼）：\n' + who.join('、');
     try { await navigator.clipboard.writeText(text); toast('已複製，貼到群組就好'); } catch (e) { GB.tell(text); }
   }
-  const maskName = (n) => { const c = Array.from(String(n || '')); return c.length <= 1 ? c.join('') : c[0] + '○' + (c.length > 2 ? c[c.length - 1] : ''); };
 
   // ---------- ③ 分批：門市填好的人，一批最多 50 筆，依下單順序給序號 ----------
   const BATCH_MAX = 50;
