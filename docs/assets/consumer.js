@@ -143,13 +143,20 @@
   // 第 3 步：填取貨門市（全家店號＋店名）。照全家門市地圖填，兩個都要填，比較好確認
   const MAP_URL = 'https://mfme.map.com.tw/default.aspx';
   const storeEditing = new Set();
+  let storeTopOpen = false; // 還沒對帳完的：最上面的填門市先收成一顆按鈕
   const toHalf = (v) => String(v || '').replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/　/g, ' ');
   const storeLabel = (code, name) => '全家' + String(name || '').replace(/^全家(便利商店)?/, '') + '（' + code + '）';
 
+  // 還沒填門市、還能填的訂單（最上面的填門市區塊一次填這些）
+  const needStore = (orders) => (orders || []).filter((x) => !x.storeCode && !x.storeLocked && x.payStatus !== '已取消' && x.payStatus !== '已退款');
+  const toTop = () => { const el = document.getElementById('store-top'); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); const i = el.querySelector('input'); if (i) i.focus({ preventScroll: true }); } };
+
+  const onlyStore = (o, pr) => pr.at === 2 && !o.storeCode; // 下單成功、只差填門市
+
   function storeBox(o, pr) {
-    // 還沒對帳成功的：可以先填，但收成一顆按鈕，不搶「匯款」這件正事
-    if (!o.storeCode && pr.at < 2 && !storeEditing.has(o.orderId)) {
-      return h('button', { class: 'btn full store-pre', type: 'button', onclick: () => { storeEditing.add(o.orderId); render(); } }, '📍 可以先填取貨門市');
+    // 還沒填的：統一在最上面填，這裡只放一顆跳上去的按鈕
+    if (!o.storeCode && !storeEditing.has(o.orderId)) {
+      return h('button', { class: 'btn full store-pre', type: 'button', onclick: toTop }, '📍 到最上面填取貨門市');
     }
     if (o.storeCode && !storeEditing.has(o.orderId)) {
       return h('div', { class: 'store-now' },
@@ -158,12 +165,17 @@
           h('b', null, storeLabel(o.storeCode, o.storeName))),
         pr.store ? h('button', { class: 'btn sm', type: 'button', onclick: () => { storeEditing.add(o.orderId); render(); } }, '修改') : null);
     }
+    return storeForm(o, pr, false);
+  }
+
+  // 填門市表單。top＝最上面那一塊：一次填完所有還沒填的（每筆還是分開寄）；否則是卡片裡「修改」單筆
+  function storeForm(o, pr, top) {
     const code = h('input', { type: 'text', inputmode: 'numeric', maxlength: 6, autocomplete: 'off', placeholder: '6 個數字', 'aria-label': '全家店號（6 碼）', value: o.storeCode || '' });
-    const name = h('input', { type: 'text', maxlength: 20, autocomplete: 'off', placeholder: '例：六張黎店', 'aria-label': '全家店名', value: o.storeName || '' });
-    const others = (last.orders || []).filter((x) => x.orderId !== o.orderId && !x.storeCode && !x.storeLocked && x.payStatus !== '已取消' && x.payStatus !== '已退款');
-    const all = others.length ? h('input', { type: 'checkbox', checked: true }) : null;
-    const btn = h('button', { class: 'btn go big full', type: 'submit' }, '確認門市');
-    const hint = o.storeHint;
+    const name = h('input', { type: 'text', maxlength: 20, autocomplete: 'off', placeholder: '例：中山店', 'aria-label': '全家店名', value: o.storeName || '' });
+    const others = needStore(last.orders).filter((x) => x.orderId !== o.orderId);
+    const all = !top && others.length ? h('input', { type: 'checkbox', checked: true }) : null;
+    const btn = h('button', { class: 'btn go big full', type: 'submit' }, top && others.length ? (others.length + 1) + ' 筆都寄到這間' : '確認門市');
+    const hint = top ? (needStore(last.orders).map((x) => x.storeHint).find((x) => x && (x.code || x.name)) || null) : o.storeHint;
     const useHint = () => { if (hint.code) code.value = hint.code; if (hint.name) name.value = hint.name; (hint.code ? name : code).focus(); };
     const submit = async (e) => {
       e.preventDefault();
@@ -172,7 +184,7 @@
       if (!/^\d{6}$/.test(c)) { GB.toast('店號是 6 個數字，請照門市地圖上的「店鋪代號」填', true); code.focus(); return; }
       if (n.length < 2) { GB.toast('請填店名，例如「六張黎店」', true); name.focus(); return; }
       if (GB.PREVIEW_AS) { GB.toast('這是預覽畫面，不能代替消費者填門市', true); return; }
-      const applyAll = !!(all && all.checked);
+      const applyAll = top ? others.length > 0 : !!(all && all.checked);
       // 43 印章（蓋上「寄到這間」）＋74 螢光筆（劃出不能改的那句）：重點一眼看到，字越少越好
       const ok = await GB.ask(h('div', { class: 'st-confirm' },
         h('p', { class: 'st-ask' }, '跟門市地圖對一下'),
@@ -196,8 +208,8 @@
         GB.toast(err.message, true);
       }
     };
-    return h('form', { class: 'store-form', onsubmit: submit },
-      pr.at < 2 ? h('div', { class: 'st-t' }, '📍 填取貨門市（全家）') : null,
+    return h('form', { class: 'store-form' + (top ? ' top' : ''), onsubmit: submit },
+      !top && pr.at < 2 ? h('div', { class: 'st-t' }, '📍 填取貨門市（全家）') : null,
       h('ol', { class: 'st-steps' },
         h('li', null, '打開全家門市地圖，選縣市 → 區 → 街道，點你要取貨的店'),
         h('li', null, '照畫面上的「店鋪代號」和店名，填到下面兩格')),
@@ -410,7 +422,7 @@
     const all = res.orders.map((o) => ({ o, pr: progress(o) }));
     if (!last.seen) { // 第一次打開：要自己動手的、或只有一筆時，直接展開
       last.seen = true;
-      all.forEach(({ o, pr }) => { if (pr.todo || all.length === 1 || (lastMsg(o) && !lastMsg(o).me)) opened.add(o.orderId); });
+      all.forEach(({ o, pr }) => { if ((pr.todo && !onlyStore(o, pr)) || all.length === 1 || (lastMsg(o) && !lastMsg(o).me)) opened.add(o.orderId); });
     }
 
     const live = all.filter((x) => !x.pr.closed);
@@ -418,7 +430,22 @@
       h('div', null, h('b', null, live.length), ' 筆訂單'),
       h('div', null, '合計 ', h('b', null, money(live.reduce((t, x) => t + (Number(x.o.amount) || 0), 0))))));
 
-    const todo = all.filter((x) => x.pr.todo);
+    // 還沒填門市的：放在最上面，不用點進訂單才看得到
+    const need = needStore(res.orders);
+    if (need.length) {
+      const urgent = need.some((x) => progress(x).at >= 2); // 已經下單成功、就等門市
+      const open = urgent || storeTopOpen;
+      view.appendChild(h('section', { class: 'card store-top' + (urgent ? ' urgent' : ''), id: 'store-top', 'aria-label': '填取貨門市' },
+        h('div', { class: 'st-head' },
+          h('div', { class: 'st-big' }, urgent ? '👉 請填取貨門市' : '📍 可以先填取貨門市'),
+          h('div', { class: 'fine' }, urgent ? '填好團主才能寄出' : '對帳完成就能直接排進出貨，不用再回來填')),
+        h('ul', { class: 'st-list' }, need.map((x) => h('li', null, h('b', null, x.productName), ' ', h('span', { class: 'fine' }, [itemText(x), x.orderId].filter(Boolean).join('・'))))),
+        open ? storeForm(need[0], progress(need[0]), true)
+          : h('button', { class: 'btn full', type: 'button', onclick: () => { storeTopOpen = true; render(); } }, '📍 現在就填'),
+        need.length > 1 && open ? h('p', { class: 'fine' }, '想寄到不同門市？先填一間，之後在各筆訂單裡按「修改」') : null));
+    }
+
+    const todo = all.filter((x) => x.pr.todo && !onlyStore(x.o, x.pr));
     if (todo.length) {
       view.appendChild(h('button', { class: 'todo-bar', onclick: () => {
         tab = 'all'; todo.forEach((x) => opened.add(x.o.orderId)); render();
