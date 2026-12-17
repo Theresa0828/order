@@ -6,7 +6,9 @@
   // 試用版會把兩個頁面並排，各自用不同的示範帳號登入，所以登入資料分開存
   // consumer.html?as=訂單編號 是團主在後台按「看他的畫面」，要用團主的登入
   const PREVIEW_AS = /admin|privacy|ship/.test(location.pathname) ? '' : (new URLSearchParams(location.search).get('as') || '');
-  const PAGE = /ship/.test(location.pathname) ? 'ship' : /admin/.test(location.pathname) || PREVIEW_AS ? 'admin' : 'consumer';
+  // 試用版：每個並排的畫面（iframe name）是一個人，換頁也還是同一個人（團主從後台點進出貨幫手頁，還是團主）
+  const PAGE = MOCK && CFG.DEMO_USERS && CFG.DEMO_USERS[window.name] ? window.name
+    : /ship/.test(location.pathname) ? 'ship' : /admin/.test(location.pathname) || PREVIEW_AS ? 'admin' : 'consumer';
   const DEMO_USER = MOCK && CFG.DEMO_USERS ? CFG.DEMO_USERS[PAGE] : '';
   // 防點擊劫持：正式頁面不能被別的網站用 iframe 包起來（試用版本來就是用 iframe 並排）
   if (!CFG.DEMO_USERS && window.top !== window.self) {
@@ -139,7 +141,8 @@
     const t = h('div', { class: 'toast' + (isError ? ' error' : ''), role: 'status' }, h('span', null, msg));
     if (action) t.appendChild(h('button', { onclick: () => { t.remove(); action.fn(); } }, action.label));
     wrap.appendChild(t);
-    setTimeout(() => t.remove(), action ? 7000 : isError ? 6000 : 2500);
+    // 有「復原」的留久一點；不見了也沒關係：卡片和清單上都找得到改回的按鈕
+    setTimeout(() => t.remove(), action ? 12000 : isError ? 6000 : 2500);
   }
 
   function money(n) {

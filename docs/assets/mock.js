@@ -354,6 +354,7 @@
       if (!isAdmin && !HELPERS.includes(email)) return err('FORBIDDEN', '此帳號沒有出貨權限');
       return staffApi(db, req, email, isAdmin);
     }
+    if (!isAdmin && req.action === 'adminList' && HELPERS.includes(email)) return err('HELPER', '出貨幫手帳號：請用出貨幫手頁');
     if (!isAdmin) return err('FORBIDDEN', '這個帳號不是團主');
 
     if (req.action === 'makeBatch') {

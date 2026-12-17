@@ -825,7 +825,9 @@ test('出貨幫手：只能用出貨幫手頁，看不到 Email、完整電話�
   E.master.getSheetByName('管理員').appendRow([helper, '幫手', '是', '出貨幫手']);
   E.cache.clear();
   // 沒有後台權限
-  ['adminList', 'update', 'makeBatch', 'exportHaomai', 'importHaomai', 'previewAs'].forEach((a) => {
+  // 出貨幫手從後台網址登入：adminList 回 HELPER（前端改開出貨幫手頁），其他後台功能一樣不行
+  assert.strictEqual(call(helper, 'adminList', {}).error, 'HELPER');
+  ['update', 'makeBatch', 'exportHaomai', 'importHaomai', 'previewAs'].forEach((a) => {
     assert.strictEqual(call(helper, a, { changes: [] }).error, 'FORBIDDEN', a);
   });
   // 一般消費者不能用出貨幫手頁
@@ -1092,6 +1094,22 @@ test('試算表裡直接打的好賣+連結：不是 https:// 的一律不給消
   sh.getRange(r + 1, c + 1).setValue('https://haomai.example/shop/1');
   assert.strictEqual(hm(), 'https://haomai.example/shop/1');
   sh.getRange(r + 1, c + 1).setValue(before);
+});
+
+test('教學影片連結：https 才顯示，其他當沒填', () => {
+  const sh = E.master.getSheetByName('設定');
+  const n = sh.getDataRange().getValues().length;
+  sh.getRange(n + 1, 1, 2, 2).setValues([['好賣+上傳教學影片', 'https://youtu.be/abc123'], ['好賣+寄件編號教學影片', 'javascript:alert(1)']]);
+  E.cache.clear();
+  let s1 = gas.publicSettings_();
+  assert.strictEqual(s1.hmVideoUp, 'https://youtu.be/abc123');
+  assert.strictEqual(s1.hmVideoNo, '');
+  sh.getRange(n + 2, 2).setValue('http://drive.example/x');
+  E.cache.clear();
+  assert.strictEqual(gas.publicSettings_().hmVideoNo, '');
+  sh.getRange(n + 1, 1, 2, 2).setValues([['', ''], ['', '']]);
+  E.cache.clear();
+  assert.strictEqual(gas.publicSettings_().hmVideoUp, '');
 });
 
 test('後台改查詢 Email：中文、空白夾雜、沒有網域的一律拒絕，正確的才寫入', () => {

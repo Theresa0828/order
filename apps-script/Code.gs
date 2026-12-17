@@ -188,6 +188,8 @@ function route_(req) {
     return apiShipBatch_(email, req.batch, req.orderIds, req.undo === true);
   }
 
+  // 出貨幫手也從後台網址登入：告訴前端改開出貨幫手頁（其他後台功能一樣不能用）
+  if (!isAdmin_(email) && action === 'adminList' && isStaff_(email)) throw userErr_('HELPER', '出貨幫手帳號：請用出貨幫手頁');
   if (!isAdmin_(email)) throw userErr_('FORBIDDEN', '此帳號沒有後台權限');
   switch (action) {
     case 'adminList': return apiAdminList_(email);
@@ -1835,6 +1837,8 @@ function publicSettings_() {
   return {
     title: s['系統名稱'] || '團購訂單查詢', notice: s['公告'] || '', contact: s['聯絡方式'] || '',
     hmItem: hmAmount_(s['好賣+商品金額'], HM_ITEM_DEFAULT), hmShip: hmAmount_(s['好賣+運費'], HM_SHIP_DEFAULT),
+    // 團主自己錄的教學影片（YouTube／Google 雲端硬碟連結），沒填就不顯示按鈕
+    hmVideoUp: safeUrl_(s['好賣+上傳教學影片']), hmVideoNo: safeUrl_(s['好賣+寄件編號教學影片']),
   };
 }
 

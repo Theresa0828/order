@@ -684,3 +684,11 @@ details.more[open] > summary { margin-bottom: 12px; }
 .bsteps > li { align-items: flex-start; } .bsteps > li > .bdot { margin-top: 2px; } .bsteps > li > .btn { align-self: center; }
 .stepper .ok .dot .ic { color: #fff; }
 .sp-li .main .seqb { display: inline-block; font-size: 15px; padding: 1px 6px; margin-bottom: 2px; vertical-align: 2px; }
+
+/* 匯出後：引導上傳好賣+ */
+.up-guide .now-hero { box-shadow: none; }
+.up-steps { margin: 0 0 12px; padding-left: 22px; display: grid; gap: 8px; font-size: 16px; }
+.up-steps .fine { display: block; }
+.up-btns { display: grid; gap: 8px; margin-bottom: 10px; }
+.up-btns .btn { white-space: normal; }
+.bsteps .acts .btn { white-space: nowrap; }

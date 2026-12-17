@@ -51,6 +51,10 @@
   // ============ 登入與載入 ============
   const root = $('#root');
   const CONSUMER_URL = GB.CFG.DEMO_USERS ? 'consumer.html' : './';
+  const SHIP_PAGE = 'ship.html';
+  const HM_URL = 'https://famistore.famiport.com.tw/'; // 全家好賣+ 賣家（手機有裝好賣+ App 時，可能會直接跳進 App）
+  const hmBtn = (cls) => h('a', { class: 'btn ' + (cls || 'sm'), href: HM_URL, target: '_blank', rel: 'noopener noreferrer' }, '打開好賣+ ↗');
+  const videoBtn = (url, label) => (url ? h('a', { class: 'btn sm', href: url, target: '_blank', rel: 'noopener noreferrer' }, '▶ ' + label) : null);
   $('#consumerLink').setAttribute('href', CONSUMER_URL);
   const topBtns = (show) => ['#syncBtn', '#consumerLink', '#logoutBtn'].forEach((s) => $(s).classList.toggle('hidden', !show));
 
@@ -73,8 +77,9 @@
       h('h2', null, '團主登入'),
       msg ? h('p', { class: 'fine' }, msg) : null,
       box,
-      h('p', { class: 'fine', style: 'margin-top:16px' }, '不是團主？', h('a', { href: CONSUMER_URL }, '查我的訂單 ›'))));
-    GB.renderSignIn(box, loadAll, { mockDefault: 'admin@demo.tw', mockSuggestions: [{ label: '團主帳號 admin@demo.tw', email: 'admin@demo.tw' }] });
+      h('p', { class: 'fine', style: 'margin-top:16px' }, '團主和出貨幫手都從這裡登入。出貨幫手登入後會直接進出貨幫手頁。'),
+      h('p', { class: 'fine' }, '只是要查訂單？', h('a', { href: CONSUMER_URL }, '查我的訂單 ›'))));
+    GB.renderSignIn(box, loadAll, { mockDefault: 'admin@demo.tw', mockSuggestions: [{ label: '團主 admin@demo.tw', email: 'admin@demo.tw' }, { label: '出貨幫手 helper@demo.tw', email: 'helper@demo.tw' }] });
   }
 
   async function loadAll(keepView) {
@@ -83,6 +88,7 @@
     try {
       res = await GB.api('adminList');
     } catch (e) {
+      if (e.code === 'HELPER') { location.replace(SHIP_PAGE); return; } // 出貨幫手：同一個後台網址，直接進出貨幫手頁
       if (e.code === 'FORBIDDEN') return showNotAdmin();
       if (e.code === 'AUTH') return showSignIn(e.message);
       clear(root).appendChild(h('div', { class: 'card done-state' }, h('div', { class: 'big' }, '載入失敗'), h('p', null, e.message),
@@ -513,7 +519,6 @@
   }
 
   // ---------- ④ 出貨：一批一張卡，照順序做完 5 步 ----------
-  const SHIP_PAGE = 'ship.html';
   function batches(fn) {
     const map = new Map();
     mine().filter((o) => o.batch).forEach((o) => { if (!map.has(o.batch)) map.set(o.batch, []); map.get(o.batch).push(o); });
@@ -530,9 +535,9 @@
     // 先挑團主自己有事要做的那批（匯出、拿寄件編號、交寄），都沒有才顯示在等出貨幫手
     const mineToDo = (x) => { const i = batchInfo(x.b, x.os); return i.waitExport.length || (i.packed === i.n && i.withNo < i.n) || (i.withNo === i.n && i.labeled === i.n); };
     if (open.length) body.appendChild(shipHero(open.find(mineToDo) || open[0]));
-    body.appendChild(h('div', { class: 'helper-row' }, h('span', { class: 'lbl' }, '出貨幫手頁（包貨、貼單用）'),
-      h('button', { class: 'btn sm', onclick: () => copyHelper() }, '複製連結給出貨幫手'),
-      h('a', { class: 'btn sm', href: SHIP_PAGE }, '打開')));
+    body.appendChild(h('div', { class: 'helper-row' },
+      h('span', { class: 'lbl' }, '出貨幫手用自己的 Gmail 登入這個後台，會直接進出貨幫手頁（包貨、貼單）'),
+      h('a', { class: 'btn sm', href: SHIP_PAGE }, '看出貨幫手的畫面 ›')));
     if (!open.length) {
       body.appendChild(h('div', { class: 'card done-state' }, GB.drop('drop-big'), h('div', { class: 'big' }, q ? '找不到「' + q + '」' : '沒有要出貨的批次'),
         q ? null : h('p', { class: 'fine' }, '到 ③ 分批 建立出貨批次')));
@@ -552,11 +557,6 @@
     const cnt = (fn) => live.filter(fn).length;
     return { b, os, live, n, packed: cnt((o) => !!o.packedAt), waitExport: live.filter((o) => o.shipStatus === '未匯入'),
       withNo: cnt((o) => !!o.shipNo), labeled: cnt((o) => !!o.labeledAt), shipped: cnt((o) => o.shipStatus === '已出貨') };
-  }
-  const helperUrl = (b, t) => new URL(SHIP_PAGE + (b ? '?b=' + encodeURIComponent(b) + (t ? '&t=' + t : '') : ''), location.href).href;
-  async function copyHelper(b) {
-    const url = helperUrl(b);
-    try { await navigator.clipboard.writeText(url); toast('已複製出貨幫手頁連結，傳給出貨幫手就好'); } catch (e) { GB.tell(url); }
   }
 
   // 現在要做：一進 ④ 就知道下一步（先看團主自己要做的，再看是不是在等出貨幫手）
@@ -588,7 +588,7 @@
       h('div', { class: 'now-k' }, wait ? '現在' : '現在要做'),
       h('div', { class: 'now-t' }, title),
       h('div', { class: 'now-s' }, sub),
-      btn || h('button', { class: 'btn full', onclick: () => copyHelper(i.b) }, '複製這批的連結給出貨幫手'));
+      btn || h('a', { class: 'btn full', href: SHIP_PAGE + '?b=' + encodeURIComponent(i.b) }, '看出貨幫手的進度 ›'));
   }
 
   function batchCard(b, os) {
@@ -605,11 +605,17 @@
     const helper = SHIP_PAGE + '?b=' + encodeURIComponent(b);
     // [做完了嗎, 顏色, 圖示, 誰做, 標題, 說明, 按鈕]
     const canImport = !waitExport.length && withNo < n;
+    const exported = live.filter((o) => o.shipStatus === '已匯入好賣+' && !o.shipNo); // 匯出了、還沒拿到寄件編號：還能重下載、改回
     const steps = [
       [packed === n, 'st-pack', 'pack', '出貨幫手', '包貨', '包好 ' + packed + ' / ' + n + '・包裹上寫「序號 遮名 末3碼」，例：' + (live[0] ? seqLabel(live[0]) + ' ' + GB.maskName(live[0].name) + ' ' + String(live[0].phone || '').replace(/\D/g, '').slice(-3) : b + '-01 許○冠 557'),
         h('a', { class: 'btn sm st-line st-pack', href: helper }, '看包貨進度')],
-      [!waitExport.length, 'st-hm', 'up', '你', '匯出好賣+匯單檔', waitExport.length ? waitExport.length + ' 筆還沒匯出・可以和包貨同時做' : '已匯出・消費者不能再改門市',
-        waitExport.length ? h('button', { class: 'btn st sm', onclick: (e) => runExport(waitExport, e.currentTarget, b) }, '匯出') : null],
+      [!waitExport.length, 'st-hm', 'up', '你', '匯出好賣+匯單檔', waitExport.length ? waitExport.length + ' 筆還沒匯出・可以和包貨同時做'
+        : '已匯出・消費者不能再改門市' + (exported.length ? '。上傳失敗或檔案不見：可以再下載一次，或改回未匯出' : ''),
+        waitExport.length ? h('button', { class: 'btn st sm', onclick: (e) => runExport(waitExport, e.currentTarget, b) }, '匯出')
+          : exported.length ? h('div', { class: 'acts' },
+            hmBtn(),
+            h('button', { class: 'btn sm', onclick: (e) => redownload(exported, b, e.currentTarget) }, '再下載一次'),
+            h('button', { class: 'btn sm', onclick: () => unexport(exported, b) }, '改回未匯出')) : null],
       [withNo === n, 'st-hm', 'down', '你', '拿寄件編號，匯入系統', '有寄件編號 ' + withNo + ' / ' + n,
         canImport ? h('div', null,
           h('ol', { class: 'sub-steps', type: 'a' },
@@ -618,13 +624,17 @@
             h('li', null, '同一頁按「匯出」，下載 Excel'),
             h('li', null, '回來按下面的按鈕，選剛剛下載的檔')),
           h('div', { class: 'acts' },
+            hmBtn(),
+            videoBtn(S.settings.hmVideoNo, '看教學影片'),
             h('button', { class: 'btn st sm', onclick: pickImport }, '選好賣+訂單檔'),
             GB.MOCK ? h('button', { class: 'btn sm', onclick: simulateHaomai }, '試用：假裝已下載') : null)) : null],
       [labeled === n, 'st-label', 'label', '出貨幫手', '貼單', '貼好 ' + labeled + ' / ' + n, withNo ? h('a', { class: 'btn sm st-line st-label', href: helper + '&t=label' }, '看貼單進度') : null],
       [shipped === n, 'st-send', 'send', '出貨幫手', '交寄', shipped ? '已寄出 ' + shipped + ' / ' + n : '寄完按「這批已寄出」，消費者會看到「已出貨」',
-        shipped < n && withNo ? h('button', { class: 'btn st sm', onclick: () => shipBatch(b, live) }, '這批已寄出') : null],
+        shipped < n && withNo ? h('button', { class: 'btn st sm', onclick: () => shipBatch(b, live) }, '這批已寄出')
+          : shipped ? h('button', { class: 'btn sm', onclick: () => unship(b, live.filter((o) => o.shipStatus === '已出貨').map((o) => o.orderId)) }, '按錯了，改回未寄出') : null],
     ];
     const at = steps.findIndex((x) => !x[0]);
+    const showBtn = (d, i) => !d || i === 1 || i === 4; // 做完的步驟收起按鈕；匯出、交寄留著「改回」
     const nowSet = new Set([at]);
     if (at === 0 && !steps[1][0]) nowSet.add(1); // 包貨和匯出可以同時做
     const listBox = h('details', { class: 'more b-orders' }, h('summary', null, '這批的 ' + os.length + ' 筆'));
@@ -650,8 +660,8 @@
       h('ol', { class: 'bsteps' }, steps.map(([d, st, ic, who, t, sub, btn], i) => h('li', { class: st + (d ? ' done' : nowSet.has(i) ? ' now' : '') },
         h('span', { class: 'bdot', 'aria-hidden': 'true' }, d ? '✓' : GB.icon(ic)),
         h('div', { class: 'grow' }, h('b', null, (i + 1) + ' ' + t), h('span', { class: 'who' }, who), h('div', { class: 'fine' }, sub),
-          btn && !(d && i !== 4) && btn.tagName === 'DIV' ? btn : null),
-        d && i !== 4 ? null : btn && btn.tagName !== 'DIV' ? btn : null))),
+          btn && showBtn(d, i) && btn.tagName === 'DIV' ? btn : null),
+        btn && showBtn(d, i) && btn.tagName !== 'DIV' ? btn : null))),
       listBox,
       !shipped && !live.some((o) => o.shipStatus !== '未匯入') && allIds.length
         ? h('button', { class: 'btn ghost sm', style: 'margin-top:6px', onclick: async () => (await GB.ask('解散第 ' + b + ' 批？\n' + allIds.length + ' 筆回到 ③ 分批，序號會清掉。', '解散', true)) && unbatch(allIds, '第 ' + b + ' 批已解散') }, '解散這批') : null);
@@ -672,37 +682,71 @@
       render();
       const ids = res.rows.map((r) => toObj(r).orderId);
       toast('第 ' + b + ' 批 ' + res.count + ' 筆已出貨' + (res.skipped.length ? '；' + res.skipped.length + ' 筆沒改：' + res.skipped[0].reason : ''), !!res.skipped.length, {
-        label: '復原', fn: async () => {
-          try { const r2 = await GB.api('shipBatch', { batch: b, orderIds: ids, undo: true }); applyRows(r2.rows); render(); toast('已改回未寄出'); } catch (e) { toast(e.message, true); }
-        },
+        label: '復原', fn: () => unship(b, ids),
       });
     } catch (e) { toast(e.message, true); }
   }
+  async function unship(b, ids) {
+    if (!ids.length) return;
+    try { const r2 = await GB.api('shipBatch', { batch: b, orderIds: ids, undo: true }); applyRows(r2.rows); render(); toast('第 ' + b + ' 批改回未寄出'); } catch (e) { toast(e.message, true); }
+  }
 
   async function runExport(rows, btn, batch) {
-    if (!(await GB.ask('匯出第 ' + batch + ' 批 ' + rows.length + ' 筆的好賣+匯單檔？\n匯出後消費者就不能再改門市。\n下載後到好賣+「大量匯單」上傳。', '匯出'))) return;
+    if (!(await GB.ask('匯出第 ' + batch + ' 批 ' + rows.length + ' 筆的好賣+匯單檔？\n匯出後消費者就不能再改門市。', '匯出'))) return;
     btn.disabled = true;
     try {
       const X = await loadXlsx();
       const res = await GB.api('exportHaomai', { orderIds: rows.map((o) => o.orderId) });
       const done = res.rows.map(toObj);
       done.forEach((o) => { const i = S.byId.get(o.orderId); if (i !== undefined) S.rows[i] = o; });
-      if (done.length) downloadHaomai(X, done, res.settings || S.settings, batch);
+      const files = done.length ? downloadHaomai(X, done, res.settings || S.settings, batch) : [];
       render();
-      const undo = { label: '復原', fn: async () => {
-        await save(done.map((o) => change(get(o.orderId), { shipStatus: '未匯入' })));
-        render();
-        toast('已改回「未匯入」');
-      } };
-      if (res.skipped.length) {
-        toast('匯出 ' + done.length + ' 筆；' + res.skipped.length + ' 筆不能匯出：' + res.skipped.slice(0, 3).map((x) => x.orderId + ' ' + x.reason).join('、'), true, undo);
-      } else {
-        toast('已匯出 ' + done.length + ' 筆，請到好賣+上傳。上傳失敗可以按復原', false, undo);
-      }
+      if (res.skipped.length) toast(res.skipped.length + ' 筆不能匯出：' + res.skipped.slice(0, 3).map((x) => x.orderId + ' ' + x.reason).join('、'), true);
+      if (done.length) uploadGuide(files, done, batch);
     } catch (e) {
       toast(e.message, true);
       btn.disabled = false;
     }
+  }
+  // 已經匯出過的：重新產生一次檔案（不改任何狀態）
+  async function redownload(rows, batch, btn) {
+    btn.disabled = true;
+    try { uploadGuide(downloadHaomai(await loadXlsx(), rows, S.settings, batch), rows, batch); } catch (e) { toast(e.message, true); }
+    btn.disabled = false;
+  }
+  async function unexport(rows, batch) {
+    if (!(await GB.ask('第 ' + batch + ' 批 ' + rows.length + ' 筆改回「未匯出」？\n只有好賣+上傳失敗、或好賣+那邊已經取消這批時才要按。\n改回後消費者又可以改門市。', '改回未匯出', true))) return;
+    try {
+      await save(rows.map((o) => change(get(o.orderId), { shipStatus: '未匯入' })));
+      render();
+      toast('第 ' + batch + ' 批改回未匯出');
+    } catch (e) { toast(e.message, true); }
+  }
+
+  // 匯出後的下一步：檔案在哪、怎麼上傳到好賣+（一直留在畫面上，按「好」才關）
+  function uploadGuide(files, rows, batch) {
+    const close = () => bg.remove();
+    const names = files.map((f) => f.name);
+    const bg = h('div', { class: 'sheet-bg' },
+      h('div', { class: 'sheet st-hm up-guide', role: 'dialog', 'aria-label': '上傳到好賣+' },
+        h('div', { class: 'now-hero st-hm', style: 'margin-bottom:10px' }, GB.icon('up', 'play'),
+          h('div', { class: 'now-k' }, '下一步'),
+          h('div', { class: 'now-t' }, '把檔案上傳到好賣+'),
+          h('div', { class: 'now-s' }, '第 ' + batch + ' 批 ' + rows.length + ' 筆已匯出，消費者不能再改門市。')),
+        h('ol', { class: 'up-steps' },
+          h('li', null, '檔案已下載：', names.map((n) => h('b', { class: 'mono', style: 'display:block;overflow-wrap:anywhere' }, n)),
+            h('span', { class: 'fine' }, '手機在「檔案」App 的「下載項目」，電腦在「下載」資料夾')),
+          h('li', null, '按下面「打開好賣+」，登入後到', h('b', null, '「賣家訂單」→「大量匯單」')),
+          h('li', null, '選這個檔案上傳，看到訂單成立就好'),
+          h('li', null, '這批都包好後，再回來做卡片第 3 步「拿寄件編號」')),
+        h('div', { class: 'up-btns' },
+          hmBtn('st big full'),
+          videoBtn(S.settings.hmVideoUp, '看上傳教學影片'),
+          h('button', { class: 'btn full', onclick: () => { close(); redownload(rows, batch, { disabled: false }); } }, '沒下載到？再下載一次')),
+        GB.MOCK ? h('details', { class: 'more' }, h('summary', null, '試用版：看檔案內容（假資料）'), files.map((f) => hmTable(f.aoa))) : null,
+        h('p', { class: 'fine' }, '上傳失敗：卡片第 2 步可以「再下載一次」或「改回未匯出」。'),
+        h('button', { class: 'btn big full', style: 'margin-top:6px', onclick: close }, '好')));
+    document.body.appendChild(bg);
   }
 
   // 好賣+訂單檔：在批次卡片第 3 步按「選好賣+訂單檔」
@@ -783,6 +827,7 @@
     const stamp = day.replace(/\//g, '') + '_' + String(d.getHours()).padStart(2, '0') + String(d.getMinutes()).padStart(2, '0');
     const item = String((settings && settings.hmItem) || 21);
     const ship = String((settings && settings.hmShip) === 0 ? 0 : ((settings && settings.hmShip) || 39));
+    const files = [];
     for (let k = 0; k * 500 < rows.length; k++) {
       const part = rows.slice(k * 500, k * 500 + 500);
       const aoa = HM_HELP.map((t) => [t]).concat([HM_HEAD],
@@ -795,23 +840,17 @@
       X.utils.book_append_sheet(wb, ws, '大量匯單');
       const n = rows.length > 500 ? '_' + (k + 1) : '';
       const fname = '好賣+匯單_' + (batch ? '第' + batch + '批_' : '') + stamp + n + '.xls'; // 檔名帶批次，上傳前看得出是哪一批
-      try { X.writeFile(wb, fname, { bookType: 'biff8' }); } catch (e) { /* 試用版的網頁可能不讓下載，下面會顯示內容 */ }
-      if (GB.MOCK) previewHaomai(aoa.slice(HM_HELP.length), fname);
+      try { X.writeFile(wb, fname, { bookType: 'biff8' }); } catch (e) { /* 試用版的網頁可能不讓下載，引導視窗裡看得到內容 */ }
+      files.push({ name: fname, aoa: aoa.slice(HM_HELP.length) });
     }
+    return files;
   }
   // 試用版：有些網頁不讓下載，把匯單檔內容直接秀出來
-  function previewHaomai(aoa, name) {
-    const close = () => bg.remove();
-    const bg = h('div', { class: 'sheet-bg', onclick: (e) => { if (e.target === bg) close(); } },
-      h('div', { class: 'sheet', role: 'dialog', 'aria-label': '匯單檔內容' },
-        h('div', { class: 'row' }, h('h2', { class: 'grow' }, '匯單檔內容'), h('button', { class: 'btn icon', 'aria-label': '關閉', onclick: close }, '✕')),
-        h('p', { class: 'fine' }, '正式版會下載「' + name + '」，到好賣+「大量匯單」上傳。試用版如果沒下載，這裡是檔案內容（全部是假資料）：'),
-        h('div', { class: 'hm-prev' }, h('table', null,
-          h('thead', null, h('tr', null, aoa[0].map((t) => h('th', null, t)))),
-          h('tbody', null, aoa.slice(1, 51).map((r) => h('tr', null, r.map((v) => h('td', null, v)))))),
-        aoa.length > 51 ? h('p', { class: 'fine' }, '…還有 ' + (aoa.length - 51) + ' 筆') : null),
-        h('button', { class: 'btn go big full', style: 'margin-top:12px', onclick: close }, '好')));
-    document.body.appendChild(bg);
+  function hmTable(aoa) {
+    return h('div', null, h('div', { class: 'hm-prev' }, h('table', null,
+      h('thead', null, h('tr', null, aoa[0].map((t) => h('th', null, t)))),
+      h('tbody', null, aoa.slice(1, 51).map((r) => h('tr', null, r.map((v) => h('td', null, v))))))),
+    aoa.length > 51 ? h('p', { class: 'fine' }, '…還有 ' + (aoa.length - 51) + ' 筆') : null);
   }
   async function parseHaomai(X, file) {
     if (file.size > 10 * 1024 * 1024) throw new Error('檔案太大了（超過 10MB），請確認是好賣+匯出的訂單檔');

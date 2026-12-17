@@ -223,7 +223,10 @@
 
   // ============ 一批：包貨／貼單／交寄 ============
   function renderBatch(g) {
-    root.appendChild(h('button', { class: 'btn ghost sm', onclick: () => go('', '', true) }, '‹ 所有批次'));
+    root.appendChild(h('div', { class: 'row', style: 'margin-bottom:4px' },
+      h('button', { class: 'btn ghost sm', onclick: () => go('', '', true) }, '‹ 所有批次'),
+      h('span', { class: 'grow' }),
+      S.isAdmin ? h('a', { class: 'btn sm', href: ADMIN_URL }, '回團主後台') : null));
     root.appendChild(h('div', { class: 'sp-head' },
       h('div', { class: 'b-id big' }, g.b),
       h('div', { class: 'grow' }, h('h1', { class: 'sp-h1' }, pname(g.b.charAt(0))), h('div', { class: 'fine' }, '第 ' + g.b.slice(1) + ' 批・' + g.n + ' 個包裹'))));
@@ -256,6 +259,7 @@
     return h('div', { class: 'card sp-done ' + ST[nextK || k] },
       GB.doneMark(GB.once('dm-' + g.b + k)),
       h('div', { class: 'big' }, text),
+      h('p', { class: 'fine' }, '按錯了？把上面「只看還沒…」的勾拿掉，再按一次那個人的 ✓ 就能取消'),
       nextK ? h('button', { class: 'btn big full st cue' + GB.once('cue-' + g.b + nextK), onclick: () => go(g.b, nextK, false) }, '下一步：' + NAME[nextK] + ' ›') : null);
   }
 
