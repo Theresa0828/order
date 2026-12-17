@@ -425,7 +425,7 @@
   function viewStore() {
     const rows = pick(STAGE.store);
     if (rows.length) {
-      body.appendChild(h('div', { class: 'card soft-b' },
+      body.appendChild(h('div', { class: 'card soft-o' },
         h('div', { class: 'fine' }, '消費者到查詢頁自己填全家門市（店號＋店名），填好會自動移到 ③ 分批。'),
         h('button', { class: 'btn full', style: 'margin-top:8px', onclick: () => copyReminder(rows) }, '📋 複製提醒文字（' + rows.length + ' 筆），貼到群組')));
     }

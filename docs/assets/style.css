@@ -606,7 +606,7 @@ details.more[open] > summary { margin-bottom: 12px; }
 .sp-tip { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: var(--r); background: var(--sts); border: 2px solid var(--st); margin-bottom: 12px; }
 .sp-tip .ic { width: 40px; height: 40px; }
 .sp-tip b { font-size: 18px; display: block; line-height: 1.3; }
-.sp-tip span { font-size: 14px; color: var(--ink); }
+.sp-tip div > span { font-size: 14px; color: var(--ink); }
 
 /* 清單：一列一個包裹（282 清單列滑入填滿：按下後底色從左邊刷進來）*/
 .sp-list { display: grid; gap: 8px; }
@@ -619,7 +619,7 @@ details.more[open] > summary { margin-bottom: 12px; }
 .sp-li > * { position: relative; }
 .sp-li .seqb { font-family: ui-monospace, Consolas, monospace; font-weight: 900; font-size: 18px; color: #fff; background: var(--st); border-radius: 10px; padding: 6px 8px; }
 .sp-li .main { line-height: 1.3; }
-.sp-li .wr { font-size: 20px; font-weight: 900; font-family: ui-monospace, Consolas, "Noto Sans TC", monospace; letter-spacing: .5px; }
+.sp-li .wr { font-size: 20px; font-weight: 900; letter-spacing: .5px; }
 .sp-li .sub { font-size: 14px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 0 10px; }
 .sp-li .sub b { color: var(--ink); }
 .sp-li .twin { grid-column: 1 / -1; font-size: 13px; font-weight: 800; color: var(--red); }
@@ -682,3 +682,5 @@ details.more[open] > summary { margin-bottom: 12px; }
 .st-lock .ic { width: 18px; height: 18px; vertical-align: -3px; color: var(--red); }
 .helper-row .lbl { flex: 1 1 100%; }
 .bsteps > li { align-items: flex-start; } .bsteps > li > .bdot { margin-top: 2px; } .bsteps > li > .btn { align-self: center; }
+.stepper .ok .dot .ic { color: #fff; }
+.sp-li .main .seqb { display: inline-block; font-size: 15px; padding: 1px 6px; margin-bottom: 2px; vertical-align: 2px; }
