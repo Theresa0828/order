@@ -57,7 +57,7 @@
     const expected = amount + ADJUST;
     const last5 = rnd() < 0.95 ? pad(ri(100000), 5) : '';
     const x = rnd();
-    const payAmount = !last5 ? '' : x < 0.86 ? expected : amount + 5; // 少數人忘了扣 21
+    const payAmount = !last5 ? '' : x < 0.86 ? expected : x < 0.95 ? amount + 5 : expected - 50; // 少數人忘了扣 21、少數人少匯
     const payRaw = last5 && x > 0.7 && x < 0.86 ? '匯款金額填「' + amount + '+5-21=' + expected + '」' : '';
     const r = new Array(FIELDS.length).fill('');
     Object.assign(r, {
@@ -69,7 +69,7 @@
       [F.store]: p.unit ? '' : '全家' + ['中山', '信義', '板橋文化', '台中公益', '高雄民族'][ri(5)] + '店 ' + pad(ri(1000000), 6),
       [F.buyerNote]: rnd() < 0.12 ? '想跟朋友一起寄' : '',
       [F.payStatus]: last5 ? '待對帳' : '未匯款', [F.shipStatus]: '未匯入',
-      [F.amountCheck]: payAmount === '' ? '未填' : payAmount === expected ? '相符' : '不符（多 ' + (payAmount - expected) + '）',
+      [F.amountCheck]: payAmount === '' ? '未填' : payAmount === expected ? '相符' : '不符（' + (payAmount > expected ? '多 ' : '少 ') + Math.abs(payAmount - expected) + '）',
       [F.importedAt]: now(), [F.updatedAt]: now(), [F.updatedBy]: '自動更新', [F.version]: 1,
     });
     return r;
@@ -110,7 +110,7 @@
     set('A-0021', { rawEmail: 'jiaying.work@gmail.com', email: 'jiaying.work@gmail.com', name: '林佳穎', phone: '0957641327', payLast5: '97531', social: 'jiaying.lin' });
     // 沒有 Gmail 的消費者：用電話＋末五碼查
     set('E-0007', { rawEmail: 'mei.chen@yahoo.com.tw', email: 'mei.chen@yahoo.com.tw', name: '陳美玲', phone: '0912345678', payLast5: '11223', social: 'meimei_chen' });
-    set('B-0015', { payStatus: '金額有誤', noteCustomer: '多匯 100 元，出貨時退' });
+    set('B-0015', { payStatus: '金額有誤', noteCustomer: '多匯 100 元，出貨時退', noteInternal: '已私訊確認，退款記得備註訂單編號' });
     set('E-0004', { changed: '是' });
     // 取消、退款的訂單（後台「🚫 已取消」看得到）
     set('D-0020', { payStatus: '已取消', noteCustomer: '買家私訊說不要了' });

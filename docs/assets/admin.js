@@ -12,7 +12,8 @@
   const S = {
     fields: [], rows: [], byId: new Map(), products: [], pay: [], ship: [], user: '',
     lastSync: null, lastReport: null,
-    product: '', view: 'pay', q: { pay: '', store: '', batch: '', ship: '', all: '', todo: '', closed: '' }, limit: PAGE,
+    product: '', view: 'pay', q: { pay: '', store: '', batch: '', ship: '', all: '', todo: '', closed: '', filter: '' }, limit: PAGE,
+    filter: 'note',
   };
   const EDIT_KEYS = ['payStatus', 'shipStatus', 'noteCustomer', 'noteInternal', 'email', 'changed', 'haomaiNo', 'storeCode', 'storeName', 'shipNo'];
 
@@ -197,6 +198,7 @@
   // ============ 畫面 ============
   let body; // 會隨操作更新的區塊（搜尋框以外）
   let doneBox = null; // ① 對帳的「✓ 已對好帳」，放在「找人」上方，搜尋時一起更新
+  let filterBar = null; // 🔎 篩選的條件按鈕（有寫備註／多匯／少匯），放在搜尋框上方，搜尋時數字一起更新
 
   function render() {
     clear(root);
@@ -229,9 +231,12 @@
     const closedN = all.filter(closed).length;
     root.appendChild(h('div', { class: 'findall' },
       h('button', { class: 'btn' + (S.view === 'all' ? ' on' : ''), onclick: () => go('all') }, '👤 找人・看他的全部訂單'),
+      h('button', { class: 'btn filter-btn' + (S.view === 'filter' ? ' on' : ''), onclick: () => go('filter') }, '🔎 備註・多匯・少匯'),
       h('button', { class: 'btn closed-btn' + (S.view === 'closed' ? ' on' : ''), onclick: () => go('closed') }, '🚫 已取消（' + closedN + '）')));
 
     const view = S.view;
+    filterBar = view === 'filter' ? h('div', { class: 'prod-tabs filter-tabs', role: 'tablist', 'aria-label': '篩選條件' }) : null;
+    if (filterBar) root.appendChild(filterBar);
     if (view !== 'todo') root.appendChild(searchBox(view));
     body = h('div');
     root.appendChild(body);
@@ -241,7 +246,7 @@
   function go(view) { S.view = view; S.limit = PAGE; render(); window.scrollTo(0, 0); }
 
   function searchBox(view) {
-    const ph = { pay: '輸入後五碼或脆／LINE 帳號', store: '姓名、電話或脆帳號', batch: '姓名、電話、店號或店名', ship: '姓名、序號、好賣+訂單編號或寄件編號', all: '姓名、電話、後五碼、脆帳號或 Email', closed: '姓名、電話、後五碼或脆帳號' }[view];
+    const ph = { pay: '輸入後五碼或脆／LINE 帳號', store: '姓名、電話或脆帳號', batch: '姓名、電話、店號或店名', ship: '姓名、序號、好賣+訂單編號或寄件編號', all: '姓名、電話、後五碼、脆帳號或 Email', filter: '姓名、後五碼、電話或備註裡的字', closed: '姓名、電話、後五碼或脆帳號' }[view];
     const input = h('input', {
       type: 'search', placeholder: ph, value: S.q[view], 'aria-label': '搜尋',
       inputmode: 'search', autocomplete: 'off',
@@ -254,7 +259,7 @@
   function matches(o, q) {
     q = q.trim().toLowerCase();
     if (!q) return true;
-    return [o.payLast5, o.name, o.phone, o.email, o.rawEmail, o.orderId, o.social, o.store, o.haomaiNo, o.storeCode, o.storeName, o.shipNo, seqLabel(o)].join(' ').toLowerCase().includes(q);
+    return [o.payLast5, o.name, o.phone, o.email, o.rawEmail, o.orderId, o.social, o.store, o.haomaiNo, o.storeCode, o.storeName, o.shipNo, seqLabel(o), S.view === 'filter' ? o.noteInternal + ' ' + o.noteCustomer : ''].join(' ').toLowerCase().includes(q);
   }
 
   function renderBody() {
@@ -271,7 +276,7 @@
     PID = personIds();
     SAME = new Map();
     S.rows.forEach((o) => { if (!closed(o)) { const k = PID.get(o.orderId) + '|' + o.product; SAME.set(k, (SAME.get(k) || 0) + 1); } });
-    ({ pay: viewPay, store: viewStore, batch: viewBatch, ship: viewShip, all: viewAll, todo: viewTodo, closed: viewClosed })[S.view]();
+    ({ pay: viewPay, store: viewStore, batch: viewBatch, ship: viewShip, all: viewAll, todo: viewTodo, closed: viewClosed, filter: viewFilter })[S.view]();
   }
 
   // ---------- 同一個人 ----------
@@ -331,8 +336,9 @@
       h('div', { class: 'info' }, hl(info.filter(Boolean).join('・'), q)),
       flags.length ? h('div', { class: 'flags' }, flags) : null,
       payView && o.payRaw ? h('div', { class: 'fine raw' }, o.payRaw) : null,
-      o.buyerNote && opt.key === 'last5' ? h('div', { class: 'fine raw' }, '💬 ' + o.buyerNote) : null,
-      o.noteCustomer && opt.showNote ? h('div', { class: 'note' }, o.noteCustomer) : null,
+      o.buyerNote && opt.key === 'last5' && !opt.hideBuyerNote ? h('div', { class: 'fine raw' }, '💬 ' + o.buyerNote) : null,
+      o.noteInternal && opt.showInternal ? h('div', { class: 'note internal' }, h('b', null, '🔒 自己的備註：'), o.noteInternal) : null,
+      o.noteCustomer && opt.showNote ? h('div', { class: 'note' }, opt.showInternal ? h('b', null, '💬 給消費者的話：') : null, o.noteCustomer) : null,
       opt.showStore && o.storeCode ? h('div', { class: 'fine' }, '📍 ' + storeLabel(o)) : null,
       h('div', { class: 'acts' },
         (opt.actions || []).map(([label, cls, fn]) => h('button', { class: 'btn ' + cls, onclick: fn }, label)),
@@ -395,6 +401,53 @@
           ['已退款', 'sm', () => act(o, { payStatus: '已退款' }, (o.name || o.orderId) + ' 標成已退款')]]
         : [['改回已取消', 'sm', () => act(o, { payStatus: '已取消' }, (o.name || o.orderId) + ' 改回已取消')]],
     }), q ? '找不到「' + q + '」' : '沒有取消的訂單');
+  }
+
+  // ---------- 🔎 篩選：有寫備註（團主寫的：自己的備註、給消費者的話）／系統試算多匯／系統試算少匯 ----------
+  // 系統試算＝消費者在表單填的匯款金額 − 應匯金額（後端存在「金額比對」：「不符（多 16）」「不符（少 50）」）
+  function payDiff(o) {
+    const m = String(o.amountCheck || '').match(/不符（(多|少)\s*(\d+)）/);
+    if (m) return (m[1] === '多' ? 1 : -1) * Number(m[2]);
+    if (o.amountCheck) return 0; // 相符、未填、無應付金額
+    const pay = Number(o.payAmount);
+    const exp = Number(o.expected !== '' && o.expected !== undefined ? o.expected : o.amount);
+    return o.payAmount === '' || o.payAmount === undefined || !isFinite(pay) || !isFinite(exp) ? 0 : pay - exp;
+  }
+  const FILTERS = [
+    { k: 'note', t: '有寫備註', fn: (o) => !!(String(o.noteInternal || '').trim() || String(o.noteCustomer || '').trim()), empty: '沒有寫了備註的訂單（自己的備註、給消費者的話）' },
+    { k: 'over', t: '多匯', fn: (o) => payDiff(o) > 0, empty: '沒有多匯的訂單' },
+    { k: 'under', t: '少匯', fn: (o) => payDiff(o) < 0, empty: '沒有少匯的訂單' },
+  ];
+  function viewFilter() {
+    const f = FILTERS.find((x) => x.k === S.filter) || FILTERS[0];
+    if (filterBar) {
+      clear(filterBar);
+      FILTERS.forEach((x) => filterBar.appendChild(h('button', {
+        class: x.k === f.k ? 'on' : '', role: 'tab', 'aria-selected': x.k === f.k ? 'true' : 'false',
+        onclick: () => { S.filter = x.k; S.limit = PAGE; renderBody(); },
+      }, x.t + '（' + pick(x.fn).length + '）')));
+    }
+    const rows = pick(f.fn);
+    const q = S.q.filter.trim();
+    if (rows.length) {
+      const sum = rows.reduce((t, o) => t + Math.abs(payDiff(o)), 0);
+      body.appendChild(h('div', { class: 'count-line' }, rows.length + ' 筆' + (f.k === 'note' ? '' : '・合計' + (f.k === 'over' ? '多匯 ' : '少匯 ') + money(sum)) + '（不含已取消）'));
+      if (f.k !== 'note') body.appendChild(h('p', { class: 'fine pad' }, '用消費者在表單填的匯款金額和系統算的應匯金額比對；他填錯數字也會出現在這裡，請以銀行入帳為準。'));
+    }
+    list(rows, (o) => {
+      const d = payDiff(o);
+      const [st, sc] = stageText(o);
+      const flags = [h('span', { class: 'pill ' + sc }, st)];
+      if (d) flags.push(h('span', { class: 'pill ' + (d > 0 ? 'o' : 'red') }, (d > 0 ? '多匯 ' : '少匯 ') + money(Math.abs(d))));
+      return {
+        key: 'last5', flags, showNote: true, showInternal: true, hideBuyerNote: true,
+        actions: o.payStatus === '待對帳' ? [
+          ['✓ 對到了', 'go', () => act(o, { payStatus: '下單成功' }, (o.name || o.orderId) + ' 下單成功')],
+          ['金額不對', 'sm', () => act(o, { payStatus: '金額有誤' }, (o.name || o.orderId) + ' 移到「要處理」')],
+        ] : [],
+      };
+    }, q ? '找不到「' + q + '」' : f.empty);
+    if (rows.length && !GB.DEMO_USER) body.appendChild(h('button', { class: 'btn ghost showmore', onclick: () => exportCsv(rows) }, '⬇ 下載 Excel（' + rows.length + ' 筆）'));
   }
 
   // ---------- ① 對帳 ----------
@@ -1179,7 +1232,7 @@
   // ============ 匯出 ============
   function exportCsv(rows) {
     const cols = [['orderId', '編號'], ['productName', '產品'], ['name', '姓名'], ['phone', '電話'], ['email', 'Email'], ['variant', '款式'], ['qty', '數量'],
-      ['amount', '金額'], ['expected', '應匯'], ['payAmount', '他填匯款'], ['payLast5', '後五碼'], ['social', '脆／LINE'], ['notify', '通知方式'], ['store', '表單上寫的門市'], ['storeCode', '全家店號'], ['storeName', '全家店名'], ['buyerNote', '消費者備註'], ['payStatus', '對帳'], ['shipStatus', '出貨'], ['haomaiNo', '好賣+訂單編號'], ['shipNo', '寄件編號'], ['noteCustomer', '給消費者的話'], ['noteInternal', '自己的備註']];
+      ['amount', '金額'], ['expected', '應匯'], ['payAmount', '他填匯款'], ['amountCheck', '金額比對'], ['payLast5', '後五碼'], ['social', '脆／LINE'], ['notify', '通知方式'], ['store', '表單上寫的門市'], ['storeCode', '全家店號'], ['storeName', '全家店名'], ['buyerNote', '消費者備註'], ['payStatus', '對帳'], ['shipStatus', '出貨'], ['haomaiNo', '好賣+訂單編號'], ['shipNo', '寄件編號'], ['noteCustomer', '給消費者的話'], ['noteInternal', '自己的備註']];
     const cell = (v) => {
       let s = String(v === undefined || v === null ? '' : v);
       if (/^[=+\-@]/.test(s)) s = "'" + s; // 防止 Excel 公式注入

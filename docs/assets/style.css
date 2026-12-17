@@ -198,8 +198,11 @@ a { color: var(--drop2); }
 .step.on { background: var(--o-soft); box-shadow: inset 0 0 0 2px var(--ink), var(--shadow); }
 .step.zero .c { color: #CFC6BA; }
 
-.findall { display: flex; gap: 8px; margin-bottom: 14px; }
-.findall .btn { flex: 1; }
+.findall { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.findall .btn { flex: 1 1 auto; }
+.findall .filter-btn { order: 3; flex-basis: 100%; } /* 手機：找人、已取消同一列，篩選在下一列 */
+@media (min-width: 640px) { .findall .btn { flex: 1 1 0; } .findall .filter-btn { order: 0; } }
+.filter-tabs button { flex: 1 0 auto; }
 .findall .btn.on { background: var(--ink); color: var(--cream); }
 
 .search {
@@ -224,6 +227,7 @@ a { color: var(--drop2); }
 .oc .flags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .oc mark { background: var(--b); border-radius: 4px; padding: 0 2px; }
 .oc .note { margin-top: 8px; }
+.note.internal { border-left-color: var(--ink); background: #F3EFE9; }
 
 details.more { margin: 6px 0 14px; }
 details.more > summary {
