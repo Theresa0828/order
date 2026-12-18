@@ -131,10 +131,36 @@
     const c = v.match(/([單一二兩三四五六七八九十])\s*[個條入件組]/);
     return c ? CN[c[1]] : 1;
   }
+  // 有些表單多一題「產品名稱」，款式變成「飄帶迷你款吊飾・一組10條」。整團都是同一個名稱時它不算款式：
+  // 有人漏填、或選到表單留著的「選項 2」，內容還是一樣，要在同一堆。名稱有兩種以上（M／L）就完全不動。
+  const FORM_NAME = {}; // 團 → 整團共用的產品名稱
+  const BLANK_OPT = /^(選項|option)\s*\d+$/i;
+  function learnNames(code, list) { // list：整團所有訂單的 [款式, 筆數]
+    const names = new Map();
+    let total = 0; let odd = false;
+    list.forEach(([v, n]) => {
+      const p = String(v || '').trim().split('・');
+      total += n;
+      if (p.length > 2 || /[：:]/.test(v)) odd = true; // 「M：2・L：1」這種是每款各填數量
+      if (p.length === 2 && !BLANK_OPT.test(p[0])) names.set(p[0], (names.get(p[0]) || 0) + n);
+    });
+    const [name, n] = names.size === 1 ? names.entries().next().value : ['', 0];
+    const ok = !odd && total >= 5 && n >= total * 0.8 && name.length >= 4 && !/\d|[單一二兩三四五六七八九十]\s*[個條入件組張]/.test(name);
+    if (ok) FORM_NAME[code] = name; else delete FORM_NAME[code];
+  }
+  function styleOf(x) {
+    const v = String(x.variant || '').trim();
+    const p = v.split('・');
+    const name = FORM_NAME[x.product];
+    return name && p.length === 2 && (p[0] === name || BLANK_OPT.test(p[0])) ? p[1] : v;
+  }
+  const countStyles = (xs) => { const m = new Map(); xs.forEach((x) => { const v = String(x.variant || '').trim(); m.set(v, (m.get(v) || 0) + 1); }); return Array.from(m); };
   const pile = {
-    key: (x) => String(x.variant || '').trim() + '|' + qtyOf(x),
-    name: (x) => [String(x.variant || '').trim(), '×' + qtyOf(x)].filter(Boolean).join(' '),
-    size: (x) => perUnit(x.variant) * qtyOf(x), // 這一包總共幾條／幾個
+    learn: learnNames,
+    learnAll(orders) { new Set(orders.map((o) => o.product)).forEach((c) => learnNames(c, countStyles(orders.filter((o) => o.product === c)))); },
+    key: (x) => styleOf(x) + '|' + qtyOf(x),
+    name: (x) => [styleOf(x), '×' + qtyOf(x)].filter(Boolean).join(' '),
+    size: (x) => perUnit(styleOf(x)) * qtyOf(x), // 這一包總共幾條／幾個
     // 條數多的排前面；一樣多的，同一堆排在一起
     cmp: (a, b) => pile.size(b) - pile.size(a) || pile.key(a).localeCompare(pile.key(b)),
     group(xs) {

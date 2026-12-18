@@ -1338,7 +1338,20 @@ function apiShipList_(email) {
     if (!r[F.orderId] || !String(r[F.batch] || '')) return false;
     return r[F.shipStatus] !== '已出貨' || String(r[F.updatedAt]) >= since;
   }).map(shipItem_);
-  return { ok: true, user: email, isAdmin: isAdmin_(email), items: items, products: readSourcesSafe_() };
+  // 整團（不只已分批的）有哪些款式、各幾筆：分堆時用來判斷哪些字只是產品名稱
+  var styles = {};
+  t.rows.forEach(function (r) {
+    if (!r[F.orderId]) return;
+    var m = styles[r[F.product]] = styles[r[F.product]] || {};
+    var v = String(r[F.variant] || '').trim();
+    m[v] = (m[v] || 0) + 1;
+  });
+  var products = readSourcesSafe_().map(function (p) {
+    var m = styles[p.code] || {};
+    p.variants = Object.keys(m).map(function (v) { return [v, m[v]]; });
+    return p;
+  });
+  return { ok: true, user: email, isAdmin: isAdmin_(email), items: items, products: products };
 }
 
 function readSourcesSafe_() {

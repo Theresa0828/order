@@ -956,6 +956,9 @@ test('出貨幫手：只能用出貨幫手頁，看不到 Email、完整電話�
   const list = call(helper, 'shipList');
   assert.ok(list.ok, JSON.stringify(list));
   assert.strictEqual(list.isAdmin, false);
+  // 整團有哪些款式（包含還沒分批的），分堆要用
+  const cs = list.products.find((p) => p.code === 'C').variants;
+  assert.strictEqual(cs.reduce((n, x) => n + x[1], 0), orders().filter((r) => r[F.product] === 'C').length);
   const it = list.items.find((x) => x.orderId === ids[0]);
   assert.deepStrictEqual(Object.keys(it).sort(), ['batch', 'cancelled', 'haomaiNo', 'hmStore', 'labeled', 'last3', 'name', 'orderId', 'packed', 'product', 'productName',
     'qty', 'seq', 'shipNo', 'shipStatus', 'storeCode', 'storeName', 'updatedAt', 'variant'].sort(), '只有包貨、貼單要用的欄位');

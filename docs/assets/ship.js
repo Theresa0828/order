@@ -87,6 +87,8 @@
       const res = await GB.api('shipList');
       S.items = res.items;
       S.products = res.products || [];
+      // 這裡只看得到已分批的訂單，整團有哪些款式由後端給（舊版後端沒有就照原字分堆）
+      S.products.forEach((p) => { if (p.variants) GB.pile.learn(p.code, p.variants); });
       S.isAdmin = !!res.isAdmin;
     } catch (e) {
       if (e.code === 'FORBIDDEN') return showNoAccess();

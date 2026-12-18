@@ -108,6 +108,7 @@
     S.rows = res.rows.map(toObj);
     setMsgs(res.messages || []);
     reindex();
+    GB.pile.learnAll(S.rows); // 用整團的訂單判斷哪些字只是產品名稱
     topBtns(true);
     render();
     verifyStores();

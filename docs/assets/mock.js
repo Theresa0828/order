@@ -3,7 +3,7 @@
   'use strict';
   if (window.APP_CONFIG && window.APP_CONFIG.API_URL) return;
 
-  const KEY = 'gb_mock_v16';
+  const KEY = 'gb_mock_v17';
   const ADMINS = ['admin@demo.tw'];
   const HELPERS = ['helper@demo.tw']; // 出貨幫手：只能用出貨幫手頁
   const BATCH_MAX = 50;
@@ -20,7 +20,7 @@
   // 和真實表單一樣：選項文字帶價格，應匯 = 訂購金額 +5（包材）-21（開賣場）
   const ADJUST = -16;
   const PRODUCTS = [
-    { code: 'A', name: '刺青吊飾', opts: [['一組10條', 450], ['一組20條', 900], ['一組30條', 1350]] },
+    { code: 'A', name: '刺青吊飾', formName: '刺青吊飾迷你款', opts: [['一組10條', 450], ['一組20條', 900], ['一組30條', 1350]] },
     { code: 'B', name: '最短的捷徑就是繞遠路吊飾', opts: [['單個', 220], ['三個', 600]] },
     { code: 'C', name: '最短的捷徑就是繞遠路手環', opts: [['S', 350], ['M', 350], ['L', 380]] },
     { code: 'D', name: '虎爺紅色春聯', unit: 150 }, // 真實表單：填組數，1組5張 $150，沒有門市題
@@ -65,7 +65,7 @@
       [F.orderId]: p.code + '-' + pad(i + 1, 4), [F.product]: p.code, [F.productName]: p.name, [F.sourceRow]: i + 2,
       [F.formTime]: '2026-12-' + pad(Math.min(1 + Math.floor(i / 4), 14), 2) + ' ' + pad(9 + ri(12), 2) + ':' + pad(ri(60), 2) + ':00',
       [F.rawEmail]: email, [F.email]: email, [F.name]: name, [F.phone]: '09' + pad(ri(100000000), 8),
-      [F.variant]: opt, [F.qty]: n, [F.amount]: amount, [F.payLast5]: last5, [F.payAmount]: payAmount, [F.expected]: expected, [F.payRaw]: payRaw,
+      [F.variant]: p.formName ? p.formName + '・' + opt : opt, [F.qty]: n, [F.amount]: amount, [F.payLast5]: last5, [F.payAmount]: payAmount, [F.expected]: expected, [F.payRaw]: payRaw,
       [F.social]: ['mei', 'yu', 'chen', 'lin', 'hsu', 'tsai'][ri(6)] + '_' + pad(ri(1000), 3), [F.notify]: rnd() < 0.75 ? 'Threads' : 'LINE',
       [F.store]: p.unit ? '' : '全家' + ['中山', '信義', '板橋文化', '台中公益', '高雄民族'][ri(5)] + '店 ' + pad(ri(1000000), 6),
       [F.buyerNote]: rnd() < 0.12 ? '想跟朋友一起寄' : '',
@@ -101,9 +101,16 @@
       r[F.payStatus] = '下單成功';
       if (i % 2) { fillStore(r, i); a1++; Object.assign(r, { [F.batch]: 'A1', [F.seq]: a1, [F.packedAt]: a1 <= 3 ? now() : '' }); }
     });
+    // A 團等分批的 8 筆：A-0024 表單漏填產品名稱、A-0026 選到「選項 2」，內容一樣是一組10條，要和別人同一堆
+    for (let i = 22; i <= 29; i++) {
+      const ten = i < 28;
+      const r = set('A-00' + i, { payStatus: '下單成功', payLast5: String(40000 + i), variant: (i === 24 ? '' : i === 26 ? '選項 2・' : '刺青吊飾迷你款・') + (ten ? '一組10條' : '一組20條'),
+        qty: 1, amount: ten ? 450 : 900, expected: ten ? 434 : 884, payAmount: ten ? 434 : 884, payRaw: '', amountCheck: '相符' });
+      fillStore(r, i);
+    }
     // 示範消費者 demo.buyer@gmail.com：四筆在不同階段
     const demo = { rawEmail: 'demo.buyer@gmail.com', email: 'demo.buyer@gmail.com', name: '林佳穎', phone: '0957641327', social: 'jiaying.lin' };
-    set('A-0020', Object.assign({}, demo, { payLast5: '24680', payStatus: '待對帳', payAmount: 434, variant: '一組10條', amount: 450, expected: 434, amountCheck: '相符' }));
+    set('A-0020', Object.assign({}, demo, { payLast5: '24680', payStatus: '待對帳', payAmount: 434, variant: '刺青吊飾迷你款・一組10條', amount: 450, expected: 434, amountCheck: '相符' }));
     set('B-0006', Object.assign({}, demo, { payLast5: '24680', payStatus: '下單成功', store: '全家六張黎店 022130' }));
     set('C-0012', Object.assign({}, demo, { payLast5: '24680', payStatus: '下單成功', store: '全家六張黎店 022130', storeCode: '', storeName: '', storeAt: '' }));
     set('D-0009', Object.assign({}, demo, { payLast5: '13579', payStatus: '金額有誤', noteCustomer: '少匯 50 元，補匯後在記事本留言告訴我，謝謝！' }));
@@ -117,7 +124,7 @@
     set('D-0020', { payStatus: '已取消', noteCustomer: '買家私訊說不要了' });
     set('B-0031', { payStatus: '已退款', noteCustomer: '缺貨，已全額退款' });
     // 和「匯出測試版.xlsx」對得上的三筆：已匯出、等匯入好賣+訂單檔回填編號（E-0015 店名故意填不一樣，示範「門市對不上」）
-    set('A-0012', { payLast5: '30120', payStatus: '下單成功', variant: '一組20條', qty: 1, amount: 900, expected: 884, payAmount: 884, amountCheck: '相符', storeCode: '022130', storeName: '六張黎店', storeAt: now() });
+    set('A-0012', { payLast5: '30120', payStatus: '下單成功', variant: '刺青吊飾迷你款・一組20條', qty: 1, amount: 900, expected: 884, payAmount: 884, amountCheck: '相符', storeCode: '022130', storeName: '六張黎店', storeAt: now() });
     // E-0015 店名填錯（022132 其實是八德新市店）
     // 已經填了但填錯的門市（示範後台自動檢查）：店號打錯一碼變成別間、沒有這個店號、店號和店名都打錯一點
     set('B-0006', { storeCode: '022131', storeName: '六張黎店', storeAt: now() });
@@ -297,7 +304,11 @@
   const bump = (r, who) => { r[F.version]++; r[F.updatedAt] = now(); r[F.updatedBy] = who; };
   function staffApi(db, req, email, isAdmin) {
     if (req.action === 'shipList') {
-      return { ok: true, user: email, isAdmin, items: db.rows.filter((r) => String(r[F.batch] || '')).map(shipItem), products: PRODUCTS.map((p) => ({ code: p.code, name: p.name })) };
+      return { ok: true, user: email, isAdmin, items: db.rows.filter((r) => String(r[F.batch] || '')).map(shipItem), products: PRODUCTS.map((p) => {
+        const m = {};
+        db.rows.forEach((r) => { if (r[F.product] === p.code) { const v = String(r[F.variant] || '').trim(); m[v] = (m[v] || 0) + 1; } });
+        return { code: p.code, name: p.name, variants: Object.entries(m) };
+      }) };
     }
     if (req.action === 'shipMark') {
       if (req.what !== 'packed' && req.what !== 'labeled') return err('BAD_REQUEST', '未知的操作');
