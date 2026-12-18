@@ -14,6 +14,7 @@
     lastSync: null, lastReport: null,
     product: '', view: 'pay', q: { pay: '', store: '', batch: '', ship: '', all: '', todo: '', closed: '', filter: '' }, limit: PAGE,
     filter: 'note',
+    from: '', to: '', // 下單日期範圍（YYYY-MM-DD，空白＝不限），① 對帳和 🔎 篩選共用
     bpick: {}, // 建批次：每一團選的分法（'max'＝條數最多的先，或某一堆）
   };
   const EDIT_KEYS = ['payStatus', 'shipStatus', 'noteCustomer', 'noteInternal', 'email', 'changed', 'haomaiNo', 'storeCode', 'storeName', 'shipNo'];
@@ -201,6 +202,8 @@
   let doneBox = null; // ① 對帳的「✓ 已對好帳」，放在「找人」上方，搜尋時一起更新
   let filterBar = null; // 🔎 篩選的條件按鈕（有寫備註／多匯／少匯），放在搜尋框上方，搜尋時數字一起更新
 
+  let dateUI = null; // 📅 下單日期（每天的按鈕＋從／到），① 對帳和 🔎 篩選才有
+
   function render() {
     clear(root);
     const all = mine();
@@ -238,6 +241,8 @@
     const view = S.view;
     filterBar = view === 'filter' ? h('div', { class: 'prod-tabs filter-tabs', role: 'tablist', 'aria-label': '篩選條件' }) : null;
     if (filterBar) root.appendChild(filterBar);
+    dateUI = view === 'pay' || view === 'filter' ? dateBox() : null;
+    if (dateUI) root.appendChild(dateUI.el);
     if (view !== 'todo') root.appendChild(searchBox(view));
     body = h('div');
     root.appendChild(body);
@@ -326,6 +331,7 @@
       ? [who, what]
       : opt.key === 'seq' ? [String(o.phone || '').replace(/\D/g, '').slice(-3) ? '末 3 碼 ' + String(o.phone).replace(/\D/g, '').slice(-3) : '', what]
       : [o.social ? '@' + o.social : o.phone, what, opt.key === 'name+5' && o.payLast5 ? '後五碼 ' + o.payLast5 : '', o.haomaiNo ? '好賣+訂單 ' + o.haomaiNo : '', o.shipNo ? '寄件編號 ' + o.shipNo : ''];
+    if (dateUI && timeText(o)) info.push('下單 ' + timeText(o));
     const payView = opt.key === 'last5' && o.expected !== '' && o.expected !== undefined;
     const flags = (opt.flags || []).slice();
     if (payView && String(o.amountCheck).indexOf('不符') === 0) flags.push(h('span', { class: 'pill red' }, '他填 ' + money(o.payAmount)));
@@ -380,9 +386,70 @@
   }
 
   const byTime = (a, b) => String(a.formTime).localeCompare(String(b.formTime));
-  function pick(fn) {
+  function pick(fn, anyDate) {
     const q = S.q[S.view];
-    return mine().filter((o) => !closed(o) && fn(o) && matches(o, q)).sort(byTime);
+    return mine().filter((o) => !closed(o) && fn(o) && matches(o, q) && (anyDate || !dateUI || inDates(o))).sort(byTime);
+  }
+
+  // ---------- 📅 依下單日期篩選 ----------
+  const dayOf = (o) => (String(o.formTime || '').match(/^\d{4}-\d{2}-\d{2}/) || [''])[0];
+  const dayText = (d) => Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10));
+  const timeText = (o) => (dayOf(o) ? dayText(dayOf(o)) + ' ' + String(o.formTime).slice(11, 16) : '');
+  // 從、到填反了也照樣找得到
+  const dateRange = () => (S.from && S.to && S.from > S.to ? [S.to, S.from] : [S.from, S.to]);
+  function inDates(o) {
+    const [a, b] = dateRange();
+    if (!a && !b) return true;
+    const d = dayOf(o);
+    return !!d && (!a || d >= a) && (!b || d <= b);
+  }
+  function rangeText() {
+    const [a, b] = dateRange();
+    if (!a && !b) return '';
+    return a === b ? dayText(a) : (a ? dayText(a) : '最早') + '～' + (b ? dayText(b) : '最新');
+  }
+  function setDates(from, to) { S.from = from; S.to = to; S.limit = PAGE; renderBody(); }
+  function dateBox() {
+    const input = (key, label) => h('input', {
+      type: 'date', value: S[key], 'aria-label': label,
+      onchange: (e) => setDates(key === 'from' ? e.target.value : S.from, key === 'to' ? e.target.value : S.to),
+    });
+    const ui = { days: h('div', { class: 'prod-tabs day-tabs', role: 'group', 'aria-label': '選一天' }), from: input('from', '下單日期從'), to: input('to', '下單日期到') };
+    ui.el = h('div', { class: 'datebox' },
+      h('div', { class: 'date-t' }, '📅 下單日期'),
+      ui.days,
+      h('div', { class: 'date-range' }, h('label', null, '從', ui.from), h('label', null, '到', ui.to)));
+    return ui;
+  }
+  /** 每天一顆按鈕，數字是那天還有幾筆；fn＝目前這頁列出來的訂單 */
+  function refreshDates(fn) {
+    if (!dateUI) return;
+    const rows = pick(fn, true);
+    const days = new Map();
+    rows.forEach((o) => { const d = dayOf(o); if (d) days.set(d, (days.get(d) || 0) + 1); });
+    const one = S.from && S.from === S.to ? S.from : '';
+    if (one && !days.has(one)) days.set(one, 0); // 那天對完了，按鈕還留著
+    const left = dateUI.days.scrollLeft;
+    clear(dateUI.days);
+    const btn = (on, text, go) => dateUI.days.appendChild(h('button', { type: 'button', class: on ? 'on' : '', 'aria-pressed': on ? 'true' : 'false', onclick: go }, text));
+    btn(!S.from && !S.to, '全部（' + rows.length + '）', () => setDates('', ''));
+    Array.from(days.keys()).sort().forEach((d) => btn(d === one, dayText(d) + '（' + days.get(d) + '）', () => setDates(d, d)));
+    dateUI.days.scrollLeft = left;
+    // 對完一筆整頁會重畫：選到的那天捲回看得到的地方
+    const on = dateUI.days.querySelector('.on');
+    if (on) {
+      const box = dateUI.days.getBoundingClientRect();
+      const r = on.getBoundingClientRect();
+      if (r.left < box.left || r.right > box.right) dateUI.days.scrollLeft += r.left - box.left - (box.width - r.width) / 2;
+    }
+    if (dateUI.from.value !== S.from) dateUI.from.value = S.from;
+    if (dateUI.to.value !== S.to) dateUI.to.value = S.to;
+  }
+  /** 選了日期時找不到：告訴團主其他日期有沒有，免得以為沒這筆 */
+  function emptyInDates(fn, q, doneMsg) {
+    const other = pick(fn, true).length;
+    return [q ? rangeText() + ' 找不到「' + q + '」' : doneMsg,
+      other ? h('div', { style: 'margin-top:12px' }, h('button', { class: 'btn', type: 'button', onclick: () => setDates('', '') }, '其他日期有 ' + other + ' 筆，看全部日期')) : null];
   }
 
   // ---------- 已取消／已退款 ----------
@@ -430,9 +497,10 @@
     }
     const rows = pick(f.fn);
     const q = S.q.filter.trim();
+    refreshDates(f.fn);
     if (rows.length) {
       const sum = rows.reduce((t, o) => t + Math.abs(payDiff(o)), 0);
-      body.appendChild(h('div', { class: 'count-line' }, rows.length + ' 筆' + (f.k === 'note' ? '' : '・合計' + (f.k === 'over' ? '多匯 ' : '少匯 ') + money(sum)) + '（不含已取消）'));
+      body.appendChild(h('div', { class: 'count-line' }, (rangeText() ? rangeText() + ' 下單：' : '') + rows.length + ' 筆' + (f.k === 'note' ? '' : '・合計' + (f.k === 'over' ? '多匯 ' : '少匯 ') + money(sum)) + '（不含已取消）'));
       if (f.k !== 'note') body.appendChild(h('p', { class: 'fine pad' }, '用消費者在表單填的匯款金額和系統算的應匯金額比對；他填錯數字也會出現在這裡，請以銀行入帳為準。'));
     }
     list(rows, (o) => {
@@ -447,25 +515,33 @@
           ['金額不對', 'sm', () => act(o, { payStatus: '金額有誤' }, (o.name || o.orderId) + ' 移到「要處理」')],
         ] : [],
       };
-    }, q ? '找不到「' + q + '」' : f.empty);
+    }, rangeText() ? emptyInDates(f.fn, q, rangeText() + ' ' + f.empty) : q ? '找不到「' + q + '」' : f.empty);
     if (rows.length && !GB.DEMO_USER) body.appendChild(h('button', { class: 'btn ghost showmore', onclick: () => exportCsv(rows) }, '⬇ 下載 Excel（' + rows.length + ' 筆）'));
   }
 
   // ---------- ① 對帳 ----------
   function viewPay() {
     const q = S.q.pay.trim();
-    const rows = pick((o) => o.payStatus === '待對帳');
+    const isWait = (o) => o.payStatus === '待對帳';
+    const rows = pick(isWait);
+    refreshDates(isWait);
     if (q) rows.sort((a, b) => (b.payLast5 === q) - (a.payLast5 === q));
     // 已經對好帳的人：最近對的排前面；搜尋時一起找，不會「消失」
     const done = pick((o) => o.payStatus === '下單成功')
       .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+    if (rangeText()) {
+      const sum = (os) => money(os.reduce((t, o) => t + (Number(o.expected !== '' && o.expected !== undefined ? o.expected : o.amount) || 0), 0));
+      body.appendChild(h('div', { class: 'count-line' }, rangeText() + ' 下單：待對帳 ' + rows.length + ' 筆（應匯 ' + sum(rows) + '）・已對好 ' + done.length + ' 筆（' + sum(done) + '）'));
+    }
     list(rows, (o) => ({
       key: 'last5',
       actions: [
         ['✓ 對到了', 'go big', () => act(o, { payStatus: '下單成功' }, (o.name || o.orderId) + ' 下單成功')],
         ['金額不對', 'sm', () => act(o, { payStatus: '金額有誤' }, (o.name || o.orderId) + ' 移到「要處理」')],
       ],
-    }), q ? (done.length ? '「' + q + '」已經對好帳了，在上面「✓ 已對好帳」' : '找不到「' + q + '」') : '全部對完了！');
+    }), q && done.length ? '「' + q + '」已經對好帳了，在上面「✓ 已對好帳」'
+      : rangeText() ? emptyInDates((o) => isWait(o) || (!!q && ok(o)), q, rangeText() + ' 沒有待對帳的訂單')
+        : q ? '找不到「' + q + '」' : '全部對完了！');
     more('沒填後五碼', pick((o) => o.payStatus === '未匯款'), (o) => ({
       key: 'name+5', actions: [['✓ 對到了', 'go', () => act(o, { payStatus: '下單成功' }, (o.name || o.orderId) + ' 下單成功')]],
     }));
