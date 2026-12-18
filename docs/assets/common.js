@@ -92,6 +92,7 @@
     send: '<g class="i-drive"><path d="M2 6.5h11v9.5H2z"/><path d="M13 9.5h4l4 4v2.5h-8z"/><circle cx="6" cy="18" r="2"/><circle cx="17" cy="18" r="2"/></g>',
     up: '<path class="i-arrow" d="M12 15V4M7.5 8.5 12 4l4.5 4.5"/><path d="M4 14v6h16v-6"/>',
     down: '<path class="i-arrow" d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M4 14v6h16v-6"/>',
+    image: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.6"/><path d="M3.5 17.5 9 13l3.5 3 3-2.5 5 4"/>',
     lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path class="i-shackle" d="M8.5 11V7.5a3.5 3.5 0 0 1 7 0V11"/>',
   };
   function icon(name, cls) {
@@ -204,6 +205,126 @@
     wrap.appendChild(t);
     // 有「復原」的留久一點；不見了也沒關係：卡片和清單上都找得到改回的按鈕
     setTimeout(() => t.remove(), action ? 12000 : isError ? 6000 : 2500);
+  }
+
+  // ---------- 訂單問題：處理狀態、圖片 ----------
+  /** 一筆訂單的對話處理到哪。他留言＝待回覆（處理完、封存了也會跳回來）；團主回覆＝處理中；其他由團主標示 */
+  function msgState(list) {
+    let s = '';
+    list.forEach((m) => {
+      if (m.r === '消費者') s = '待回覆';
+      else if (m.r === '狀態') s = m.x;
+      else if (m.r === '已處理') s = '處理完'; // 舊版的「不用回覆」
+      else if (m.r === '團主' && (!s || s === '待回覆')) s = '處理中';
+    });
+    return s;
+  }
+
+  const IMG_MAX = 240000; // 和 Code.gs 的 IMG_MAX_B64 一致
+  /** 把照片縮小成 JPEG（長邊 1400），轉帳截圖的字還看得清楚；重新畫過，照片裡的拍攝地點也會去掉 */
+  function shrinkImage(file) {
+    return new Promise((resolve, reject) => {
+      const bad = () => reject(new Error('這張圖片打不開，請改用螢幕截圖'));
+      if (!file || (file.type && !/^image\//.test(file.type))) { reject(new Error('請選圖片檔')); return; }
+      if (file.size > 25 * 1024 * 1024) { reject(new Error('圖片太大了，請改用螢幕截圖')); return; }
+      const rd = new FileReader();
+      rd.onerror = bad;
+      rd.onload = () => {
+        const im = new Image();
+        im.onerror = bad;
+        im.onload = () => {
+          const w0 = im.naturalWidth;
+          const h0 = im.naturalHeight;
+          if (!w0 || !h0) { bad(); return; }
+          for (const [side, q] of [[1400, 0.8], [1400, 0.65], [1200, 0.6], [1000, 0.55], [800, 0.5], [600, 0.45]]) {
+            const k = Math.min(1, side / Math.max(w0, h0));
+            const c = document.createElement('canvas');
+            c.width = Math.max(1, Math.round(w0 * k));
+            c.height = Math.max(1, Math.round(h0 * k));
+            const g = c.getContext('2d');
+            g.fillStyle = '#fff';
+            g.fillRect(0, 0, c.width, c.height);
+            g.drawImage(im, 0, 0, c.width, c.height);
+            const url = c.toDataURL('image/jpeg', q);
+            if (url.indexOf('data:image/jpeg') === 0 && url.length - url.indexOf(',') - 1 <= IMG_MAX) { resolve(url); return; }
+          }
+          bad();
+        };
+        im.src = rd.result;
+      };
+      rd.readAsDataURL(file);
+    });
+  }
+
+  /** 附圖片的按鈕＋預覽。box.value＝縮好的圖片（沒有＝''）；onChange 在選好或拿掉時呼叫 */
+  function imagePicker(value, onChange) {
+    const input = h('input', { type: 'file', accept: 'image/*', class: 'hidden', 'aria-hidden': 'true', tabindex: '-1' });
+    const btn = h('button', { class: 'btn sm img-btn', type: 'button', onclick: () => input.click() }, icon('image'), '附圖片');
+    const prev = h('div', { class: 'img-prev' });
+    const box = h('div', { class: 'img-pick' }, prev, btn, input);
+    box.busy = false;
+    const show = () => {
+      clear(prev);
+      btn.classList.toggle('hidden', !!box.value);
+      if (box.value) {
+        prev.append(h('img', { src: box.value, alt: '要送出的圖片', onclick: () => viewImage(box.value) }),
+          h('button', { class: 'btn sm', type: 'button', onclick: () => set('') }, '拿掉圖片'));
+      }
+    };
+    const set = (v) => { box.value = v; show(); if (onChange) onChange(v); };
+    input.addEventListener('change', async () => {
+      const f = input.files[0];
+      if (!f) return;
+      box.busy = true;
+      btn.disabled = true;
+      try { set(await shrinkImage(f)); } catch (e) { toast(e.message, true); }
+      input.value = '';
+      box.busy = false;
+      btn.disabled = false;
+    });
+    box.value = value || '';
+    show();
+    return box;
+  }
+
+  // 圖片要看到時才向後端拿；拿過的留在記憶體，不存在手機裡
+  const imgCache = new Map();
+  /** 對話裡的圖片。id＝圖片編號；load＝向後端拿的函式 */
+  function chatImage(id, load) {
+    const el = h('button', { class: 'chat-img', type: 'button', 'aria-label': '看大圖' });
+    const done = (url) => { clear(el).appendChild(h('img', { src: url, alt: '附上的圖片' })); el.onclick = () => viewImage(url); };
+    if (typeof imgCache.get(id) === 'string') { done(imgCache.get(id)); return el; }
+    const start = () => {
+      clear(el).append(h('span', { class: 'spinner' }), '圖片載入中');
+      el.onclick = null;
+      if (!imgCache.has(id)) {
+        imgCache.set(id, load(id).then((r) => {
+          if (!/^data:image\/jpeg;base64,/.test(r.image)) throw new Error('圖片格式不正確');
+          imgCache.set(id, r.image);
+          return r.image;
+        }).catch((e) => { imgCache.delete(id); throw e; }));
+      }
+      Promise.resolve(imgCache.get(id)).then(done).catch(() => {
+        clear(el).append('圖片沒有載入，點一下再試');
+        el.onclick = start;
+      });
+    };
+    if (!window.IntersectionObserver) { start(); return el; }
+    el.append('圖片');
+    const io = new IntersectionObserver((es) => { if (es.some((x) => x.isIntersecting)) { io.disconnect(); start(); } });
+    io.observe(el);
+    return el;
+  }
+  function viewImage(url) {
+    const back = document.activeElement;
+    const close = () => { bg.remove(); document.removeEventListener('keydown', key); if (back && back.focus) back.focus(); };
+    const key = (e) => { if (e.key === 'Escape') close(); };
+    const bg = h('div', { class: 'img-view', role: 'dialog', 'aria-label': '圖片', onclick: (e) => { if (e.target.tagName !== 'IMG') close(); } },
+      h('button', { class: 'btn', type: 'button' }, '✕ 關閉'), h('div', { class: 'img-scroll' }, h('img', { src: url, alt: '附上的圖片' })));
+    bg.querySelector('img').addEventListener('click', (e) => e.target.classList.toggle('big'));
+    document.addEventListener('keydown', key);
+    document.body.appendChild(bg);
+    bg.querySelector('button').focus();
   }
 
   function money(n) {
@@ -339,7 +460,7 @@
   }
 
   function resetDemo() {
-    ls.del('gb_mock_v13');
+    ls.del(window.MockAPI.KEY);
     try { sessionStorage.clear(); } catch (e) { /* ignore */ }
     if (DEMO_USER) ss.set(TOKEN_KEY, 'mock:' + DEMO_USER);
     location.reload();
@@ -355,5 +476,5 @@
       h('button', { onclick: () => { GB.resetDemo(); } }, '重設')));
   }
 
-  window.GB = { CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, icon, once, doneMark, maskName, pile, ls, ss, resetDemo, handleInAppBrowser, renderSignIn, getToken, signOut, api, mockBanner, decodeJwt };
+  window.GB = { CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, handleInAppBrowser, renderSignIn, getToken, signOut, api, mockBanner, decodeJwt };
 })();

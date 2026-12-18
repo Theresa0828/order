@@ -154,7 +154,7 @@ test('無效、偽造、過期、別的網站的憑證都會被拒絕', () => {
 });
 
 test('非管理員不能使用任何後台功能', () => {
-  ['adminList', 'sync', 'update', 'log', 'setHaomai', 'previewAs', 'reply'].forEach((a) => {
+  ['adminList', 'sync', 'update', 'log', 'setHaomai', 'previewAs', 'reply', 'msgStatus', 'messages'].forEach((a) => {
     assert.strictEqual(call('hacker@gmail.com', a, { changes: [] }).error, 'FORBIDDEN', a);
   });
 });
@@ -1073,6 +1073,88 @@ test('訂單問題：每筆訂單每小時最多 5 則；電話＋末五碼也�
   assert.strictEqual(post({ action: 'ask', phone: '0912000111', last5: '02468', orderId: other, text: 'x' }).error, 'FORBIDDEN');
 });
 
+// 假圖片：真的 JPEG 檔頭＋指定長度（4 的倍數）
+const jpg = (len = 400, ch = 'A') => 'data:image/jpeg;base64,/9j/' + ch.repeat(len - 4);
+
+test('訂單問題附圖片：可以只傳圖片；團主和本人看得到，別人看不到', () => {
+  const id = 'A-0003';
+  E.cache.clear();
+  const big = jpg(200000, '+'); // 跨好幾格，而且切開後有 + 開頭的（會被試算表當公式）
+  const r = call(owner, 'ask', { orderId: id, text: '', image: big });
+  assert.ok(r.ok, JSON.stringify(r));
+  const m = r.msgs[r.msgs.length - 1];
+  assert.strictEqual(m.x, '');
+  assert.match(m.img, /^[0-9a-f-]{36}$/);
+  // 存在另一份試算表，不在總表
+  const book = E.files[E.props.get('IMG_SS_ID')];
+  assert.ok(book && book !== E.master);
+  assert.ok(!JSON.stringify(E.master.getSheetByName('訂單問題').data).includes('/9j/'));
+  assert.ok(!book.getSheetByName('圖片').data.flat().some((v) => v && v.__formula));
+  // 本人、團主拿回來一模一樣；陌生人不行
+  assert.strictEqual(call(owner, 'getImage', { id: m.img }).image, big);
+  assert.strictEqual(call('someone.else@gmail.com', 'getImage', { id: m.img }).error, 'FORBIDDEN');
+  assert.strictEqual(post({ action: 'getImage', phone: '0912000111', last5: '02468', id: m.img }).error, 'FORBIDDEN', '別人的電話查不到這張');
+  assert.strictEqual(post({ action: 'getImage', id: m.img }).error, 'BAD_REQUEST', '沒有身分不能看');
+  ['', '../x', '00000000-0000-0000-0000-000000000000'].forEach((x) => assert.strictEqual(call(owner, 'getImage', { id: x }).error, 'NOT_FOUND'));
+  // 團主列表看得到圖片編號；團主也可以回圖片
+  assert.ok(call(owner, 'messages').messages.some((x) => x.id === id && x.img === m.img));
+  const rr = call(owner, 'reply', { orderId: id, text: '這樣嗎？', image: jpg(800, 'B') });
+  assert.strictEqual(call(owner, 'getImage', { id: rr.messages[rr.messages.length - 1].img }).image, jpg(800, 'B'));
+  assert.strictEqual(E.files[E.props.get('IMG_SS_ID')], book, '只建立一份');
+});
+
+test('訂單問題附圖片：不是圖片、太大的不收，而且什麼都不寫', () => {
+  const id = 'A-0003';
+  E.cache.clear();
+  const n = call(owner, 'messages').messages.length;
+  ['data:text/html;base64,PHNjcmlwdD4=', 'data:image/svg+xml;base64,PHN2Zz4=', 'data:image/jpeg;base64,PHNjcmlwdD4=', 'https://x.example/a.jpg', jpg(400) + '"><img', jpg(240004), { a: 1 }].forEach((image) => {
+    assert.strictEqual(call(owner, 'ask', { orderId: id, text: 'hi', image }).error, 'BAD_REQUEST', String(image).slice(0, 40));
+    assert.strictEqual(call(owner, 'reply', { orderId: id, text: 'hi', image }).error, 'BAD_REQUEST');
+  });
+  assert.ok(call(owner, 'ask', { orderId: id, text: '剛好上限', image: jpg(240000) }).ok);
+  assert.strictEqual(call('someone.else@gmail.com', 'ask', { orderId: id, text: 'hi', image: jpg() }).error, 'FORBIDDEN');
+  assert.strictEqual(call(owner, 'messages').messages.length, n + 1);
+});
+
+test('訂單問題附圖片：沒有 Gmail 的人用電話＋末五碼也能傳、能看；每筆訂單最多 10 張', () => {
+  const id = orders().find((r) => r[F.phone] === '0912000111')[F.orderId];
+  const me = { phone: '0912000111', last5: '02468' };
+  let img = '';
+  for (let k = 0; k < 10; k++) {
+    E.cache.clear();
+    const r = post(Object.assign({ action: 'ask', orderId: id, image: jpg(400 + k * 4) }, me));
+    assert.ok(r.ok, JSON.stringify(r));
+    img = r.msgs[r.msgs.length - 1].img;
+  }
+  E.cache.clear();
+  assert.strictEqual(post(Object.assign({ action: 'ask', orderId: id, image: jpg() }, me)).error, 'LIMIT');
+  assert.ok(post(Object.assign({ action: 'ask', orderId: id, text: '只寫字還可以' }, me)).ok);
+  assert.strictEqual(post(Object.assign({ action: 'getImage', id: img }, me)).image, jpg(436));
+  assert.strictEqual(post({ action: 'getImage', id: img, phone: '0912000111', last5: '99999' }).error, 'NOT_FOUND');
+});
+
+test('訊息處理狀態：團主標示、可以改回；消費者看不到；舊的工作表自動補「圖片」標題', () => {
+  const id = 'A-0003';
+  const sh = E.master.getSheetByName('訂單問題');
+  sh.getRange(1, 6).setValue('');
+  const rows = sh.getLastRow();
+  const r = call(owner, 'msgStatus', { orderId: id, status: '處理完' });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.strictEqual(sh.getRange(1, 6).getValues()[0][0], '圖片');
+  assert.strictEqual(sh.getLastRow(), rows + 1, '只加一列，原本的留言不動');
+  assert.deepStrictEqual([r.messages.slice(-1)[0].r, r.messages.slice(-1)[0].x], ['狀態', '處理完']);
+  ['處理中', '封存', '待回覆'].forEach((s) => assert.ok(call(owner, 'msgStatus', { orderId: id, status: s }).ok, s));
+  assert.strictEqual(call(owner, 'msgStatus', { orderId: id, status: '亂寫' }).error, 'BAD_REQUEST');
+  assert.strictEqual(call(owner, 'msgStatus', { orderId: 'E-0499', status: '封存' }).error, 'NOT_FOUND', '沒有訊息的訂單');
+  const both = call(owner, 'reply', { orderId: id, text: '已處理好', status: '處理完' }).messages.slice(-2);
+  assert.deepStrictEqual(both.map((m) => [m.r, m.x]), [['團主', '已處理好'], ['狀態', '處理完']]);
+  assert.strictEqual(call(owner, 'reply', { orderId: id, text: 'x', status: '亂寫' }).error, 'BAD_REQUEST');
+  E.cache.clear();
+  const mine = call(owner, 'myOrders').orders.find((o) => o.orderId === id).msgs;
+  assert.strictEqual(mine[mine.length - 1].x, '已處理好');
+  assert.ok(!mine.some((m) => ['處理完', '封存'].includes(m.x)), '狀態不給消費者看');
+});
+
 test('沒有 Gmail 的人用電話＋末五碼填門市；末五碼錯或不是自己的訂單都不行', () => {
   const row = orders().find((r) => r[F.phone] === '0912000111');
   const id = row[F.orderId];
@@ -1221,7 +1303,7 @@ test('權限表：消費者／團主／出貨幫手 每個操作能不能用（�
   const sh = E.master.getSheetByName('管理員');
   sh.appendRow([helper, '幫手', '是', '出貨幫手']);
   E.cache.clear();
-  const ADMIN_ONLY = ['sync', 'update', 'log', 'exportHaomai', 'importHaomai', 'makeBatch', 'unbatch', 'previewAs', 'reply'];
+  const ADMIN_ONLY = ['sync', 'update', 'log', 'exportHaomai', 'importHaomai', 'makeBatch', 'unbatch', 'previewAs', 'reply', 'msgStatus', 'messages'];
   const SHIP = ['shipList', 'shipMark', 'shipBatch'];
   const denied = (who, a) => ['FORBIDDEN', 'HELPER'].includes(call(who, a, { changes: [], orderIds: [], items: [] }).error);
   // 消費者（不在管理員名單）：後台、出貨幫手頁都不行

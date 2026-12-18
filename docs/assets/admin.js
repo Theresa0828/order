@@ -12,9 +12,10 @@
   const S = {
     fields: [], rows: [], byId: new Map(), products: [], pay: [], ship: [], user: '',
     lastSync: null, lastReport: null,
-    product: '', view: 'pay', q: { pay: '', store: '', batch: '', ship: '', all: '', todo: '', closed: '', filter: '' }, limit: PAGE,
+    product: '', view: 'pay', q: { pay: '', store: '', batch: '', ship: '', all: '', todo: '', closed: '', filter: '', msg: '' }, limit: PAGE,
     filter: 'note',
     from: '', to: '', // 下單日期範圍（YYYY-MM-DD，空白＝不限），① 對帳和 🔎 篩選共用
+    msgTab: '', thread: '', // 💬 訊息：目前的分頁、打開的對話（訂單編號）
     bpick: {}, // 建批次：每一團選的分法（'max'＝條數最多的先，或某一堆）
   };
   const EDIT_KEYS = ['payStatus', 'shipStatus', 'noteCustomer', 'noteInternal', 'email', 'changed', 'haomaiNo', 'storeCode', 'storeName', 'shipNo'];
@@ -296,12 +297,35 @@
         onclick: () => { S.product = p.code; S.limit = PAGE; render(); },
       }, p.name))));
 
+    const inbox = S.view === 'msg';
+    $('.wrap').classList.toggle('inbox-on', inbox);
+    if (inbox) { // 訊息是獨立的畫面：不放步驟和找人，空間留給對話
+      doneBox = null; filterBar = null; dateUI = null;
+      ibTabs = h('div', { class: 'prod-tabs ctabs', role: 'tablist', 'aria-label': '處理狀態' });
+      root.appendChild(h('div', { class: 'ib-head' },
+        h('button', { class: 'btn', onclick: () => go('pay') }, '‹ 回訂單'),
+        h('h2', null, '💬 訊息'), ibTabs,
+        h('button', { class: 'btn sm', onclick: () => loadMsgs(true) }, '⟳ 更新訊息')));
+      root.appendChild(searchBox('msg'));
+      body = h('div');
+      root.appendChild(body);
+      renderBody();
+      return;
+    }
     const blocked = syncProblems();
-    const todoN = count(STAGE.todo) + blocked.length + questions().length;
+    const todoN = count(STAGE.todo) + blocked.length;
     if (todoN) {
       root.appendChild(h('button', { class: 'alert', onclick: () => go('todo') },
         h('span', null, '⚠ ' + todoN + ' 筆要處理'), '›'));
     }
+
+    const nw = threads('待回覆').length;
+    const nd = threads('處理中').length;
+    root.appendChild(h('button', { class: 'msg-entry' + (nw ? ' new' : ''), onclick: () => openInbox() },
+      h('b', null, '💬 訊息'),
+      h('span', { class: 'grow' }, nw || nd
+        ? [nw ? h('span', { class: 'pill red' }, '待回覆 ' + nw) : null, nd ? h('span', { class: 'pill o' }, '處理中 ' + nd) : null]
+        : h('span', { class: 'fine' }, '沒有待處理的訊息')), '›'));
 
     const tile = (view, n, t, c, st) => h('button', {
       class: 'step' + (st ? ' st ' + st : '') + (S.view === view ? ' on' : '') + (c ? '' : ' zero'), onclick: () => go(view),
@@ -333,7 +357,7 @@
   function go(view) { S.view = view; S.limit = PAGE; render(); window.scrollTo(0, 0); }
 
   function searchBox(view) {
-    const ph = { pay: '輸入後五碼或脆／LINE 帳號', store: '姓名、電話或脆帳號', batch: '姓名、電話、店號或店名', ship: '姓名、序號、好賣+訂單編號或寄件編號', all: '姓名、電話、後五碼、脆帳號或 Email', filter: '姓名、後五碼、電話或備註裡的字', closed: '姓名、電話、後五碼或脆帳號' }[view];
+    const ph = { pay: '輸入後五碼或脆／LINE 帳號', store: '姓名、電話或脆帳號', batch: '姓名、電話、店號或店名', ship: '姓名、序號、好賣+訂單編號或寄件編號', all: '姓名、電話、後五碼、脆帳號或 Email', filter: '姓名、後五碼、電話或備註裡的字', closed: '姓名、電話、後五碼或脆帳號', msg: '姓名、訂單編號或訊息' }[view];
     const input = h('input', {
       type: 'search', placeholder: ph, value: S.q[view], 'aria-label': '搜尋',
       inputmode: 'search', autocomplete: 'off',
@@ -363,7 +387,7 @@
     PID = personIds();
     SAME = new Map();
     S.rows.forEach((o) => { if (!closed(o)) { const k = PID.get(o.orderId) + '|' + o.product; SAME.set(k, (SAME.get(k) || 0) + 1); } });
-    ({ pay: viewPay, store: viewStore, batch: viewBatch, ship: viewShip, all: viewAll, todo: viewTodo, closed: viewClosed, filter: viewFilter })[S.view]();
+    ({ pay: viewPay, store: viewStore, batch: viewBatch, ship: viewShip, all: viewAll, todo: viewTodo, closed: viewClosed, filter: viewFilter, msg: viewMsg })[S.view]();
   }
 
   // ---------- 同一個人 ----------
@@ -416,7 +440,8 @@
     const payView = opt.key === 'last5' && o.expected !== '' && o.expected !== undefined;
     const flags = (opt.flags || []).slice();
     if (payView && String(o.amountCheck).indexOf('不符') === 0) flags.push(h('span', { class: 'pill red' }, '他填 ' + money(o.payAmount)));
-    if (waiting(o)) flags.push(h('button', { class: 'pill b same', type: 'button', onclick: () => openDetail(o.orderId) }, '💬 等你回覆 ›'));
+    const ms = stateOf(o);
+    if (ms === '待回覆' || ms === '處理中') flags.push(h('button', { class: 'pill same' + (ms === '待回覆' ? ' b' : ''), type: 'button', onclick: () => openInbox(o.orderId) }, '💬 ' + (ms === '待回覆' ? '等你回覆' : '訊息處理中') + ' ›'));
     const same = sameCount(o);
     if (same > 1) flags.push(h('button', { class: 'pill o same', type: 'button', onclick: () => showPerson(o) }, '同團共 ' + same + ' 筆 ›'));
     return h('div', { class: 'card oc' + (opt.dim ? ' dim' : '') },
@@ -1185,60 +1210,190 @@
     return rep.filter((r) => !r.ok && (!S.product || r.product === S.product));
   }
 
-  // ---------- 訂單問題：消費者在系統內留言，團主在這裡回覆 ----------
+  // ---------- 💬 訊息：消費者在「訂單問題聯絡」留的話，一筆訂單一個對話，標示處理到哪 ----------
   let MSG = new Map();
+  let msgAt = 0; // 上次拿訊息的時間
+  let ibTabs = null;
   function setMsgs(list) {
     MSG = new Map();
     list.forEach((m) => { if (!MSG.has(m.id)) MSG.set(m.id, []); MSG.get(m.id).push(m); });
+    msgAt = Date.now();
   }
   const msgsOf = (id) => MSG.get(id) || [];
-  const waiting = (o) => { const ms = msgsOf(o.orderId); return ms.length > 0 && ms[ms.length - 1].r === '消費者'; };
-  const lastAt = (o) => { const ms = msgsOf(o.orderId); return ms.length ? ms[ms.length - 1].t : ''; };
-  const questions = () => mine().filter(waiting).sort((a, b) => String(lastAt(a)).localeCompare(String(lastAt(b))));
+  const stateOf = (o) => GB.msgState(msgsOf(o.orderId));
+  const talk = (o) => msgsOf(o.orderId).filter((m) => m.r === '消費者' || m.r === '團主');
+  const lastTalk = (o) => { const ms = talk(o); return ms[ms.length - 1] || null; };
+  const MSG_TABS = [['待回覆', 'red'], ['處理中', 'o'], ['處理完', 'green'], ['封存', 'gray']];
+  const msgPill = (s) => h('span', { class: 'pill ' + (MSG_TABS.find((t) => t[0] === s) || ['', 'gray'])[1] }, s);
+  // 新的在上面；tab 空白＝全部（不含封存）
+  const threads = (tab) => mine().filter((o) => lastTalk(o) && (tab ? stateOf(o) === tab : stateOf(o) !== '封存'))
+    .sort((a, b) => String(lastTalk(b).t).localeCompare(String(lastTalk(a).t)));
+  const narrow = () => window.matchMedia('(max-width: 759px)').matches;
+  const loadImage = (id) => GB.api('getImage', { id });
+
+  function openInbox(id) {
+    S.thread = id || '';
+    S.q.msg = '';
+    S.msgTab = id ? stateOf(get(id)) : ['待回覆', '處理中'].find((t) => threads(t).length) || '';
+    go('msg');
+    loadMsgs();
+  }
+
+  // 打開訊息時、之後每分鐘自動拿新訊息；正在打字不會被打斷（只換清單和對話，不動輸入框）
+  async function loadMsgs(byHand) {
+    if (!byHand && Date.now() - msgAt < 15000) return;
+    const snap = () => JSON.stringify(Array.from(MSG.values()));
+    try {
+      const before = snap();
+      setMsgs((await GB.api('messages')).messages);
+      if (S.view === 'msg' && before !== snap()) refreshInbox();
+      if (byHand) toast('已是最新訊息');
+    } catch (e) { if (byHand) toast(e.message, true); }
+  }
+  setInterval(() => { if (S.view === 'msg' && GB.getToken() && document.visibilityState === 'visible') loadMsgs(); }, 60000);
 
   function chat(o) {
-    return h('div', { class: 'chat' }, msgsOf(o.orderId).map((m) => (m.r === '已處理'
-      ? h('div', { class: 'fine done-t' }, '✓ 標成不用回覆・' + String(m.t).slice(5, 16))
+    return h('div', { class: 'chat' }, msgsOf(o.orderId).map((m) => (m.r === '已處理' || m.r === '狀態'
+      ? h('div', { class: 'fine done-t' }, (m.r === '狀態' ? '標成「' + m.x + '」' : '標成不用回覆') + '・' + String(m.t).slice(5, 16))
       : h('div', { class: 'bubble ' + (m.r === '團主' ? 'mine' : 'theirs') },
         h('div', { class: 'who-t' }, (m.r === '團主' ? '團主' : '消費者') + '・' + String(m.t).slice(5, 16)),
-        h('div', { class: 'tx' }, m.x)))));
+        m.img ? GB.chatImage(m.img, loadImage) : null,
+        m.x ? h('div', { class: 'tx' }, m.x) : null))));
   }
 
-  function replyBox(o, onDone) {
-    const ta = h('textarea', { rows: 2, maxlength: 500, placeholder: '回覆他…', 'aria-label': '回覆內容' });
-    const send = async (done) => {
-      const text = ta.value.trim();
-      if (!done && !text) { toast('請寫下回覆內容', true); ta.focus(); return; }
-      try {
-        const res = await GB.api('reply', done ? { orderId: o.orderId, done: true } : { orderId: o.orderId, text });
-        MSG.set(o.orderId, res.messages);
-        render();
-        if (onDone) onDone();
-        toast(done ? '已標成不用回覆' : '已回覆，他查訂單時會看到');
-      } catch (e) { toast(e.message, true); }
+  // 改狀態（可復原）
+  async function setState(o, status, after) {
+    const old = stateOf(o);
+    if (old === status) return;
+    const send = async (x) => { MSG.set(o.orderId, (await GB.api('msgStatus', { orderId: o.orderId, status: x })).messages); };
+    const undo = async () => {
+      try { await send(old); render(); toast('已改回「' + old + '」'); } catch (e) { toast(e.message, true); }
     };
-    return h('div', { class: 'reply' }, ta,
-      h('div', { class: 'acts' },
-        h('button', { class: 'btn go big', type: 'button', onclick: () => send(false) }, '送出回覆'),
-        waiting(o) ? h('button', { class: 'btn sm', type: 'button', onclick: () => send(true) }, '不用回覆') : null));
+    try {
+      await send(status);
+      if (after) after();
+      render();
+      toast((o.name || o.orderId) + ' 標成「' + status + '」', false, { label: '復原', fn: undo });
+    } catch (e) { toast(e.message, true); }
+  }
+  function stateBtns(o, after) {
+    const cur = stateOf(o);
+    return h('div', { class: 'ib-state', role: 'group', 'aria-label': '處理狀態' }, ['處理中', '處理完', '封存'].map((x) => h('button', {
+      class: cur === x ? 'on' : '', type: 'button', 'aria-pressed': String(cur === x), onclick: () => setState(o, x, () => { if (x !== '處理中') after(); }),
+    }, x)));
   }
 
-  function questionCard(o) {
+  // 打到一半的回覆留著，換對話再回來還在
+  const replyDraft = new Map();
+  function replyBox(o, onDone) {
+    const d = replyDraft.get(o.orderId) || { text: '', image: '' };
+    const keep = () => replyDraft.set(o.orderId, { text: ta.value, image: pic.value });
+    const ta = h('textarea', { rows: 2, maxlength: 500, placeholder: '回覆他…', 'aria-label': '回覆內容', value: d.text, oninput: () => keep() });
+    const pic = GB.imagePicker(d.image, () => keep());
+    const btns = [];
+    const send = async (status) => {
+      const text = ta.value.trim();
+      const image = pic.value;
+      if (pic.busy) { toast('圖片還在處理，請等一下再送出', true); return; }
+      if (!text && !image) { toast('請寫下回覆內容，或附一張圖片', true); ta.focus(); return; }
+      btns.forEach((b) => { b.disabled = true; });
+      try {
+        const res = await GB.api('reply', { orderId: o.orderId, text, image, status });
+        MSG.set(o.orderId, res.messages);
+        const sent = lastTalk(o);
+        if (image && sent.img) GB.imgCache.set(sent.img, image);
+        replyDraft.delete(o.orderId);
+        onDone(status);
+        render();
+        toast(status ? '已回覆，標成「' + status + '」' : '已回覆，他查訂單時會看到');
+      } catch (e) {
+        toast(e.message, true);
+        btns.forEach((b) => { b.disabled = false; });
+      }
+    };
+    btns.push(h('button', { class: 'btn', type: 'button', onclick: () => send('處理完') }, '送出並處理完'),
+      h('button', { class: 'btn go', type: 'button', onclick: () => send('') }, '送出'));
+    return h('div', { class: 'reply' }, ta, h('div', { class: 'acts' }, pic, h('div', { class: 'grow' }), btns));
+  }
+
+  // 左邊：對話清單
+  function inboxList() {
+    const q = S.q.msg.trim();
+    const rows = threads(S.msgTab).filter((o) => matches(o, q) || talk(o).some((m) => m.x.toLowerCase().includes(q.toLowerCase())));
+    if (!rows.length) {
+      return h('div', { class: 'ib-list' }, h('div', { class: 'ib-none' }, q ? '找不到「' + q + '」' : S.msgTab ? '沒有「' + S.msgTab + '」的訊息' : '還沒有人留言'));
+    }
+    const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+    return h('div', { class: 'ib-list' }, rows.map((o) => {
+      const m = lastTalk(o);
+      const st = stateOf(o);
+      return h('button', {
+        class: 'ib-row' + (S.thread === o.orderId ? ' on' : '') + (st === '待回覆' ? ' new' : ''), type: 'button',
+        onclick: () => { S.thread = o.orderId; renderBody(); },
+      },
+      h('span', { class: 'ib-face', 'aria-hidden': 'true' }, Array.from(String(o.name || '？').trim())[0] || '？'),
+      h('span', { class: 'ib-name' }, hl(o.name || '（沒填姓名）', q)),
+      h('span', { class: 'ib-time' }, m.t.slice(0, 10) === today ? m.t.slice(11, 16) : m.t.slice(5, 10)),
+      h('span', { class: 'ib-last' }, (m.r === '團主' ? '你：' : '') + (m.img ? '［圖片］' : '') + m.x),
+      h('span', { class: 'ib-tag' }, h('span', { class: 'fine' }, o.orderId + '・' + pname(o.product)), msgPill(st)));
+    }));
+  }
+
+  // 右邊：打開的對話（手機是整個畫面）
+  const leaveThread = () => { if (narrow()) S.thread = ''; };
+  function threadTop(o) {
+    const [t, c] = stageText(o);
     const what = [pname(o.product), o.variant, o.qty > 1 ? '×' + o.qty : ''].filter(Boolean).join(' ');
-    const [st, sc] = stageText(o);
-    return h('div', { class: 'card oc qc' },
-      h('div', { class: 'top' }, h('div', { class: 'key name' }, '💬 ' + (o.name || '（沒填姓名）')), h('span', { class: 'pill ' + sc }, st)),
-      h('div', { class: 'info' }, [o.orderId, what, o.social ? '@' + o.social : o.phone].filter(Boolean).join('・')),
-      chat(o),
-      replyBox(o),
-      h('div', { class: 'acts' }, h('div', { class: 'grow' }),
-        h('button', { class: 'btn icon', 'aria-label': '詳細資料', title: '詳細資料', onclick: () => openDetail(o.orderId) }, '⋯')));
+    const has = (v) => v !== '' && v !== undefined;
+    return h('div', { class: 'ib-top' },
+      h('div', { class: 'row' },
+        h('button', { class: 'btn icon ib-back', type: 'button', 'aria-label': '回到清單', onclick: () => { S.thread = ''; renderBody(); } }, '‹'),
+        h('b', { class: 'grow ib-who' }, o.name || '（沒填姓名）'), msgPill(stateOf(o)),
+        h('button', { class: 'btn sm', type: 'button', onclick: () => openDetail(o.orderId) }, '訂單資料')),
+      h('div', { class: 'ib-info' }, [o.orderId, what, o.social ? '@' + o.social : o.phone].filter(Boolean).join('・')),
+      h('div', { class: 'ib-info' }, h('span', { class: 'pill ' + c }, t),
+        has(o.expected) ? h('span', null, '應匯 ', h('b', null, money(o.expected))) : null,
+        has(o.payAmount) ? h('span', null, '他填 ', h('b', null, money(o.payAmount))) : null,
+        h('span', null, '後五碼 ', h('b', { class: 'mono' }, o.payLast5 || '沒填'))),
+      stateBtns(o, leaveThread));
+  }
+  function threadScroll(o) {
+    let stick = true; // 圖片載入後對話會變長：他還沒往上捲之前，都停在最新一則
+    const el = h('div', { class: 'ib-scroll', onwheel: () => { stick = false; }, ontouchmove: () => { stick = false; } }, chat(o));
+    el.addEventListener('load', () => { if (stick) el.scrollTop = el.scrollHeight; }, true);
+    return el;
+  }
+  const toEnd = () => { IB.scroll.scrollTop = IB.scroll.scrollHeight; };
+
+  let IB = null; // 畫面上的清單、對話，自動更新時只換這幾塊
+  function viewMsg() {
+    const o = S.thread ? get(S.thread) : null;
+    const listTop = IB ? IB.list.scrollTop : 0;
+    IB = { id: o ? o.orderId : '', list: inboxList(), top: o && threadTop(o), scroll: o && threadScroll(o) };
+    body.appendChild(h('div', { class: 'inbox' + (o ? ' open' : '') }, IB.list,
+      h('div', { class: 'ib-thread' }, o
+        ? [IB.top, IB.scroll, replyBox(o, (status) => { if (status) leaveThread(); })]
+        : h('div', { class: 'ib-none' }, '選一個對話開始回覆'))));
+    IB.list.scrollTop = listTop;
+    if (o) toEnd();
+    msgTabs();
+  }
+  function msgTabs() {
+    clear(ibTabs).append(...MSG_TABS.map((t) => t[0]).concat(['']).map((t) => h('button', {
+      class: S.msgTab === t ? 'on' : '', role: 'tab', 'aria-selected': String(S.msgTab === t), onclick: () => { S.msgTab = t; S.thread = ''; renderBody(); },
+    }, t || '全部', h('span', { class: 'cnt' }, threads(t).length))));
+  }
+  function refreshInbox() {
+    const o = S.thread ? get(S.thread) : null;
+    if (!o || !IB || IB.id !== o.orderId) { renderBody(); return; }
+    const top = IB.list.scrollTop;
+    [['list', inboxList()], ['top', threadTop(o)], ['scroll', threadScroll(o)]].forEach(([k, el]) => { IB[k].replaceWith(el); IB[k] = el; });
+    IB.list.scrollTop = top;
+    toEnd();
+    msgTabs();
   }
 
   function viewTodo() {
-    const qs = questions();
-    if (qs.length) body.appendChild(h('div', { class: 'count-line' }, '💬 ' + qs.length + ' 個問題等你回覆'));
-    qs.forEach((o) => body.appendChild(questionCard(o)));
     syncProblems().forEach((r) => body.appendChild(syncCard(r)));
     const rows = mine().filter(STAGE.todo).sort(byTime);
     rows.forEach((o) => {
@@ -1273,7 +1428,7 @@
       }
       body.appendChild(card(o, { key: o.payLast5 ? 'last5' : 'name', flags, actions, showNote: true }));
     });
-    if (!rows.length && !syncProblems().length && !qs.length) {
+    if (!rows.length && !syncProblems().length) {
       body.appendChild(h('div', { class: 'card done-state' }, GB.drop('drop-big'), h('div', { class: 'big' }, '沒有要處理的')));
     }
   }
@@ -1379,7 +1534,8 @@
         h('div', { class: 'row' }, h('h2', { class: 'grow' }, o.name || o.orderId), pill,
           h('button', { class: 'btn icon', 'aria-label': '關閉', onclick: close }, '✕')),
         h('dl', { class: 'kv' }, kv.map(([k, v]) => [h('dt', null, k), h('dd', null, v === '' ? '—' : v)])),
-        msgsOf(o.orderId).length ? h('div', { class: 'qbox' }, h('h3', null, '💬 訂單問題'), chat(o), replyBox(o, close)) : null,
+        msgsOf(o.orderId).length ? h('div', { class: 'qbox' }, h('div', { class: 'row' }, h('h3', { class: 'grow' }, '💬 訊息'), msgPill(stateOf(o))), chat(o),
+          S.view === 'msg' ? null : h('button', { class: 'btn full', type: 'button', onclick: () => { close(); openInbox(o.orderId); } }, '到訊息回覆 ›')) : null,
         h('div', { class: 'form' },
           h('div', { class: 'two' }, h('label', null, '對帳', f.payStatus), h('label', null, '出貨', f.shipStatus)),
           h('div', { class: 'two' }, h('label', null, '全家店號', f.storeCode), h('label', null, '全家店名', f.storeName)),

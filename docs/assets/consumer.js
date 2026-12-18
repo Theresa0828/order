@@ -312,6 +312,8 @@
   // 「訂單問題聯絡」：在系統內留言給團主，團主回覆會顯示在這筆訂單；聯絡不上才用 Threads
   const askOpen = new Set();
   const drafts = new Map();
+  const draftImg = new Map(); // 選好、還沒送出的圖片
+  const loadImage = (id) => (byPhone ? GB.api('getImage', { phone: byPhone.phone, last5: byPhone.last5, id }, true) : GB.api('getImage', { id }));
   const lastMsg = (o) => (o.msgs && o.msgs.length ? o.msgs[o.msgs.length - 1] : null);
   const shortTime = (t) => String(t || '').slice(5, 16); // MM-DD HH:mm
 
@@ -324,31 +326,39 @@
     if (msgs.length) {
       box.appendChild(h('div', { class: 'chat' }, msgs.map((m) => h('div', { class: 'bubble ' + (m.me ? 'mine' : 'theirs') + (m.pending ? ' sending' : '') },
         h('div', { class: 'who-t' }, (m.me ? '你' : '團主') + '・' + (m.pending ? '送出中…' : shortTime(m.t))),
-        h('div', { class: 'tx' }, m.x)))));
+        m.pending && m.local ? h('div', { class: 'chat-img' }, h('img', { src: m.local, alt: '附上的圖片' })) : null,
+        m.img ? GB.chatImage(m.img, loadImage) : null,
+        m.x ? h('div', { class: 'tx' }, m.x) : null))));
       if (lm && lm.me && !lm.pending) box.appendChild(h('div', { class: 'fine wait-t' }, '⏳ 等團主回覆，回覆會顯示在這裡'));
     }
     if (askOpen.has(o.orderId)) {
-      const ta = h('textarea', { rows: 3, maxlength: 300, placeholder: '想問團主什麼？例如：款式想更改、資料填錯了', 'aria-label': '想問團主的問題' });
+      const ta = h('textarea', { rows: 3, maxlength: 300, placeholder: '想問團主什麼？例如：款式想更改、資料填錯了。轉帳證明可以附圖片', 'aria-label': '想問團主的問題' });
       ta.value = drafts.get(o.orderId) || '';
       ta.addEventListener('input', () => drafts.set(o.orderId, ta.value));
+      const pic = GB.imagePicker(draftImg.get(o.orderId), (v) => { if (v) draftImg.set(o.orderId, v); else draftImg.delete(o.orderId); });
       const send = h('button', { class: 'btn go', type: 'submit' }, '送出');
       const submit = async (e) => {
         e.preventDefault();
         const text = ta.value.trim();
-        if (!text) { GB.toast('請寫下想問的內容', true); ta.focus(); return; }
+        const image = pic.value;
+        if (pic.busy) { GB.toast('圖片還在處理，請等一下再送出', true); return; }
+        if (!text && !image) { GB.toast('請寫下想問的內容，或附一張圖片', true); ta.focus(); return; }
         if (GB.PREVIEW_AS) { GB.toast('這是預覽畫面，不能代替消費者留言', true); return; }
         // 先把留言放上畫面（送出中），不用盯著按鈕等；失敗再拿回來讓他重送
         const target = last.orders.find((x) => x.orderId === o.orderId) || o;
-        const pending = { me: true, x: text, t: '', pending: true };
+        const pending = { me: true, x: text, t: '', pending: true, local: image };
         target.msgs = (target.msgs || []).concat([pending]);
         askOpen.delete(o.orderId);
         render();
         try {
           const res = byPhone
-            ? await GB.api('ask', { phone: byPhone.phone, last5: byPhone.last5, orderId: o.orderId, text }, true)
-            : await GB.api('ask', { orderId: o.orderId, text });
+            ? await GB.api('ask', { phone: byPhone.phone, last5: byPhone.last5, orderId: o.orderId, text, image }, true)
+            : await GB.api('ask', { orderId: o.orderId, text, image });
           target.msgs = res.msgs;
+          const sent = lastMsg(target);
+          if (image && sent && sent.img) GB.imgCache.set(sent.img, image); // 自己剛傳的不用再下載一次
           drafts.delete(o.orderId);
+          draftImg.delete(o.orderId);
           render();
           GB.toast('已送出，團主回覆會顯示在這筆訂單');
         } catch (err) {
@@ -359,14 +369,14 @@
           GB.toast('沒有送出：' + err.message, true);
         }
       };
-      box.appendChild(h('form', { class: 'ask-form', onsubmit: submit }, ta,
+      box.appendChild(h('form', { class: 'ask-form', onsubmit: submit }, ta, pic,
         h('div', { class: 'row' },
           h('button', { class: 'btn ghost', type: 'button', onclick: () => { askOpen.delete(o.orderId); render(); } }, '取消'),
           send)));
       setTimeout(() => ta.focus(), 0);
     } else {
       box.appendChild(h('button', { class: 'btn full', type: 'button', onclick: () => { askOpen.add(o.orderId); render(); } },
-        msgs.length ? '💬 再問團主' : '💬 訂單問題聯絡'));
+        msgs.length ? '💬 再問團主・可附圖片' : '💬 訂單問題聯絡・可附圖片'));
     }
     if (c) {
       box.appendChild(h('div', { class: 'fine alt' }, '急事或一直沒回覆：',

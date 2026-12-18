@@ -26,10 +26,20 @@ var SHEETS = {
   SETTINGS: '設定',
   MSG: '訂單問題',
 };
-var MSG_HEAD = ['時間', '訂單編號', '角色', '誰', '內容'];
+var MSG_HEAD = ['時間', '訂單編號', '角色', '誰', '內容', '圖片']; // 「圖片」是後來加的，舊的工作表寫入時自動補標題
+// 一筆訂單的對話處理到哪：改狀態＝加一列（角色「狀態」），所以看得到誰、什麼時候改的。
+// 消費者留言→自動「待回覆」；團主回覆→自動「處理中」（怎麼算在網頁 common.js 的 msgState）
+var MSG_STATES = ['待回覆', '處理中', '處理完', '封存'];
 var MSG_MAX_LEN = 300;      // 一則留言最多幾個字
 var MSG_PER_HOUR = 5;       // 同一筆訂單，消費者每小時最多留幾則
 var MSG_PER_ORDER = 30;     // 同一筆訂單，消費者最多留幾則
+// 留言附的圖片（轉帳證明等）：網頁先縮小成 JPEG，存在另一份試算表，不會拖慢總表，也不用多要雲端硬碟權限
+var IMG_SHEET = '圖片';
+var IMG_CHUNK = 45000;      // 一格最多 5 萬字，圖片分段存
+var IMG_CHUNKS = 6;
+var IMG_MAX_B64 = 240000;   // 約 180 KB
+var IMG_PER_ORDER = 10;     // 同一筆訂單，消費者最多傳幾張
+var IMG_HEAD = ['圖片編號', '訂單編號', '時間', '誰', '內容1', '內容2', '內容3', '內容4', '內容5', '內容6'];
 
 // 流程：填表單＋匯款＋回報後五碼 → 團主對帳（下單成功）→ 開好賣+ → 消費者到好賣+下單 → 出貨
 var PAY_STATUS = ['未匯款', '待對帳', '下單成功', '金額有誤', '已取消', '已退款'];
@@ -175,13 +185,15 @@ function route_(req) {
   if (action === 'lookup') return apiLookup_(req.phone, req.last5); // 沒有 Gmail 的消費者
   if (action === 'setStore' && !req.token) return apiSetStore_({ phone: req.phone, last5: req.last5 }, req);
   if (action === 'checkStore' && !req.token) return apiCheckStore_({ phone: req.phone, last5: req.last5 }, req);
-  if (action === 'ask' && !req.token) return apiAsk_({ phone: req.phone, last5: req.last5 }, req.orderId, req.text);
+  if (action === 'ask' && !req.token) return apiAsk_({ phone: req.phone, last5: req.last5 }, req.orderId, req.text, req.image);
+  if (action === 'getImage' && !req.token) return apiGetImage_({ phone: req.phone, last5: req.last5 }, req.id);
   var email = verifyIdToken_(req.token);
 
   if (action === 'myOrders') return apiMyOrders_(email);
   if (action === 'setStore') return apiSetStore_({ email: email }, req);
   if (action === 'checkStore') return apiCheckStore_({ email: email }, req);
-  if (action === 'ask') return apiAsk_({ email: email }, req.orderId, req.text);
+  if (action === 'ask') return apiAsk_({ email: email }, req.orderId, req.text, req.image);
+  if (action === 'getImage') return apiGetImage_(isAdmin_(email) ? null : { email: email }, req.id); // 團主每張都能看，其他人只能看自己訂單的
 
   // 出貨幫手頁：團主和出貨幫手都能用（出貨幫手只看得到包貨、貼單需要的資料）
   if (action === 'shipList' || action === 'shipMark' || action === 'shipBatch') {
@@ -205,7 +217,9 @@ function route_(req) {
     case 'unbatch': return apiUnbatch_(email, req.orderIds);
     case 'checkStores': return apiCheckStores_(email);
     case 'previewAs': return apiPreviewAs_(req.orderId);
-    case 'reply': return apiReply_(email, req.orderId, req.text, req.done === true);
+    case 'reply': return apiReply_(email, req.orderId, req.text, req.done === true, req.image, req.status);
+    case 'msgStatus': return apiMsgStatus_(email, req.orderId, req.status);
+    case 'messages': return { ok: true, messages: readMessages_() };
     default: throw userErr_('BAD_REQUEST', '未知的操作');
   }
 }
@@ -748,10 +762,13 @@ function cleanHaomaiNo_(v) {
 
 /** 「訂單問題」工作表；舊的總表沒有就自動建立 */
 function msgSheet_() {
-  return ensureSheet_(ss_(), SHEETS.MSG, MSG_HEAD, []);
+  var sh = ensureSheet_(ss_(), SHEETS.MSG, MSG_HEAD, []);
+  var last = sh.getRange(1, MSG_HEAD.length);
+  if (!String(last.getValues()[0][0])) last.setValue(MSG_HEAD[MSG_HEAD.length - 1]); // 舊的工作表沒有「圖片」標題
+  return sh;
 }
 
-/** 全部留言：[{ t 時間, id 訂單編號, r 角色（消費者／團主／已處理）, w 誰, x 內容 }]，依時間先後 */
+/** 全部留言：[{ t 時間, id 訂單編號, r 角色（消費者／團主／狀態／已處理＝舊的「不用回覆」）, w 誰, x 內容, img 圖片編號（有才有） }]，依時間先後 */
 function readMessages_() {
   // 留言有自己的快取版本：新增留言不會讓訂單的快取失效
   var cache = CacheService.getScriptCache();
@@ -763,7 +780,9 @@ function readMessages_() {
     .filter(function (r) { return r[1]; })
     .map(function (r) {
       var t = r[0] instanceof Date ? fmtTime_(r[0]) : String(r[0]);
-      return { t: t, id: String(r[1]), r: String(r[2]), w: String(r[3]), x: String(r[4]) };
+      var m = { t: t, id: String(r[1]), r: String(r[2]), w: String(r[3]), x: String(r[4]) };
+      if (r[5]) m.img = String(r[5]);
+      return m;
     });
   var str = JSON.stringify(list);
   if (str.length < 90000) cache.put(key, str, 21600);
@@ -792,10 +811,14 @@ function addMessage_(row) {
   PropertiesService.getScriptProperties().setProperty('MSG_VERSION', Date.now() + '_' + Math.floor(Math.random() * 1e6));
 }
 
-/** 給消費者看的留言：只有對話（不含「已處理」和團主的 Email） */
+/** 給消費者看的留言：只有對話（不含處理狀態和團主的 Email） */
 function publicMsgs_(all, orderId) {
   return all.filter(function (m) { return m.id === orderId && (m.r === '消費者' || m.r === '團主'); })
-    .map(function (m) { return { t: m.t, me: m.r === '消費者', x: m.x }; });
+    .map(function (m) {
+      var o = { t: m.t, me: m.r === '消費者', x: m.x };
+      if (m.img) o.img = m.img;
+      return o;
+    });
 }
 
 function attachMsgs_(orders) {
@@ -812,42 +835,120 @@ function cleanMsg_(v, max) {
   return x;
 }
 
-function apiAsk_(who, orderId, text) {
-  var id = String(orderId || '');
-  var x = cleanMsg_(text, MSG_MAX_LEN);
-  var phone = '';
+/** 確認這筆訂單是他的，回傳紀錄用的稱呼。who：{ email } 或 { phone, last5 } */
+function checkOwner_(who, id) {
   if (who.email === undefined) {
     var res = apiLookup_(who.phone, who.last5); // 電話＋末五碼要對，錯了一樣算失敗次數
     if (!res.orders.some(function (o) { return o.orderId === id; })) throw userErr_('FORBIDDEN', '這筆不是你的訂單');
-    phone = normPhone_(who.phone);
-  } else if (!ownsOrder_(who.email, id)) {
-    throw userErr_('FORBIDDEN', '這筆不是你的訂單');
+    return '消費者（電話 ' + maskPhone_(normPhone_(who.phone)) + '）';
   }
+  if (!ownsOrder_(who.email, id)) throw userErr_('FORBIDDEN', '這筆不是你的訂單');
+  return '消費者（' + normEmail_(who.email) + '）';
+}
+
+/** 圖片：只收網頁縮小過的 JPEG（data:image/jpeg;base64,…），回傳 base64；沒有圖片回傳空字串 */
+function cleanImg_(v) {
+  if (v === undefined || v === null || v === '') return '';
+  var m = String(v).match(/^data:image\/jpeg;base64,(\/9j\/[A-Za-z0-9+\/]+={0,2})$/); // /9j/ ＝ JPEG 檔頭
+  if (!m || m[1].length % 4) throw userErr_('BAD_REQUEST', '圖片格式不正確，請重新選一張');
+  if (m[1].length > IMG_MAX_B64) throw userErr_('BAD_REQUEST', '圖片太大了，請改用截圖');
+  return m[1];
+}
+
+/** 放圖片的試算表（和總表分開）；第一次有人傳圖片時自動建立 */
+function imgSheet_(create) {
+  var props = PropertiesService.getScriptProperties();
+  var open = function (id) { return ensureSheet_(SpreadsheetApp.openById(id), IMG_SHEET, IMG_HEAD, []); };
+  var id = props.getProperty('IMG_SS_ID');
+  if (id) return open(id);
+  if (!create) return null;
+  return withLock_(function () { // 兩個人同時傳第一張圖，也只會建立一份
+    id = props.getProperty('IMG_SS_ID');
+    if (!id) {
+      id = SpreadsheetApp.create('一滴成島 訂單圖片（系統用，請勿刪除或分享）').getId();
+      props.setProperty('IMG_SS_ID', id);
+    }
+    return open(id);
+  });
+}
+
+function saveImage_(orderId, who, b64, now) {
+  var id = Utilities.getUuid();
+  var row = [id, orderId, now, who];
+  for (var i = 0; i < IMG_CHUNKS; i++) row.push(b64.slice(i * IMG_CHUNK, (i + 1) * IMG_CHUNK));
+  imgSheet_(true).appendRow(safeRow_(row));
+  return id;
+}
+
+/** 看圖片；who＝null 是團主，其他人只能看自己訂單的 */
+function apiGetImage_(who, id) {
+  id = String(id || '');
+  var sh = /^[0-9a-f-]{36}$/i.test(id) ? imgSheet_(false) : null;
+  var last = sh ? sh.getLastRow() : 0;
+  var ids = last < 2 ? [] : sh.getRange(2, 1, last - 1, 2).getValues();
+  for (var i = 0; i < ids.length; i++) {
+    if (String(ids[i][0]) !== id) continue;
+    if (who) checkOwner_(who, String(ids[i][1]));
+    return { ok: true, id: id, image: 'data:image/jpeg;base64,' + sh.getRange(i + 2, 5, 1, IMG_CHUNKS).getValues()[0].join('') };
+  }
+  throw userErr_('NOT_FOUND', '找不到這張圖片');
+}
+
+function apiAsk_(who, orderId, text, image) {
+  var id = String(orderId || '');
+  var b64 = cleanImg_(image);
+  var x = b64 && !String(text || '').trim() ? '' : cleanMsg_(text, MSG_MAX_LEN); // 有圖片可以不寫字
+  var label = checkOwner_(who, id);
   var cache = CacheService.getScriptCache();
   var rk = 'askr_' + id;
   var tries = Number(cache.get(rk) || 0);
   if (tries >= MSG_PER_HOUR) throw userErr_('LIMIT', '這筆訂單留言太多次了，請等團主回覆，或 1 小時後再試');
   var all = readMessages_();
-  var count = all.filter(function (m) { return m.id === id && m.r === '消費者'; }).length;
-  if (count >= MSG_PER_ORDER) throw userErr_('LIMIT', '這筆訂單的留言已經很多了，請直接私訊團主');
+  var mine = all.filter(function (m) { return m.id === id && m.r === '消費者'; });
+  if (mine.length >= MSG_PER_ORDER) throw userErr_('LIMIT', '這筆訂單的留言已經很多了，請直接私訊團主');
+  if (b64 && mine.filter(function (m) { return m.img; }).length >= IMG_PER_ORDER) throw userErr_('LIMIT', '這筆訂單最多傳 ' + IMG_PER_ORDER + ' 張圖片，請直接私訊團主');
   cache.put(rk, String(tries + 1), 3600);
-  var label = phone ? '消費者（電話 ' + maskPhone_(phone) + '）' : '消費者（' + normEmail_(who.email) + '）';
   var now = nowStr_();
-  addMessage_([now, id, '消費者', label, x]);
-  all.push({ t: now, id: id, r: '消費者', w: label, x: x });
+  var img = b64 ? saveImage_(id, label, b64, now) : '';
+  postMsg_(all, now, id, '消費者', label, x, img);
   return { ok: true, orderId: id, msgs: publicMsgs_(all, id) };
 }
 
-/** 團主回覆；done＝不用回覆、標成已處理（消費者看不到） */
-function apiReply_(user, orderId, text, done) {
+/** 寫進工作表，也加進剛讀到的 all，不用重讀一次 */
+function postMsg_(all, now, id, role, who, x, img) {
+  addMessage_([now, id, role, who, x, img || '']);
+  var m = { t: now, id: id, r: role, w: who, x: x };
+  if (img) m.img = img;
+  all.push(m);
+}
+
+function msgState_(v) {
+  if (MSG_STATES.indexOf(v) < 0) throw userErr_('BAD_REQUEST', '處理狀態不正確');
+  return v;
+}
+
+/** 團主回覆。status＝送出後順便改狀態（例：處理完）；done＝舊版網頁的「不用回覆」 */
+function apiReply_(user, orderId, text, done, image, status) {
   var id = String(orderId || '');
-  var x = done ? '' : cleanMsg_(text, 500);
+  var b64 = done ? '' : cleanImg_(image);
+  var x = done || (b64 && !String(text || '').trim()) ? '' : cleanMsg_(text, 500);
+  if (status) msgState_(status);
   if (!/^[A-Za-z]-\d{1,6}$/.test(id)) throw userErr_('NOT_FOUND', '找不到這筆訂單');
   var all = readMessages_();
-  var role = done ? '已處理' : '團主';
   var now = nowStr_();
-  addMessage_([now, id, role, user, x]);
-  all.push({ t: now, id: id, r: role, w: user, x: x });
+  var img = b64 ? saveImage_(id, user, b64, now) : '';
+  postMsg_(all, now, id, done ? '已處理' : '團主', user, x, img);
+  if (status) postMsg_(all, now, id, '狀態', user, status);
+  return { ok: true, orderId: id, messages: all.filter(function (m) { return m.id === id; }) };
+}
+
+/** 團主標示這筆對話處理到哪（消費者看不到） */
+function apiMsgStatus_(user, orderId, status) {
+  var id = String(orderId || '');
+  msgState_(status);
+  var all = readMessages_();
+  if (!all.some(function (m) { return m.id === id; })) throw userErr_('NOT_FOUND', '這筆訂單沒有訊息');
+  postMsg_(all, nowStr_(), id, '狀態', user, status);
   return { ok: true, orderId: id, messages: all.filter(function (m) { return m.id === id; }) };
 }
 

@@ -21,6 +21,7 @@ function fmt(d, pattern) {
 function coerce(v) {
   if (v === null || v === undefined) return '';
   if (typeof v !== 'string') return v;
+  if (v.length > 50000) throw new Error('一格最多 50000 個字');
   if (v.startsWith("'")) return v.slice(1);
   if (v.startsWith('=')) return { __formula: v };
   if (/^-?\d+(\.\d+)?$/.test(v)) return Number(v);

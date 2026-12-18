@@ -3,7 +3,7 @@
   'use strict';
   if (window.APP_CONFIG && window.APP_CONFIG.API_URL) return;
 
-  const KEY = 'gb_mock_v17';
+  const KEY = 'gb_mock_v18';
   const ADMINS = ['admin@demo.tw'];
   const HELPERS = ['helper@demo.tw']; // 出貨幫手：只能用出貨幫手頁
   const BATCH_MAX = 50;
@@ -151,6 +151,10 @@
         ['2026-12-15 09:12:00', 'B-0006', '團主', 'admin@demo.tw', '可以喔，已經幫你改成藍色了！'],
         ['2026-12-15 10:20:00', 'A-0007', '消費者', '消費者（電話 0912-***-007）', '我匯款時末五碼好像填錯了，應該是 55123'],
         ['2026-12-15 11:45:00', 'C-0003', '消費者', '消費者（電話 0912-***-003）', '收件人想改成我媽媽，可以嗎？'],
+        ['2026-12-14 12:30:00', 'A-0012', '消費者', '消費者（電話 0912-***-012）', '我補匯款了，附上轉帳截圖', 'demo-transfer'],
+        ['2026-12-13 18:00:00', 'D-0003', '消費者', '消費者（電話 0912-***-003）', '請問什麼時候會寄？'],
+        ['2026-12-13 19:10:00', 'D-0003', '團主', 'admin@demo.tw', '預計這週五寄出，寄了這裡會更新'],
+        ['2026-12-13 19:10:05', 'D-0003', '狀態', 'admin@demo.tw', '處理完'],
       ],
       nextRow: { A: 42, B: 42, C: 42, D: 42, E: 42 },
     };
@@ -172,24 +176,52 @@
       storeBad: storeState(r).state === 'bad' && !storeLocked(r) ? { official: storeState(r).official, byName: storeState(r).byName } : null,
       storeLocked: !!storeLocked(r), hmStore: String(r[F.hmStore] || ''), shipNo: String(r[F.shipNo] || ''), packing: !!String(r[F.batch] || ''),
       noteCustomer: r[F.noteCustomer], haomaiNo: r[F.haomaiNo] || '', name: maskName(r[F.name]), phone: maskPhone(r[F.phone]), updatedAt: r[F.updatedAt],
-      msgs: (db.msgs || []).filter((m) => m[1] === r[F.orderId] && (m[2] === '消費者' || m[2] === '團主')).map((m) => ({ t: m[0], me: m[2] === '消費者', x: m[4] })),
+      msgs: (db.msgs || []).filter((m) => m[1] === r[F.orderId] && (m[2] === '消費者' || m[2] === '團主')).map((m) => Object.assign({ t: m[0], me: m[2] === '消費者', x: m[4] }, m[5] ? { img: m[5] } : {})),
     };
   }
   const askTries = {};
-  function ask(db, r, raw, who) {
+  const MSG_STATES = ['待回覆', '處理中', '處理完', '封存'];
+  // 圖片（試用版）：存在同一份假資料裡；demo-transfer 是畫出來的假轉帳截圖
+  const badImg = (v) => v && !/^data:image\/jpeg;base64,\/9j\//.test(v);
+  function saveImg(db, orderId, url) {
+    if (!url) return '';
+    const id = 'img-' + Date.now() + '-' + Math.floor(Math.random() * 1e6);
+    db.imgs = db.imgs || {};
+    db.imgs[id] = [orderId, url];
+    return id;
+  }
+  function getImg(db, id, mayRead) {
+    const x = id === 'demo-transfer' ? ['A-0012', demoTransfer()] : (db.imgs || {})[id];
+    if (!x) return err('NOT_FOUND', '找不到這張圖片');
+    return mayRead(x[0]) ? { ok: true, id, image: x[1] } : err('FORBIDDEN', '這筆不是你的訂單');
+  }
+  function demoTransfer() {
+    const c = document.createElement('canvas');
+    c.width = 540; c.height = 760;
+    const g = c.getContext('2d');
+    g.fillStyle = '#EEF3F6'; g.fillRect(0, 0, 540, 760);
+    g.fillStyle = '#fff'; g.fillRect(30, 120, 480, 520);
+    g.fillStyle = '#2F2C2A'; g.font = 'bold 34px sans-serif'; g.fillText('轉帳成功（示範）', 60, 80);
+    g.font = '26px sans-serif';
+    [['轉出帳號', '***-***-12012'], ['轉入帳號', '（示範，不是真的）'], ['金額', 'NT$ 434'], ['時間', '2026/12/14 12:26'], ['手續費', 'NT$ 0']]
+      .forEach(([a, b], i) => { g.fillText(a, 60, 190 + i * 90); g.fillText(b, 210, 190 + i * 90); });
+    return c.toDataURL('image/jpeg', 0.8);
+  }
+  function ask(db, r, raw, who, image) {
     if (!r) return err('FORBIDDEN', '這筆不是你的訂單');
     const x = String(raw || '').trim();
-    if (!x) return err('BAD_REQUEST', '請寫下想問的內容');
+    if (badImg(image)) return err('BAD_REQUEST', '圖片格式不正確，請重新選一張');
+    if (!x && !image) return err('BAD_REQUEST', '請寫下想問的內容');
     if (x.length > 300) return err('BAD_REQUEST', '最多 300 個字，請精簡一下');
     const id = r[F.orderId];
     if ((askTries[id] || 0) >= 5) return err('LIMIT', '這筆訂單留言太多次了，請等團主回覆，或 1 小時後再試');
     askTries[id] = (askTries[id] || 0) + 1;
     db.msgs = db.msgs || [];
-    db.msgs.push([now(), id, '消費者', who, x]);
+    db.msgs.push([now(), id, '消費者', who, x, saveImg(db, id, image)]);
     save(db);
     return { ok: true, orderId: id, msgs: publicOrder(r, db).msgs };
   }
-  const allMsgs = (db) => (db.msgs || []).map((m) => ({ t: m[0], id: m[1], r: m[2], w: m[3], x: m[4] }));
+  const allMsgs = (db) => (db.msgs || []).map((m) => Object.assign({ t: m[0], id: m[1], r: m[2], w: m[3], x: m[4] }, m[5] ? { img: m[5] } : {}));
   const fails = {};
 
   const toHalf = (v) => String(v == null ? '' : v).replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/　/g, ' ');
@@ -379,7 +411,15 @@
       const db = load();
       const mine = db.rows.filter((r) => String(r[F.phone]) === p);
       if (!mine.some((r) => String(r[F.payLast5]).split('/').includes(l))) return err('NOT_FOUND', '電話或末五碼對不上');
-      return ask(db, mine.find((r) => r[F.orderId] === req.orderId), req.text, '消費者（電話 ' + maskPhone(p) + '）');
+      return ask(db, mine.find((r) => r[F.orderId] === req.orderId), req.text, '消費者（電話 ' + maskPhone(p) + '）', req.image);
+    }
+    if (req.action === 'getImage' && !req.token) {
+      const p = String(req.phone || '').replace(/\D/g, '');
+      const l = String(req.last5 || '').replace(/\D/g, '');
+      const db = load();
+      const mine = db.rows.filter((r) => String(r[F.phone]) === p);
+      if (!mine.some((r) => String(r[F.payLast5]).split('/').includes(l))) return err('NOT_FOUND', '電話或末五碼對不上');
+      return getImg(db, req.id, (id) => mine.some((r) => r[F.orderId] === id));
     }
     if (req.action === 'checkStore') return checkStore(req);
     if (req.action === 'setStore' && !req.token) {
@@ -401,7 +441,10 @@
       return setStore(db, db.rows.find((r) => r[F.orderId] === req.orderId), req, (r) => normEmail(r[F.email]) === normEmail(email), '消費者（' + email + '）');
     }
     if (req.action === 'ask') {
-      return ask(db, db.rows.find((r) => r[F.orderId] === req.orderId && normEmail(r[F.email]) === normEmail(email)), req.text, '消費者（' + email + '）');
+      return ask(db, db.rows.find((r) => r[F.orderId] === req.orderId && normEmail(r[F.email]) === normEmail(email)), req.text, '消費者（' + email + '）', req.image);
+    }
+    if (req.action === 'getImage') {
+      return getImg(db, req.id, (id) => isAdmin || db.rows.some((r) => r[F.orderId] === id && normEmail(r[F.email]) === normEmail(email)));
     }
     if (req.action === 'myOrders') {
       const ne = normEmail(email);
@@ -496,12 +539,23 @@
     if (req.action === 'reply') {
       if (!db.rows.some((r) => r[F.orderId] === req.orderId)) return err('NOT_FOUND', '找不到這筆訂單');
       const x = String(req.text || '').trim();
-      if (req.done !== true && !x) return err('BAD_REQUEST', '請寫下想問的內容');
+      if (badImg(req.image)) return err('BAD_REQUEST', '圖片格式不正確，請重新選一張');
+      if (req.status && !MSG_STATES.includes(req.status)) return err('BAD_REQUEST', '處理狀態不正確');
+      if (!x && !req.image) return err('BAD_REQUEST', '請寫下想問的內容');
       db.msgs = db.msgs || [];
-      db.msgs.push([now(), req.orderId, req.done === true ? '已處理' : '團主', email, req.done === true ? '' : x]);
+      db.msgs.push([now(), req.orderId, '團主', email, x, saveImg(db, req.orderId, req.image)]);
+      if (req.status) db.msgs.push([now(), req.orderId, '狀態', email, req.status]);
       save(db);
       return { ok: true, orderId: req.orderId, messages: allMsgs(db).filter((m) => m.id === req.orderId) };
     }
+    if (req.action === 'msgStatus') {
+      if (!MSG_STATES.includes(req.status)) return err('BAD_REQUEST', '處理狀態不正確');
+      if (!(db.msgs || []).some((m) => m[1] === req.orderId)) return err('NOT_FOUND', '這筆訂單沒有訊息');
+      db.msgs.push([now(), req.orderId, '狀態', email, req.status]);
+      save(db);
+      return { ok: true, orderId: req.orderId, messages: allMsgs(db).filter((m) => m.id === req.orderId) };
+    }
+    if (req.action === 'messages') return { ok: true, messages: allMsgs(db) };
     if (req.action === 'update') {
       for (const c of req.changes || []) {
         if ('payStatus' in c.fields && !PAY.includes(c.fields.payStatus)) return err('BAD_REQUEST', '對帳狀態不正確');
@@ -613,5 +667,5 @@
     return err('BAD_REQUEST', '未知的操作');
   }
 
-  window.MockAPI = { handle };
+  window.MockAPI = { handle, KEY };
 })();
