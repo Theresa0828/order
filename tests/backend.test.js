@@ -1263,6 +1263,28 @@ test('教學影片連結：https 才顯示，其他當沒填', () => {
   assert.strictEqual(gas.publicSettings_().hmVideoUp, '');
 });
 
+test('好賣+匯單金額：設定分頁沒有這兩列、空白或不是數字，都用 21 和 39', () => {
+  const sh = E.master.getSheetByName('設定');
+  const v = sh.getDataRange().getValues();
+  const rowOf = (k) => { const i = v.findIndex((r) => r[0] === k); assert.ok(i > 0, k); return i + 1; };
+  const rows = [rowOf('好賣+商品金額'), rowOf('好賣+運費')];
+  const keep = rows.map((r) => v[r - 1].slice(0, 2));
+  const amounts = (a, b) => {
+    [a, b].forEach((x, i) => sh.getRange(rows[i], 1, 1, 2).setValues([x]));
+    E.cache.clear();
+    const s = gas.publicSettings_();
+    return [s.hmItem, s.hmShip];
+  };
+  const set = (a, b) => amounts(['好賣+商品金額', a], ['好賣+運費', b]);
+  try {
+    assert.deepStrictEqual(amounts(['', ''], ['', '']), [21, 39], '舊的設定分頁沒有這兩列');
+    assert.deepStrictEqual(set('', '  '), [21, 39], '空白');
+    assert.deepStrictEqual(set('未定', '免運'), [21, 39], '不是數字');
+    assert.deepStrictEqual(set('25', '３５元'), [25, 35], '有填就用填的');
+    assert.deepStrictEqual(set('60', '0'), [60, 0], '運費真的填 0 要照用');
+  } finally { amounts(keep[0], keep[1]); }
+});
+
 test('後台改查詢 Email：中文、空白夾雜、沒有網域的一律拒絕，正確的才寫入', () => {
   const o = byId('A-0010');
   ['de關掉前mo.buyer@gmail.com', 'abc@gmail', '<x>@gmail.com', 'a@b.c', 'x'.repeat(130) + '@gmail.com'].forEach((bad) => {

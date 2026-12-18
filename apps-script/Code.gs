@@ -2093,10 +2093,11 @@ function publicSettings_() {
   };
 }
 
-/** 設定表裡的金額：空白或不是數字就用預設值 */
+/** 設定表裡的金額：沒有這一列、空白或不是數字就用預設值 */
 function hmAmount_(v, dflt) {
-  var n = Number(toHalf_(String(v == null ? '' : v)).replace(/[^\d.]/g, ''));
-  return String(v).trim() !== '' && isFinite(n) && n >= 0 ? n : dflt;
+  var t = toHalf_(String(v == null ? '' : v)).replace(/[^\d.]/g, '');
+  var n = Number(t);
+  return t !== '' && isFinite(n) ? n : dflt; // 先看 t：Number('') 是 0，會把「沒填」當成 0 元
 }
 
 function getDataVersion_() {
