@@ -72,6 +72,17 @@
     });
   }
 
+  // 「門市檢查」欄（格式見 Code.gs 的 storeCheckOf_）：記著檢查時的店號和店名，門市改過就不算數
+  function storeCheck(o) {
+    const p = String(o.storeCheck || '').split('｜');
+    if (!o.storeCode || p[1] !== String(o.storeCode) || p[2] !== String(o.storeName)) return { state: '' };
+    return {
+      state: { '✓': 'ok', '✓人工': 'manual', '✗': 'bad' }[p[0]] || '', code: p[1], name: p[2],
+      official: p[3] ? { code: p[1], name: p[3], addr: p[4] || '' } : null,
+      byName: p[5] ? { code: p[5], name: p[6] || '', addr: p[7] || '' } : null,
+    };
+  }
+
   // ---------- 出貨各步驟的圖示（同一套線條、同粗細）----------
   // 顏色：分批＝藍、好賣+＝灰、包貨＝牛皮紙棕、貼單＝紫、交寄＝綠；紅色只用在錯誤和警告
   const ICONS = {
@@ -318,5 +329,5 @@
       h('button', { onclick: () => { GB.resetDemo(); } }, '重設')));
   }
 
-  window.GB = { CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, icon, once, doneMark, maskName, pile, ls, ss, resetDemo, handleInAppBrowser, renderSignIn, getToken, signOut, api, mockBanner, decodeJwt };
+  window.GB = { CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, icon, once, doneMark, maskName, pile, ls, ss, resetDemo, handleInAppBrowser, renderSignIn, getToken, signOut, api, mockBanner, decodeJwt };
 })();

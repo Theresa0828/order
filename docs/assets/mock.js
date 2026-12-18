@@ -3,16 +3,16 @@
   'use strict';
   if (window.APP_CONFIG && window.APP_CONFIG.API_URL) return;
 
-  const KEY = 'gb_mock_v14';
+  const KEY = 'gb_mock_v16';
   const ADMINS = ['admin@demo.tw'];
   const HELPERS = ['helper@demo.tw']; // 出貨幫手：只能用出貨幫手頁
   const BATCH_MAX = 50;
   const FIELDS = ['orderId', 'product', 'productName', 'sourceRow', 'formTime', 'rawEmail', 'email', 'name', 'phone', 'variant', 'qty', 'amount',
     'payLast5', 'payAmount', 'payTime', 'expected', 'payRaw', 'social', 'notify', 'store', 'buyerNote', 'payStatus', 'shipStatus', 'noteCustomer', 'noteInternal',
     'amountCheck', 'changed', 'sourceMissing', 'importedAt', 'updatedAt', 'updatedBy', 'version', 'haomaiNo', 'haomaiAt',
-    'storeCode', 'storeName', 'storeAt', 'exportedAt', 'hmStore', 'shipNo', 'batch', 'seq', 'packedAt', 'labeledAt'];
+    'storeCode', 'storeName', 'storeAt', 'exportedAt', 'hmStore', 'shipNo', 'batch', 'seq', 'packedAt', 'labeledAt', 'storeCheck'];
   const LABELS = {
-    payStatus: '對帳狀態', shipStatus: '好賣+出貨狀態', batch: '出貨批次', seq: '批次序號', packedAt: '包好時間', labeledAt: '貼單時間', haomaiNo: '好賣+訂單編號', storeCode: '全家店號', storeName: '全家店名', shipNo: '寄件編號', hmStore: '好賣+取件門市', noteCustomer: '給消費者備註', noteInternal: '內部備註', email: '查詢Email', changed: '內容已變動',
+    payStatus: '對帳狀態', shipStatus: '好賣+出貨狀態', batch: '出貨批次', seq: '批次序號', packedAt: '包好時間', labeledAt: '貼單時間', storeCheck: '門市檢查', haomaiNo: '好賣+訂單編號', storeCode: '全家店號', storeName: '全家店名', shipNo: '寄件編號', hmStore: '好賣+取件門市', noteCustomer: '給消費者備註', noteInternal: '內部備註', email: '查詢Email', changed: '內容已變動',
   };
   const PAY = ['未匯款', '待對帳', '下單成功', '金額有誤', '已取消', '已退款'];
   const SHIP = ['未匯入', '已匯入好賣+', '已出貨', '缺貨'];
@@ -118,7 +118,11 @@
     set('B-0031', { payStatus: '已退款', noteCustomer: '缺貨，已全額退款' });
     // 和「匯出測試版.xlsx」對得上的三筆：已匯出、等匯入好賣+訂單檔回填編號（E-0015 店名故意填不一樣，示範「門市對不上」）
     set('A-0012', { payLast5: '30120', payStatus: '下單成功', variant: '一組20條', qty: 1, amount: 900, expected: 884, payAmount: 884, amountCheck: '相符', storeCode: '022130', storeName: '六張黎店', storeAt: now() });
-    // E-0015 店名填錯（022132 其實是八德新市店）：分批、匯出後用「試用：模擬好賣+訂單檔」，會出現在「要處理」的門市對不上
+    // E-0015 店名填錯（022132 其實是八德新市店）
+    // 已經填了但填錯的門市（示範後台自動檢查）：店號打錯一碼變成別間、沒有這個店號、店號和店名都打錯一點
+    set('B-0006', { storeCode: '022131', storeName: '六張黎店', storeAt: now() });
+    set('D-0003', { payStatus: '下單成功', storeCode: '220130', storeName: '六張黎店', storeAt: now() });
+    set('D-0005', { payStatus: '下單成功', storeCode: '022310', storeName: '六張犁店', storeAt: now() });
     set('E-0015', { payLast5: '15015', payStatus: '下單成功', storeCode: '022132', storeName: '八德興豐店', storeAt: now() });
     // 示範消費者也有一筆在 C2：消費者看到「包貨理貨中」
     set('C-0008', Object.assign({}, demo, { payLast5: '24680' }));
@@ -158,6 +162,7 @@
       amount: r[F.amount], expected: r[F.expected], payLast5: r[F.payLast5], payStatus: r[F.payStatus], shipStatus: r[F.shipStatus],
       storeCode: String(r[F.storeCode] || ''), storeName: String(r[F.storeName] || ''),
       storeHint: r[F.storeCode] ? null : (() => { const x = storeHint(r[F.store]); return x.code || x.name ? x : null; })(),
+      storeBad: storeState(r).state === 'bad' && !storeLocked(r) ? { official: storeState(r).official, byName: storeState(r).byName } : null,
       storeLocked: !!storeLocked(r), hmStore: String(r[F.hmStore] || ''), shipNo: String(r[F.shipNo] || ''), packing: !!String(r[F.batch] || ''),
       noteCustomer: r[F.noteCustomer], haomaiNo: r[F.haomaiNo] || '', name: maskName(r[F.name]), phone: maskPhone(r[F.phone]), updatedAt: r[F.updatedAt],
       msgs: (db.msgs || []).filter((m) => m[1] === r[F.orderId] && (m[2] === '消費者' || m[2] === '團主')).map((m) => ({ t: m[0], me: m[2] === '消費者', x: m[4] })),
@@ -203,16 +208,56 @@
     if (n.length < 2 || n.length > 20) return [err('BAD_REQUEST', '請填全家的店名，例如「六張黎店」')];
     return [null, c, n];
   }
+  // ---------- 門市檢查（和 Code.gs 一樣的規則；試用版只認得這幾間）----------
+  const STORE_MAP = [['022130', '六張黎店', '台北市信義區和平東路三段387號'], ['022131', '樹林新柑園店', '新北市樹林區柑園街一段302號1樓'], ['022132', '八德新市店', '桃園市八德區興豐路485號'],
+    ['019399', '台北１０１店', '台北市信義區市府路45號B1'], ['018527', '台大醫院店', '台北市中正區中山南路7號B1樓'], ['026048', '竹崎中山店', '嘉義縣竹崎鄉中山路282號']]
+    .map(([code, name, addr]) => ({ code, name, addr }));
+  const storeState = (r) => GB.storeCheck({ storeCode: r[F.storeCode], storeName: r[F.storeName], storeCheck: r[F.storeCheck] });
+  function checkPair(code, name) {
+    const key = storeKey(name);
+    const off = STORE_MAP.find((s) => s.code === code) || null;
+    const c = { state: 'bad', code, name, official: off, byName: null };
+    if (off && storeKey(off.name) === key) { c.state = 'ok'; return c; }
+    const hits = key ? STORE_MAP.filter((s) => storeKey(s.name).includes(key)) : [];
+    const same = hits.find((s) => storeKey(s.name) === key);
+    if (same) { c.byName = same; return c; }
+    if (off && key.length >= 2 && (storeKey(off.name).includes(key) || key.includes(storeKey(off.name)) || (!hits.length && nearName(storeKey(off.name), key)))) { c.state = 'ok'; return c; }
+    let like = hits.length ? hits : STORE_MAP.filter((s) => nearName(storeKey(s.name), key));
+    if (like.length > 1) like = like.filter((s) => nearCode(s.code, code));
+    if (like.length === 1) c.byName = like[0];
+    return c;
+  }
+  function nearCode(a, b) {
+    const d = [0, 1, 2, 3, 4, 5].filter((i) => a[i] !== b[i]);
+    return d.length === 1 || (d.length === 2 && d[1] === d[0] + 1 && a[d[0]] === b[d[1]] && a[d[1]] === b[d[0]]);
+  }
+  function nearName(a, b) {
+    if (a.length < b.length) [a, b] = [b, a];
+    if (a.length < 3 || a.length - b.length > 1) return false;
+    let i = 0;
+    while (i < b.length && a[i] === b[i]) i++;
+    return a.slice(i + 1) === (a.length === b.length ? b.slice(i + 1) : b.slice(i));
+  }
+  const storeMark = (c, name) => { const o = c.official || {}; const n = c.byName || {}; return [c.state === 'ok' ? '✓' : '✗', c.code, name, o.name || '', o.addr || '', n.code || '', n.name || '', n.addr || ''].join('｜'); };
+  function checkStore(req) {
+    const [bad, code, name] = cleanStore(req.storeCode, req.storeName);
+    return bad || { ok: true, check: checkPair(code, name) };
+  }
   function setStore(db, r, req, isMine, who) {
     if (!r || !isMine(r)) return err('FORBIDDEN', '這筆不是你的訂單');
-    const [bad, code, name] = cleanStore(req.storeCode, req.storeName);
+    const [bad, code, name0] = cleanStore(req.storeCode, req.storeName);
     if (bad) return bad;
+    const chk = checkPair(code, name0);
+    if (chk.state === 'bad') return err('STORE', '店號和店名對不起來，請再確認');
+    const name = chk.official.name;
+    const wrong = storeState(r).state === 'bad' ? r[F.storeCode] + ' ' + r[F.storeName] : '';
     const why = storeLocked(r);
     if (why) return err('STATE', why);
-    const targets = [r].concat(req.applyAll === true ? db.rows.filter((x) => x !== r && isMine(x) && !x[F.storeCode] && !storeLocked(x)) : []);
+    const targets = [r].concat(req.applyAll === true ? db.rows.filter((x) => x !== r && isMine(x) && (!x[F.storeCode] || (wrong && x[F.storeCode] + ' ' + x[F.storeName] === wrong)) && !storeLocked(x)) : []);
     let n = 0;
     targets.forEach((x) => {
       if (String(x[F.storeCode]) === code && String(x[F.storeName]) === name) return;
+      x[F.storeCheck] = storeMark(chk, name);
       db.log.push([now(), who, '消費者填門市', x[F.orderId], '取貨門市', [x[F.storeCode], x[F.storeName]].filter(String).join(' '), code + ' ' + name]);
       x[F.storeCode] = code; x[F.storeName] = name; x[F.storeAt] = now();
       x[F.version]++; x[F.updatedAt] = now(); x[F.updatedBy] = who; n++;
@@ -224,6 +269,7 @@
     if (r[F.payStatus] !== '下單成功') return '還沒對帳成功';
     if (r[F.shipStatus] !== '未匯入') return '已經匯出過了（' + r[F.shipStatus] + '）';
     if (!/^\d{6}$/.test(String(r[F.storeCode]))) return '還沒填全家門市';
+    if (storeState(r).state === 'bad') return '店號和店名對不起來，要先改好門市';
     if (!/^09\d{8}$/.test(String(r[F.phone]).replace(/\D/g, ''))) return '電話不是 09 開頭的 10 碼手機';
     if (!String(r[F.name]).trim()) return '沒有姓名';
     if (!String(r[F.batch])) return '還沒排進出貨批次';
@@ -236,6 +282,7 @@
     if (String(r[F.batch])) return '已經在第 ' + r[F.batch] + ' 批';
     if (r[F.shipStatus] !== '未匯入') return '出貨狀態是「' + r[F.shipStatus] + '」';
     if (!/^\d{6}$/.test(String(r[F.storeCode]))) return '還沒填全家門市';
+    if (storeState(r).state === 'bad') return '店號和店名對不起來，要先改好門市';
     return '';
   }
   function shipItem(r) {
@@ -323,6 +370,7 @@
       if (!mine.some((r) => String(r[F.payLast5]).split('/').includes(l))) return err('NOT_FOUND', '電話或末五碼對不上');
       return ask(db, mine.find((r) => r[F.orderId] === req.orderId), req.text, '消費者（電話 ' + maskPhone(p) + '）');
     }
+    if (req.action === 'checkStore') return checkStore(req);
     if (req.action === 'setStore' && !req.token) {
       const p = String(req.phone || '').replace(/\D/g, '');
       const l = String(req.last5 || '').replace(/\D/g, '');
@@ -466,7 +514,7 @@
         }
         let any = false;
         Object.keys(c.fields).forEach((k) => {
-          const v = String(c.fields[k]).trim();
+          const v = k === 'storeCheck' && c.fields[k] ? ['✓人工', r[F.storeCode], r[F.storeName]].join('｜') : String(c.fields[k]).trim();
           if (String(r[F[k]]) !== v) { db.log.push([now(), email, '後台修改', c.orderId, LABELS[k] || k, String(r[F[k]]), v]); r[F[k]] = v; any = true; }
         });
         if (any) { r[F.version]++; r[F.updatedAt] = now(); r[F.updatedBy] = email; changed.push(r); }
@@ -474,6 +522,12 @@
       });
       save(db);
       return { ok: true, results, rows: changed };
+    }
+    if (req.action === 'checkStores') {
+      const rows = db.rows.filter((r) => /^\d{6}$/.test(String(r[F.storeCode])) && r[F.shipStatus] !== '已出貨' && !['已取消', '已退款'].includes(r[F.payStatus]) && !storeState(r).state);
+      rows.forEach((r) => { r[F.storeCheck] = storeMark(checkPair(String(r[F.storeCode]), String(r[F.storeName])), r[F.storeName]); });
+      save(db);
+      return { ok: true, rows, left: 0, unknown: 0 };
     }
     if (req.action === 'exportHaomai') {
       const ids = Array.isArray(req.orderIds) ? req.orderIds : [];
@@ -518,7 +572,7 @@
         if (x0.shipped === true && (s0 === '未匯入' || s0 === '已匯入好賣+')) next.shipStatus = '已出貨';
         else if (s0 === '未匯入' && r[F.payStatus] === '下單成功') next.shipStatus = '已匯入好賣+';
         if (x0.cancelled === true) out.cancelled.push(x.orderId);
-        if (x.storeCode && (x.storeCode !== String(r[F.storeCode]) || (x.storeName && r[F.storeName] && storeKey(x.storeName) !== storeKey(r[F.storeName])))) out.mismatch.push(x.orderId);
+        if (x.storeCode && (x.storeCode !== String(r[F.storeCode]) || (x.storeName && r[F.storeName] && !/^(ok|manual)$/.test(storeState(r).state) && storeKey(x.storeName) !== storeKey(r[F.storeName])))) out.mismatch.push(x.orderId);
         const keys = Object.keys(next);
         if (!keys.length) { out.same++; return; }
         keys.forEach((k) => { db.log.push([now(), email, '匯入好賣+訂單檔', x.orderId, LABELS[k] || k, String(r[F[k]]), next[k]]); r[F[k]] = next[k]; });

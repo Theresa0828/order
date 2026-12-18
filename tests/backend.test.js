@@ -639,13 +639,13 @@ test('舊總表（沒有好賣+訂單編號欄）第一次讀取時自動補欄�
 });
 
 test('消費者填取貨門市：只能填自己的、店號 6 碼＋店名、可以一次套用到自己其他訂單；匯出好賣+後就鎖住', () => {
-  const KEEP = gas.ORDER_FIELDS.map((f) => f[0]).filter((k) => ['storeCode', 'storeName', 'storeAt', 'version', 'updatedAt', 'updatedBy'].indexOf(k) < 0);
+  const KEEP = gas.ORDER_FIELDS.map((f) => f[0]).filter((k) => ['storeCode', 'storeName', 'storeAt', 'storeCheck', 'version', 'updatedAt', 'updatedBy'].indexOf(k) < 0);
   const id = 'A-0003'; // owner 自己的訂單
   const keep = byId(id).slice();
   const res = call(owner, 'setStore', { orderId: id, storeCode: ' ０２２１３０ ', storeName: ' 全家六張黎店 ' });
   assert.ok(res.ok, JSON.stringify(res));
   assert.strictEqual(res.orders[0].storeCode, '022130', '全形轉半形、去空白');
-  assert.strictEqual(res.orders[0].storeName, '全家六張黎店');
+  assert.strictEqual(res.orders[0].storeName, '六張黎店', '存官方店名');
   const after = byId(id);
   KEEP.forEach((k) => assert.strictEqual(after[F[k]], keep[F[k]], k + ' 不能被改到'));
   assert.strictEqual(after[F.version], keep[F.version] + 1);
@@ -653,7 +653,7 @@ test('消費者填取貨門市：只能填自己的、店號 6 碼＋店名、�
   const mineNow = call(owner, 'myOrders').orders.find((o) => o.orderId === id);
   assert.strictEqual(mineNow.storeCode, '022130', '消費者頁看得到');
   assert.strictEqual(mineNow.storeHint, null, '填過就不再給提示');
-  assert.ok(call(owner, 'log', { orderId: id }).entries.some((e) => e[2] === '消費者填門市' && e[6] === '022130 全家六張黎店'));
+  assert.ok(call(owner, 'log', { orderId: id }).entries.some((e) => e[2] === '消費者填門市' && e[6] === '022130 六張黎店'));
   // 別人不能幫你填、格式不對
   assert.strictEqual(call('someone.else@gmail.com', 'setStore', { orderId: id, storeCode: '022130', storeName: '六張黎店' }).error, 'FORBIDDEN');
   assert.strictEqual(call(owner, 'setStore', { orderId: id, storeCode: '22130', storeName: '六張黎店' }).error, 'BAD_REQUEST', '少一碼');
@@ -697,6 +697,123 @@ test('消費者填取貨門市：只能填自己的、店號 6 碼＋店名、�
   assert.strictEqual(call(owner, 'update', { changes: [{ orderId: id, version: byId(id)[F.version], fields: { storeCode: '12' } }] }).error, 'BAD_REQUEST');
   // 還原，不影響後面的測試
   call(owner, 'update', { changes: [{ orderId: id, version: byId(id)[F.version], fields: { shipStatus: '未匯入' } }] });
+});
+
+test('門市檢查：店號和店名互對，對不上的不能存，並告訴他兩邊各是哪一間', () => {
+  const chk = (code, name) => gas.checkStorePairs_([{ code, name }])[0];
+  assert.strictEqual(chk('022130', '六張黎店').state, 'ok');
+  assert.strictEqual(chk('022130', '全家便利商店 六張黎 門市').state, 'ok', '寫法不同一樣算對');
+  assert.strictEqual(chk('019399', '臺北101').state, 'ok', '全形數字、臺＝台');
+  assert.strictEqual(chk('022130', '台北六張黎店').state, 'ok', '多寫幾個字，沒有另一間叫這名字');
+  assert.strictEqual(chk('026048', '中山店').state, 'ok', '少寫幾個字，沒有剛好叫中山的店');
+  const a = chk('022132', '六張黎店');
+  assert.strictEqual(a.state, 'bad');
+  assert.strictEqual(a.official.name, '八德新市店');
+  assert.strictEqual(a.byName.code, '022130', '用店名反查店號');
+  const b = chk('022132', '新市店');
+  assert.strictEqual(b.state, 'bad', '名字像，但真的有另一間叫新市店');
+  assert.strictEqual(b.byName.code, '015555');
+  const near = (code, name) => { const c = chk(code, name); return [c.state, c.byName && c.byName.code]; };
+  // 店號對、店名只差一個字：算對（確認畫面會顯示地址）
+  ['六張犁店', '六張店', '六張黎黎店'].forEach((n) => assert.strictEqual(chk('022130', n).state, 'ok', n));
+  ['樹林柑園店', '樹林新甘園店'].forEach((n) => assert.strictEqual(chk('022131', n).state, 'ok', n));
+  assert.strictEqual(chk('022131', '樹林園店').state, 'bad', '差兩個字就要確認');
+  assert.strictEqual(chk('026048', '宜蘭中山店').state, 'bad', '真的有另一間叫這名字');
+  // 店號打錯、店名對：用店名找回來
+  ['022131', '022310', '022730', '221300'].forEach((c) => assert.deepStrictEqual(near(c, '六張黎店'), ['bad', '022130'], c));
+  // 兩個都打錯一點
+  assert.deepStrictEqual(near('022310', '六張店'), ['bad', '022130']);
+  assert.deepStrictEqual(near('022133', '樹林柑園店'), ['bad', '022131']);
+  assert.deepStrictEqual(near('022123', '八德心市店'), ['bad', '022132']);
+  // 好幾間都像：店號只差一碼的那間才建議；分不出來就不亂猜
+  assert.deepStrictEqual(near('026047', '中山店'), ['bad', '026048']);
+  assert.deepStrictEqual(near('999999', '中山店'), ['bad', null]);
+  const none = chk('999999', '六張黎店');
+  assert.deepStrictEqual([none.state, none.official, none.byName.code], ['bad', null, '022130'], '沒有這個店號');
+  // 地圖連不上、壞掉、改版：是「沒辦法檢查」，不可以說人家填錯
+  E.cache.clear();
+  ['503', 'throw'].forEach((d) => { E.map.down = d; assert.strictEqual(chk('999999', '六張黎店').state, 'unknown', d); });
+  E.map.down = '';
+  ['<html>維護中</html>', '店鋪代號(022130)搜尋 goNext(&quot;A-1&quot;)'].forEach((x) => { E.map.html = x; assert.strictEqual(chk('022130', '六張黎店').state, 'unknown'); });
+  E.map.html = '';
+  // 查過的記住，不會一直去問地圖
+  chk('022130', '六張黎店');
+  const n = E.map.count;
+  chk('022130', '六張黎店');
+  assert.strictEqual(E.map.count, n);
+
+  const id = 'A-0003';
+  const before = byId(id).slice();
+  const c = call(owner, 'checkStore', { storeCode: '022131', storeName: '六張黎店' });
+  assert.deepStrictEqual([c.check.state, c.check.official.name, c.check.byName.code], ['bad', '樹林新柑園店', '022130']);
+  const bad = call(owner, 'setStore', { orderId: id, storeCode: '022131', storeName: '六張黎店' });
+  assert.strictEqual(bad.error, 'STORE');
+  assert.ok(/樹林新柑園店/.test(bad.message));
+  assert.deepStrictEqual(byId(id), before, '沒有存進去');
+  assert.strictEqual(call('', 'checkStore', { phone: '0900000000', last5: '00000', storeCode: '022130', storeName: '六張黎店' }).error, 'NOT_FOUND', '沒登入要用電話＋末五碼');
+});
+
+test('門市檢查：已經填的也檢查，填錯的擋住不能分批；團主可以按沒問題；改了門市就重新檢查', () => {
+  const [good, wrong, gone, paidOff, inBatch] = orders().filter((r) => r[F.product] === 'D' && !r[F.batch] && r[F.shipStatus] === '未匯入').slice(0, 5).map((r) => r[F.orderId]);
+  const up = (id, f) => call(owner, 'update', { changes: [{ orderId: id, version: byId(id)[F.version], fields: f }] });
+  up(good, { payStatus: '下單成功', storeCode: '022130', storeName: '全家六張黎' });
+  up(wrong, { payStatus: '下單成功', storeCode: '022132', storeName: '六張黎店' });
+  up(gone, { payStatus: '待對帳', storeCode: '999999', storeName: '不存在店' });
+  up(paidOff, { payStatus: '已取消', storeCode: '999999', storeName: '不存在店' });
+  up(inBatch, { payStatus: '下單成功', storeCode: '022131', storeName: '樹林新柑園店' });
+  const state = (id) => gas.storeCheckOf_(byId(id)).state;
+  assert.strictEqual(state(wrong), '', '還沒檢查');
+  E.cache.clear();
+  E.map.down = '503';
+  const off = call(owner, 'checkStores');
+  assert.ok(off.ok && off.unknown > 0 && !off.rows.length, '地圖連不上就先不記');
+  assert.strictEqual(state(wrong), '');
+  E.map.down = '';
+  const snap = orders().map((r) => r.slice());
+  const res = call(owner, 'checkStores');
+  assert.ok(res.ok, JSON.stringify(res));
+  assert.strictEqual(res.left, 0);
+  orders().forEach((r, i) => { const a = r.slice(); const b = snap[i]; a[F.storeCheck] = b[F.storeCheck] = ''; assert.deepStrictEqual(a, b, '只寫門市檢查這一欄'); });
+  assert.deepStrictEqual([good, wrong, gone, paidOff, inBatch].map(state), ['ok', 'bad', 'bad', '', 'ok']);
+  assert.strictEqual(byId(good)[F.storeName], '全家六張黎', '不幫他改字');
+  assert.strictEqual(call(owner, 'checkStores').rows.length, 0, '檢查過的不重複檢查');
+  assert.ok(call(owner, 'log', { orderId: wrong }).entries.some((e) => e[2] === '門市檢查' && /八德新市店/.test(e[6])));
+  // 填錯的不能排進批次
+  const mb = call(owner, 'makeBatch', { product: 'D', orderIds: [good, wrong] });
+  assert.deepStrictEqual(mb.rows.map((r) => r[F.orderId]), [good]);
+  assert.ok(/對不起來/.test(mb.skipped[0].reason));
+  call(owner, 'unbatch', { orderIds: [good] });
+  // 團主按「沒問題」
+  assert.strictEqual(up(wrong, { storeCheck: '✓｜亂寫' }).error, 'BAD_REQUEST');
+  up(wrong, { storeCheck: '人工' });
+  assert.strictEqual(state(wrong), 'manual');
+  // 改了店號：之前的檢查不算數
+  up(wrong, { storeCode: '022130' });
+  assert.strictEqual(state(wrong), '');
+  call(owner, 'checkStores');
+  assert.strictEqual(state(wrong), 'ok');
+  assert.strictEqual(call('nobody@gmail.com', 'checkStores').error, 'FORBIDDEN');
+});
+
+test('門市檢查：消費者自己看得到填錯了，改一次，填錯成一樣的其他訂單一起改', () => {
+  const mine = orders().filter((r) => gas.normEmail_(r[F.email]) === gas.normEmail_(owner) && r[F.shipStatus] === '未匯入').map((r) => r[F.orderId]);
+  assert.ok(mine.length >= 2);
+  const saved = mine.map((id) => byId(id).slice());
+  mine.forEach((id) => call(owner, 'update', { changes: [{ orderId: id, version: byId(id)[F.version], fields: { storeCode: '022131', storeName: '六張黎店' } }] }));
+  call(owner, 'checkStores');
+  const seen = call(owner, 'myOrders').orders.filter((o) => mine.includes(o.orderId));
+  assert.ok(seen.every((o) => o.storeBad && o.storeBad.official.name === '樹林新柑園店' && o.storeBad.byName.code === '022130'));
+  const r = call(owner, 'setStore', { orderId: mine[0], storeCode: '022130', storeName: '六張黎店', applyAll: true });
+  assert.ok(r.ok, JSON.stringify(r));
+  mine.forEach((id) => assert.deepStrictEqual([byId(id)[F.storeCode], gas.storeCheckOf_(byId(id)).state], ['022130', 'ok'], id));
+  assert.ok(r.orders.every((o) => o.storeBad === null));
+  // 地圖連不上時先收下，之後後台會補檢查
+  E.cache.clear();
+  E.map.down = 'throw';
+  assert.ok(call(owner, 'setStore', { orderId: mine[0], storeCode: '022132', storeName: '八德新市店' }).ok);
+  E.map.down = '';
+  assert.strictEqual(gas.storeCheckOf_(byId(mine[0])).state, '');
+  mine.forEach((id, i) => call(owner, 'update', { changes: [{ orderId: id, version: byId(id)[F.version], fields: { storeCode: saved[i][F.storeCode], storeName: saved[i][F.storeName] } }] }));
 });
 
 test('匯出好賣+：只匯出對帳成功、填了門市、還沒匯出的；匯出後改成已匯入好賣+，不能匯出的說原因', () => {

@@ -28,18 +28,22 @@
     if (!o.hmStore) return false;
     const [code, ...rest] = String(o.hmStore).split(' ');
     const name = rest.join(' ');
+    if (/^(ok|manual)$/.test(GB.storeCheck(o).state)) return code !== String(o.storeCode); // 店名已經對過，只比店號
     return code !== String(o.storeCode) || (!!name && !!o.storeName && storeKey(name) !== storeKey(o.storeName));
   }
   const storeLabel = (o) => (o.storeCode ? '全家' + String(o.storeName || '').replace(/^全家(便利商店)?/, '') + '（' + o.storeCode + '）' : '');
   // 出貨批次序號：A1-07＝A 團第 1 批第 7 個包裹（包裹上、貼單對照表上都寫這個）
   const seqLabel = (o) => (o.batch ? o.batch + '-' + String(o.seq).padStart(2, '0') : '');
+  // 門市填錯：店號和店名對不上全家門市資料（還沒寄出的才算）
+  const storeBad = (o) => o.shipStatus !== '已出貨' && GB.storeCheck(o).state === 'bad';
+  const inShip = (o) => !!o.batch || o.shipStatus !== '未匯入'; // 已經分批或匯出：門市填錯放在「要處理」，其他放在 ② 門市
   const STAGE = {
     pay: (o) => o.payStatus === '待對帳' || o.payStatus === '未匯款',
-    store: (o) => ok(o) && o.shipStatus === '未匯入' && !o.storeCode && !o.batch, // 下單成功、還沒填門市
-    batch: (o) => ok(o) && o.shipStatus === '未匯入' && !!o.storeCode && !o.batch, // 門市填好，等團主分批
+    store: (o) => ok(o) && o.shipStatus === '未匯入' && (!o.storeCode || storeBad(o)) && !o.batch, // 下單成功、還沒填門市（或填錯）
+    batch: (o) => ok(o) && o.shipStatus === '未匯入' && !!o.storeCode && !storeBad(o) && !o.batch, // 門市填好，等團主分批
     ship: (o) => ok(o) && !!o.batch && o.shipStatus !== '已出貨' && o.shipStatus !== '缺貨', // 在出貨批次裡、還沒寄出
     shipped: (o) => o.shipStatus === '已出貨',
-    todo: (o) => !closed(o) && (o.payStatus === '金額有誤' || o.changed === '是' || o.sourceMissing === '是' || o.shipStatus === '缺貨' || mismatch(o)),
+    todo: (o) => !closed(o) && (o.payStatus === '金額有誤' || o.changed === '是' || o.sourceMissing === '是' || o.shipStatus === '缺貨' || mismatch(o) || (storeBad(o) && inShip(o))),
   };
   function stageText(o) {
     if (closed(o)) return [o.payStatus, 'gray'];
@@ -47,6 +51,7 @@
     if (o.payStatus === '未匯款') return ['沒填後五碼', 'gray'];
     if (o.payStatus === '待對帳') return ['待對帳', 'b'];
     if (o.batch && o.shipStatus !== '已出貨' && o.shipStatus !== '缺貨') return [seqLabel(o) + (o.shipStatus === '未匯入' ? ' 包貨中' : ' 待寄出'), 'o'];
+    if (o.shipStatus === '未匯入' && storeBad(o)) return ['門市填錯', 'red'];
     if (o.shipStatus === '未匯入') return o.storeCode ? ['待分批', 'b'] : ['等填門市', 'o'];
     return ({ '已匯入好賣+': ['已匯入好賣+', 'o'], 已出貨: ['已出貨', 'green'], 缺貨: ['缺貨', 'red'] })[o.shipStatus] || [o.shipStatus, 'gray'];
   }
@@ -105,6 +110,7 @@
     reindex();
     topBtns(true);
     render();
+    verifyStores();
   }
 
   function toObj(arr) { const o = {}; S.fields.forEach((f, i) => { o[f] = arr[i]; }); return o; }
@@ -161,6 +167,7 @@
         await loadAll(true);
         return;
       }
+      const storeTouched = queue[0].some((c) => 'storeCode' in c.fields || 'storeName' in c.fields || c.fields.storeCheck === '');
       queue.shift();
       let differs = false;
       res.rows.forEach((arr) => {
@@ -173,10 +180,83 @@
         Object.assign(cur, srv); // 同一個物件：打開中的詳細資料也拿得到新版本
       });
       if (differs) render();
+      if (storeTouched) recheck = true;
     }
     pumping = false;
     saveState('✓ 已儲存');
     setTimeout(() => { if (!pumping) saveState(''); }, 2000);
+    if (recheck) { recheck = false; verifyStores(); }
+  }
+
+  // ---------- 門市檢查：已經填的門市，用全家門市資料對店號和店名 ----------
+  // 打開後台、或改了門市後自動檢查還沒檢查過的；查過的記在試算表，不會重複查
+  let recheck = false;
+  const SC = { busy: false, again: false, fail: '' };
+  const unchecked = (o) => !closed(o) && o.shipStatus !== '已出貨' && /^\d{6}$/.test(String(o.storeCode || '')) && !GB.storeCheck(o).state;
+  async function verifyStores() {
+    if (S.fields.indexOf('storeCheck') < 0) return; // 後端還是舊版
+    if (SC.busy) { SC.again = true; return; }
+    if (!S.rows.some(unchecked)) return;
+    SC.busy = true;
+    SC.fail = '';
+    showStoreState();
+    let found = 0;
+    try {
+      for (let i = 0; i < 50; i++) {
+        const res = await GB.api('checkStores', {});
+        res.rows.map(toObj).forEach((srv) => {
+          const o = get(srv.orderId);
+          if (!o) return;
+          o.storeCheck = srv.storeCheck; // 只更新檢查結果，不動畫面上正在改的其他欄位
+          if (storeBad(o)) found++;
+        });
+        if (res.unknown) SC.fail = '有 ' + res.unknown + ' 間暫時查不到';
+        if (!res.left || (res.unknown && !res.rows.length)) break;
+      }
+    } catch (e) { SC.fail = e.code === 'AUTH' ? '' : e.message; }
+    SC.busy = false;
+    if (found) {
+      render();
+      toast('有 ' + found + ' 筆門市的店號和店名對不起來，請看 ② 門市', true);
+    } else showStoreState();
+    if (SC.again) { SC.again = false; verifyStores(); }
+  }
+  function storeStateText() {
+    const n = S.rows.filter(unchecked).length;
+    if (SC.busy) return '⏳ 正在用全家門市資料檢查店號和店名…';
+    if (n) return '還有 ' + n + ' 筆門市沒檢查到' + (SC.fail ? '（' + SC.fail + '）' : '');
+    return '✓ 填好的門市都檢查過了（對照全家門市資料）';
+  }
+  function showStoreState() {
+    const el = document.getElementById('scState');
+    if (!el) return;
+    clear(el).append(storeStateText());
+    if (!SC.busy && S.rows.some(unchecked)) el.append(' ', h('button', { class: 'btn sm', type: 'button', onclick: verifyStores }, '再檢查一次'));
+  }
+  /** 門市填錯的卡片：兩邊各是哪一間，按一下改成對的 */
+  function badStoreCard(o) {
+    const c = GB.storeCheck(o);
+    const a = c.official;
+    const b = c.byName && !(a && c.byName.code === a.code) ? c.byName : null;
+    const nm = String(o.storeName).replace(/^全家(便利商店)?/, '');
+    const use = (s) => act(o, { storeCode: s.code, storeName: s.name }, (o.name || o.orderId) + ' 改成全家' + s.name);
+    return {
+      flags: [h('span', { class: 'pill red' }, '門市填錯'), h('div', { class: 'sc-info' },
+        h('div', null, '他填：', h('b', null, o.storeCode + ' ' + o.storeName)),
+        h('div', null, '店號 ' + o.storeCode + '：', a ? [h('b', null, '全家' + a.name), '・' + a.addr] : '全家沒有這個店號'),
+        h('div', null, '店名「' + nm + '」：', c.byName ? [storeKey(c.byName.name) === storeKey(nm) ? '' : '可能是 ', h('b', null, c.byName.code + ' 全家' + c.byName.name), '・' + c.byName.addr] : '找不到叫這個名字的店'),
+        o.store ? h('div', null, '下單時寫：' + o.store) : null)],
+      actions: [a ? ['用店號：' + a.name, 'sm', () => use(a)] : null, b ? ['用店名：' + b.code, 'sm', () => use(b)] : null,
+        ['沒問題', 'sm', () => okStore(o)]].filter(Boolean),
+    };
+  }
+  async function okStore(o) {
+    if (!(await GB.ask('確定「' + o.storeCode + ' ' + o.storeName + '」沒問題嗎？\n之後不會再提醒這筆。', '沒問題'))) return;
+    await save([{ orderId: o.orderId, version: o.version, fields: { storeCheck: '人工' } }]);
+    const cur = get(o.orderId);
+    if (cur.storeCheck === '人工') cur.storeCheck = ['✓人工', cur.storeCode, cur.storeName].join('｜'); // 存好前畫面先改
+    render();
+    toast('已標成沒問題');
   }
   window.addEventListener('beforeunload', (e) => { if (queue.length) { e.preventDefault(); e.returnValue = ''; } });
 
@@ -559,22 +639,34 @@
 
   // ---------- ② 門市：下單成功、還沒填門市的人 ----------
   function viewStore() {
-    const rows = pick(STAGE.store);
+    const rows = pick((o) => STAGE.store(o) && !storeBad(o));
+    const bad = pick((o) => storeBad(o) && !inShip(o));
+    body.appendChild(h('p', { class: 'fine pad', id: 'scState' }));
+    showStoreState();
+    if (bad.length) {
+      body.appendChild(h('div', { class: 'card soft-o' },
+        h('b', null, '⚠ ' + bad.length + ' 筆店號和店名對不起來'),
+        h('div', { class: 'fine' }, '改好之前不會排進出貨。消費者打開查詢頁也會看到，可以自己改；你知道是哪間的話，直接按下面的按鈕改。'),
+        h('button', { class: 'btn full', style: 'margin-top:8px', onclick: () => copyReminder(bad, true) }, '📋 複製提醒文字（' + bad.length + ' 筆），請他們改')));
+      bad.forEach((o) => { const x = badStoreCard(o); body.appendChild(card(o, { key: 'name', flags: x.flags, actions: x.actions })); });
+    }
     if (rows.length) {
       body.appendChild(h('div', { class: 'card soft-o' },
         h('div', { class: 'fine' }, '消費者到查詢頁自己填全家門市（店號＋店名），填好會自動移到 ③ 分批。'),
         h('button', { class: 'btn full', style: 'margin-top:8px', onclick: () => copyReminder(rows) }, '📋 複製提醒文字（' + rows.length + ' 筆），貼到群組')));
     }
-    list(rows, { key: 'name' }, S.q.store ? '找不到「' + S.q.store + '」' : '下單成功的人都填好門市了！');
-    more('還沒對帳、但已經先填好門市', pick((o) => STAGE.pay(o) && !!o.storeCode), { key: 'name', dim: true, showStore: true });
+    if (rows.length || !bad.length) list(rows, { key: 'name' }, S.q.store ? '找不到「' + S.q.store + '」' : '下單成功的人都填好門市了！');
+    more('還沒對帳、但已經先填好門市', pick((o) => STAGE.pay(o) && !!o.storeCode && !storeBad(o)), { key: 'name', dim: true, showStore: true });
   }
 
-  async function copyReminder(rows) {
+  async function copyReminder(rows, wrong) {
     // 群組裡只公布「名字第一個字＋手機末 3 碼」（例：陳 678），依末 3 碼排，好找又不露全名
     const tag = (o) => { const d = String(o.phone || '').replace(/\D/g, ''); const f = Array.from(String(o.name || '').trim())[0] || ''; return (f + ' ' + (d.length >= 3 ? d.slice(-3) : '')).trim(); };
     const who = Array.from(new Set(rows.slice().sort((a, b) => String(a.phone || '').replace(/\D/g, '').slice(-3).localeCompare(String(b.phone || '').replace(/\D/g, '').slice(-3))).map(tag).filter(Boolean)));
     const url = new URL(CONSUMER_URL, location.href).href;
-    const text = '📍 請還沒填取貨門市的朋友，到訂單查詢頁填全家門市（店號＋店名），團主才能幫你寄出喔！\n⚠ 團主開始把訂單交給好賣+寄送後，就不能再改門市，請填你確定會去取貨的店。\n' + url + '\n\n還沒填的人（名字第一個字＋手機末 3 碼）：\n' + who.join('、');
+    const text = wrong
+      ? '⚠ 下面的朋友，你填的全家店號和店名對不起來（不是同一間店），請到訂單查詢頁重新確認門市，不然沒辦法寄出喔！\n' + url + '\n\n要改門市的人（名字第一個字＋手機末 3 碼）：\n' + who.join('、')
+      : '📍 請還沒填取貨門市的朋友，到訂單查詢頁填全家門市（店號＋店名），團主才能幫你寄出喔！\n⚠ 團主開始把訂單交給好賣+寄送後，就不能再改門市，請填你確定會去取貨的店。\n' + url + '\n\n還沒填的人（名字第一個字＋手機末 3 碼）：\n' + who.join('、');
     try { await navigator.clipboard.writeText(text); toast('已複製，貼到群組就好'); } catch (e) { GB.tell(text); }
   }
 
@@ -1165,6 +1257,11 @@
         const [hc, ...hn] = String(o.hmStore).split(' ');
         actions.push(['以好賣+為準', 'sm', () => act(o, { storeCode: hc, storeName: hn.join(' ') || o.storeName }, '已改成好賣+的門市')]);
       }
+      if (storeBad(o) && inShip(o)) {
+        const x = badStoreCard(o);
+        flags.push(...x.flags);
+        actions.push(...x.actions);
+      }
       if (o.changed === '是') {
         flags.push(h('span', { class: 'pill o' }, '表單內容有改'));
         actions.push(['看過了', 'sm', () => act(o, { changed: '' }, '已清除提醒')]);
@@ -1273,7 +1370,8 @@
       ['後五碼', o.payLast5 || '沒填'], o.haomaiNo ? ['好賣+訂單編號', o.haomaiNo] : null, o.hmStore ? ['好賣+取件門市', o.hmStore] : null, o.payAmount !== '' ? ['他填匯款', money(o.payAmount) + (String(o.amountCheck).indexOf('不符') === 0 ? '　' + o.amountCheck : '')] : null,
       o.payRaw ? ['原文', o.payRaw] : null, o.payTime ? ['匯款時間', o.payTime] : null,
       ['姓名', o.name], ['電話', o.phone], o.social ? ['脆／LINE', o.social + (o.notify ? '（' + o.notify + ' 通知）' : '')] : null,
-      ['取貨門市', storeLabel(o) || '還沒填'], o.batch ? ['出貨批次', seqLabel(o) + (o.packedAt ? '・包好了' : '') + (o.labeledAt ? '・貼好了' : '')] : null, o.store ? ['表單上寫的門市', o.store] : null, o.buyerNote ? ['他的備註', o.buyerNote] : null,
+      ['取貨門市', (storeLabel(o) || '還沒填') + ({ ok: '　✓ 對過了', manual: '　✓ 你按過沒問題', bad: '　⚠ 店號和店名對不起來' }[GB.storeCheck(o).state] || '')],
+      GB.storeCheck(o).state === 'ok' && GB.storeCheck(o).official ? ['門市地址', GB.storeCheck(o).official.addr] : null, o.batch ? ['出貨批次', seqLabel(o) + (o.packedAt ? '・包好了' : '') + (o.labeledAt ? '・貼好了' : '')] : null, o.store ? ['表單上寫的門市', o.store] : null, o.buyerNote ? ['他的備註', o.buyerNote] : null,
       ['表單 Email', o.rawEmail], ['下單時間', o.formTime], ['編號', o.orderId]].filter(Boolean);
     const bg = h('div', { class: 'sheet-bg', onclick: (e) => { if (e.target === bg) close(); } },
       h('div', { class: 'sheet', role: 'dialog', 'aria-label': '訂單詳細資料' },

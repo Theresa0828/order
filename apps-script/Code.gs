@@ -86,9 +86,10 @@ var ORDER_FIELDS = [
   ['seq', '批次序號'],            // 這一批的第幾個包裹：包裹上寫「A1-07 姓名 末3碼」
   ['packedAt', '包好時間'],       // 出貨幫手按「包好了」
   ['labeledAt', '貼單時間'],      // 出貨幫手按「貼好了」
+  ['storeCheck', '門市檢查'],     // 店號和店名有沒有對上全家門市地圖（格式見 storeCheckOf_）；改了門市就自動失效、重新檢查
 ];
 var ADDED_FIELDS = { haomaiNo: 1, haomaiAt: 1, storeCode: 1, storeName: 1, storeAt: 1, exportedAt: 1, hmStore: 1, shipNo: 1,
-  batch: 1, seq: 1, packedAt: 1, labeledAt: 1 };
+  batch: 1, seq: 1, packedAt: 1, labeledAt: 1, storeCheck: 1 };
 var BATCH_MAX = 50; // 一批最多幾筆（好賣+一次取得寄件編號、出貨幫手一次包得完）
 // 好賣+匯單：商品金額＋運費＝消費者取貨時付的錢（設定可改）
 var HM_ITEM_DEFAULT = 21;
@@ -136,7 +137,7 @@ var OPTIONAL_MAP = { payTime: 1, social: 1, notify: 1, store: 1, buyerNote: 1 };
 // 後台可以修改的欄位
 var EDITABLE = {
   payStatus: 1, shipStatus: 1, noteCustomer: 1, noteInternal: 1, email: 1, changed: 1, haomaiNo: 1,
-  storeCode: 1, storeName: 1, shipNo: 1,
+  storeCode: 1, storeName: 1, shipNo: 1, storeCheck: 1,
 };
 
 var TZ = 'Asia/Taipei';
@@ -173,11 +174,13 @@ function route_(req) {
   var action = String(req.action || '');
   if (action === 'lookup') return apiLookup_(req.phone, req.last5); // 沒有 Gmail 的消費者
   if (action === 'setStore' && !req.token) return apiSetStore_({ phone: req.phone, last5: req.last5 }, req);
+  if (action === 'checkStore' && !req.token) return apiCheckStore_({ phone: req.phone, last5: req.last5 }, req);
   if (action === 'ask' && !req.token) return apiAsk_({ phone: req.phone, last5: req.last5 }, req.orderId, req.text);
   var email = verifyIdToken_(req.token);
 
   if (action === 'myOrders') return apiMyOrders_(email);
   if (action === 'setStore') return apiSetStore_({ email: email }, req);
+  if (action === 'checkStore') return apiCheckStore_({ email: email }, req);
   if (action === 'ask') return apiAsk_({ email: email }, req.orderId, req.text);
 
   // 出貨幫手頁：團主和出貨幫手都能用（出貨幫手只看得到包貨、貼單需要的資料）
@@ -200,6 +203,7 @@ function route_(req) {
     case 'importHaomai': return apiImportHaomai_(email, req.items);
     case 'makeBatch': return apiMakeBatch_(email, req.product, req.orderIds, req.batch, req.seqs);
     case 'unbatch': return apiUnbatch_(email, req.orderIds);
+    case 'checkStores': return apiCheckStores_(email);
     case 'previewAs': return apiPreviewAs_(req.orderId);
     case 'reply': return apiReply_(email, req.orderId, req.text, req.done === true);
     default: throw userErr_('BAD_REQUEST', '未知的操作');
@@ -418,6 +422,11 @@ function apiSetStore_(who, req) {
   var rk = 'str_' + id;
   var tries = Number(cache.get(rk) || 0);
   if (tries >= 10) throw userErr_('LIMIT', '這筆訂單修改太多次了，請 1 小時後再試，或留言給團主');
+  // 店號和店名要對得上全家門市地圖才存；地圖暫時連不上就先收下，之後後台會補檢查
+  var chk = checkStorePairs_([{ code: code, name: name }])[0];
+  if (chk.state === 'bad') throw userErr_('STORE', storeBadText_(chk));
+  if (chk.state === 'ok') name = chk.official.name;
+  var mark = storeMark_(chk);
 
   return withLock_(function () {
     var t = readOrders_();
@@ -431,11 +440,12 @@ function apiSetStore_(who, req) {
     var why = storeLocked_(row);
     if (why) throw userErr_('STATE', why);
 
-    // 要一起填的：這筆＋（勾選時）自己其他還沒填、還能改的
+    // 要一起填的：這筆＋（勾選時）自己其他還能改的：還沒填的、和這筆填錯成一樣的
     var targets = [i];
+    var wrong = storeCheckOf_(row).state === 'bad' ? row[F.storeCode] + ' ' + row[F.storeName] : '';
     if (req.applyAll === true) {
       t.rows.forEach(function (r, k) {
-        if (k !== i && r[F.orderId] && isMine(r) && !r[F.storeCode] && !storeLocked_(r)) targets.push(k);
+        if (k !== i && r[F.orderId] && isMine(r) && (!r[F.storeCode] || (wrong && r[F.storeCode] + ' ' + r[F.storeName] === wrong)) && !storeLocked_(r)) targets.push(k);
       });
     }
     var now = nowStr_();
@@ -445,9 +455,13 @@ function apiSetStore_(who, req) {
     targets.forEach(function (k) {
       var r = t.rows[k];
       var old = [r[F.storeCode], r[F.storeName]].filter(String).join(' ');
-      if (String(r[F.storeCode]) === code && String(r[F.storeName]) === name) return;
+      if (String(r[F.storeCode]) === code && String(r[F.storeName]) === name) {
+        if (mark && String(r[F.storeCheck]) !== mark) { r[F.storeCheck] = mark; touched[k] = 1; }
+        return;
+      }
       r[F.storeCode] = code;
       r[F.storeName] = name;
+      r[F.storeCheck] = mark;
       r[F.storeAt] = now;
       r[F.version] = Number(r[F.version]) + 1;
       r[F.updatedAt] = now;
@@ -455,7 +469,7 @@ function apiSetStore_(who, req) {
       touched[k] = 1;
       logs.push([now, label, '消費者填門市', r[F.orderId], '取貨門市', old, code + ' ' + name]);
     });
-    if (logs.length) {
+    if (Object.keys(touched).length) {
       writeOrders_(t, touched);
       appendLog_(logs);
       bumpDataVersion_();
@@ -493,6 +507,222 @@ function cleanStoreName_(v) {
 function storeKey_(n) {
   return toHalf_(String(n || '')).replace(/\s+/g, '').replace(/臺/g, '台')
     .replace(/^(全家便利商店|全家)/, '').replace(/(門市|店)$/, '');
+}
+
+// ------------------------------------------------------------
+// 門市檢查：店號和店名互相對（資料來自全家物流的門市地圖，就是消費者填門市時打開的那個網頁）
+// ------------------------------------------------------------
+var STORE_MAP_URL = 'https://mfme.map.com.tw/storeList.aspx';
+var STORE_PAIRS_MAX = 60; // 後台一次最多檢查幾間（沒檢查完的，網頁會接著再叫一次）
+var STORE_TRY_CAP = 40;   // 同一個消費者每小時最多查幾次
+
+/**
+ * 「門市檢查」欄：結果｜店號｜店名｜這個店號的官方店名｜地址｜店名查到的店號｜店名｜地址
+ * 結果：✓ 對得上、✓人工 團主按「沒問題」、✗ 對不上。
+ * 裡面記著當時檢查的店號和店名，之後門市被改過就不算數（state 空白＝還沒檢查）。
+ */
+function storeCheckOf_(r) {
+  var p = String(r[F.storeCheck] || '').split('｜');
+  if (!r[F.storeCode] || p[1] !== String(r[F.storeCode]) || p[2] !== String(r[F.storeName])) return { state: '' };
+  return {
+    state: { '✓': 'ok', '✓人工': 'manual', '✗': 'bad' }[p[0]] || '',
+    code: p[1], name: p[2],
+    official: p[3] ? { code: p[1], name: p[3], addr: p[4] || '' } : null,
+    byName: p[5] ? { code: p[5], name: p[6] || '', addr: p[7] || '' } : null,
+  };
+}
+
+function storeMark_(c) {
+  if (c.state !== 'ok' && c.state !== 'bad') return '';
+  var o = c.official || {}, n = c.byName || {};
+  return [c.state === 'ok' ? '✓' : '✗', c.code, c.state === 'ok' && c.keep !== true ? o.name : c.name, o.name || '', o.addr || '', n.code || '', n.name || '', n.addr || ''].join('｜');
+}
+
+function storeBadText_(c) {
+  if (c.official) return '店號 ' + c.code + ' 是「全家' + c.official.name + '」，和你填的「' + c.name + '」不一樣，請再確認';
+  return '全家沒有店號 ' + c.code + '，請照門市地圖上的「店鋪代號」再填一次';
+}
+
+/**
+ * 到門市地圖查：queries＝[{ by: 'code' 或 'name', w: 要查的字 }]，回傳 { 'code:022130': [{ code, name, addr }] }。
+ * 查不到是空陣列；地圖連不上、或網頁改版看不懂是 null（當成「沒辦法檢查」，不可以說人家填錯）。
+ */
+function fetchStores_(queries) {
+  var cache = CacheService.getScriptCache();
+  var out = {};
+  var todo = [];
+  queries.forEach(function (q) {
+    var id = q.by + ':' + q.w;
+    if (out[id] !== undefined) return;
+    out[id] = null;
+    var hit = cache.get('st_' + sha256_(id));
+    if (hit) out[id] = JSON.parse(hit);
+    else todo.push({ id: id, by: q.by, w: q.w });
+  });
+  for (var i = 0; i < todo.length; i += 20) {
+    var part = todo.slice(i, i + 20);
+    var res;
+    try {
+      res = UrlFetchApp.fetchAll(part.map(function (q) {
+        return { url: STORE_MAP_URL + '?searchType=' + (q.by === 'code' ? 2 : 1) + '&searchWord=' + encodeURIComponent(q.w), muteHttpExceptions: true };
+      }));
+    } catch (e) {
+      console.error('門市地圖連不上：' + e);
+      break;
+    }
+    res.forEach(function (x, k) {
+      var list = null;
+      try { if (x.getResponseCode() === 200) list = parseStores_(x.getContentText('UTF-8'), part[k]); } catch (e) { list = null; }
+      out[part[k].id] = list;
+      if (list) cache.put('st_' + sha256_(part[k].id), JSON.stringify(list.slice(0, 100)), list.length ? 21600 : 1800);
+    });
+  }
+  return out;
+}
+
+function parseStores_(html, q) {
+  // 一定要是「這個字的搜尋結果」那一頁，不然不能當成「沒有這間店」
+  if (html.indexOf(q.by === 'code' ? '店鋪代號(' + q.w + ')搜尋' : '店鋪名稱(') < 0) return null;
+  var un = function (s) {
+    return String(s).replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;|&gt;|[<>]/g, '').replace(/&amp;/g, '&').replace(/[｜\s]+/g, ' ').trim();
+  };
+  var re = /goNext\((?:&quot;|")(\d{6})(?:&quot;|"),(?:&quot;|")(.*?)(?:&quot;|")\)[\s\S]*?class="StoreAddr">([\s\S]*?)<\/span>/g;
+  var list = [];
+  var m;
+  while ((m = re.exec(html))) list.push({ code: m[1], name: un(m[2]).replace(/^全家(便利商店)?/, ''), addr: un(m[3]) });
+  if (!list.length && html.indexOf('goNext(&quot;') >= 0) return null; // 有結果但看不懂：網頁改版了
+  return list;
+}
+
+/**
+ * 店號和店名互對。pairs＝[{ code, name }]，回傳同順序的 { state, code, name, official, byName }
+ * state：ok 對得上、bad 對不上、unknown 沒辦法檢查。
+ * 店名少寫或多寫幾個字（例：「台北六張黎」）、或只差一個字（例：「六張犁」）也算對，但如果真的有另一間店叫那個名字就不算。
+ * 店號和店名都打錯一點：用「店名只差一個字」「店號只差一碼」去猜，剛好只有一間符合才建議。
+ */
+function checkStorePairs_(pairs) {
+  var codes = fetchStores_(pairs.map(function (p) { return { by: 'code', w: p.code }; }));
+  var res = pairs.map(function (p) {
+    var hits = codes['code:' + p.code];
+    var off = hits && hits.filter(function (s) { return s.code === p.code; })[0];
+    var c = { state: hits ? 'bad' : 'unknown', code: p.code, name: p.name, official: off || null, byName: null };
+    if (off && storeKey_(off.name) === storeKey_(p.name)) c.state = 'ok';
+    return c;
+  });
+  var need = res.filter(function (c) { return c.state === 'bad' && storeKey_(c.name); });
+  var guess = [];
+  var names = fetchStores_(need.map(function (c) { return { by: 'name', w: storeKey_(c.name) }; }));
+  need.forEach(function (c) {
+    var key = storeKey_(c.name);
+    var hits = names['name:' + key];
+    if (!hits) { if (c.official) c.state = 'unknown'; return; }
+    var same = hits.filter(function (s) { return storeKey_(s.name) === key; });
+    if (same.length) { c.byName = same[0]; return; }
+    var ok = c.official ? storeKey_(c.official.name) : '';
+    if (ok && key.length >= 2 && (ok.indexOf(key) >= 0 || key.indexOf(ok) >= 0 || (!hits.length && nearName_(ok, key)))) { c.state = 'ok'; return; }
+    c.byName = onlyStore_(hits, c.code);
+    if (!hits.length && key.length >= 3) guess.push(c);
+  });
+  // 用整個店名查不到：拆成前後兩段各查一次（只錯一個字的話，至少有一段是對的）
+  var halves = function (c) {
+    var key = storeKey_(c.name);
+    var n = Math.floor(key.length / 2);
+    return key.length === 3 ? [key.slice(0, 2), key.slice(1)] : [key.slice(0, n), key.slice(n)];
+  };
+  var parts = fetchStores_([].concat.apply([], guess.map(halves)).map(function (w) { return { by: 'name', w: w }; }));
+  guess.forEach(function (c) {
+    var key = storeKey_(c.name);
+    var seen = {};
+    var near = [];
+    halves(c).forEach(function (w) {
+      (parts['name:' + w] || []).forEach(function (s) {
+        if (!seen[s.code] && nearName_(storeKey_(s.name), key)) near.push(s);
+        seen[s.code] = 1;
+      });
+    });
+    c.byName = onlyStore_(near, c.code);
+  });
+  return res;
+}
+
+/** 只有一間就是它；好幾間時，店號和填的只差一碼（或相鄰兩碼寫反）的剛好一間才算 */
+function onlyStore_(list, code) {
+  if (list.length > 1) list = list.filter(function (s) { return nearCode_(s.code, code); });
+  return list.length === 1 ? list[0] : null;
+}
+
+function nearCode_(a, b) {
+  var d = [];
+  for (var i = 0; i < 6; i++) if (a.charAt(i) !== b.charAt(i)) d.push(i);
+  return d.length === 1 || (d.length === 2 && d[1] === d[0] + 1 && a.charAt(d[0]) === b.charAt(d[1]) && a.charAt(d[1]) === b.charAt(d[0]));
+}
+
+/** 店名只差一個字：少一個、多一個或寫錯一個（至少要有 3 個字，太短的不猜） */
+function nearName_(a, b) {
+  if (a.length < b.length) { var t = a; a = b; b = t; }
+  if (a.length < 3 || a.length - b.length > 1) return false;
+  var i = 0;
+  while (i < b.length && a.charAt(i) === b.charAt(i)) i++;
+  return a.slice(i + 1) === (a.length === b.length ? b.slice(i + 1) : b.slice(i));
+}
+
+/** 消費者按「確認門市」時先檢查：回傳官方店名和地址，讓他看清楚是不是那間 */
+function apiCheckStore_(who, req) {
+  var code = cleanStoreCode_(req.storeCode);
+  var name = cleanStoreName_(req.storeName);
+  if (who.email === undefined) apiLookup_(who.phone, who.last5); // 電話＋末五碼要對
+  var cache = CacheService.getScriptCache();
+  var k = 'stq_' + sha256_(who.email === undefined ? normPhone_(who.phone) : normEmail_(who.email));
+  var n = Number(cache.get(k) || 0);
+  if (n >= STORE_TRY_CAP) throw userErr_('LIMIT', '查太多次了，請 1 小時後再試，或留言給團主');
+  cache.put(k, String(n + 1), 3600);
+  return { ok: true, check: checkStorePairs_([{ code: code, name: name }])[0] };
+}
+
+/**
+ * 後台：把已經填好、還沒檢查過的門市都檢查一遍，結果寫進「門市檢查」欄。
+ * 只寫這一欄，不動店號、店名，也不改版本和更新時間。left＝還剩幾間沒檢查；unknown＝地圖查不到的間數。
+ */
+function apiCheckStores_(user) {
+  var key = function (r) { return r[F.storeCode] + ' ' + r[F.storeName]; };
+  var waiting = function (r) {
+    return r[F.orderId] && /^\d{6}$/.test(String(r[F.storeCode])) && r[F.shipStatus] !== '已出貨' &&
+      r[F.payStatus] !== '已取消' && r[F.payStatus] !== '已退款' && !storeCheckOf_(r).state;
+  };
+  var pairs = {};
+  readOrders_().rows.forEach(function (r) { if (waiting(r)) pairs[key(r)] = { code: String(r[F.storeCode]), name: String(r[F.storeName]) }; });
+  var keys = Object.keys(pairs);
+  var now = keys.slice(0, STORE_PAIRS_MAX);
+  if (!now.length) return { ok: true, rows: [], left: 0, unknown: 0 };
+  var done = {};
+  var unknown = 0;
+  checkStorePairs_(now.map(function (k) { return pairs[k]; })).forEach(function (c, i) {
+    if (c.state === 'unknown') { unknown++; return; }
+    c.keep = true; // 記的是消費者填的店名，不幫他改
+    done[now[i]] = c;
+  });
+  if (!Object.keys(done).length) return { ok: true, rows: [], left: keys.length - now.length, unknown: unknown };
+  return withLock_(function () {
+    var t = readOrders_();
+    var rows = [];
+    var logs = [];
+    var lo = -1, hi = -1;
+    t.rows.forEach(function (r, i) {
+      var c = waiting(r) ? done[key(r)] : null; // 檢查的時候剛好被改掉的就跳過，下次再檢查
+      if (!c) return;
+      r[F.storeCheck] = storeMark_(c);
+      if (lo < 0) lo = i;
+      hi = i;
+      rows.push(r);
+      if (c.state === 'bad') logs.push([nowStr_(), '系統', '門市檢查', r[F.orderId], FIELD_LABEL.storeCheck, key(r), storeBadText_(c).replace('你填的', '填的').replace('，請再確認', '')]);
+    });
+    if (rows.length) {
+      t.sh.getRange(lo + 2, F.storeCheck + 1, hi - lo + 1, 1).setValues(t.rows.slice(lo, hi + 1).map(function (r) { return [safeCell_(r[F.storeCheck])]; }));
+      appendLog_(logs);
+      bumpDataVersion_();
+    }
+    return { ok: true, rows: rows, left: keys.length - now.length, unknown: unknown };
+  });
 }
 
 /** 表單上消費者自己寫的門市文字（例：全家中山店 012345）→ 猜店號和店名，讓他按「是」就好 */
@@ -622,6 +852,7 @@ function apiReply_(user, orderId, text, done) {
 }
 
 function publicOrder_(r) {
+  var sc = storeCheckOf_(r);
   var hint = r[F.storeCode] ? null : storeHint_(r[F.store]);
   return {
     orderId: r[F.orderId],
@@ -639,6 +870,7 @@ function publicOrder_(r) {
     storeName: String(r[F.storeName] || ''),
     storeHint: hint && (hint.code || hint.name) ? hint : null,
     storeLocked: !!storeLocked_(r),
+    storeBad: sc.state === 'bad' && !storeLocked_(r) ? { official: sc.official, byName: sc.byName } : null, // 店號和店名對不起來，請他改
     hmStore: String(r[F.hmStore] || ''), // 好賣+上的取件門市（匯入好賣+訂單檔後才有）
     shipNo: String(r[F.shipNo] || ''),
     packing: !!String(r[F.batch] || ''), // 排進出貨批次＝包貨理貨中（不給消費者看批次和序號）
@@ -734,6 +966,7 @@ function apiUpdate_(user, changes) {
       var any = false;
       Object.keys(c.fields).forEach(function (k) {
         var nv = c.fields[k];
+        if (k === 'storeCheck' && nv) nv = ['✓人工', row[F.storeCode], row[F.storeName]].join('｜');
         var old = String(row[F[k]]);
         if (old !== nv) {
           row[F[k]] = nv;
@@ -812,6 +1045,9 @@ function sanitizeField_(k, v) {
       return v === '' ? '' : cleanStoreCode_(v);
     case 'storeName':
       return v === '' ? '' : cleanStoreName_(v);
+    case 'storeCheck': // 只能由團主按「沒問題」，或清掉重新檢查
+      if (v !== '' && v !== '人工') throw userErr_('BAD_REQUEST', '門市檢查只能按「沒問題」');
+      return v;
     case 'shipNo':
       if (v !== '' && !/^[A-Za-z0-9_-]{4,40}$/.test(v)) throw userErr_('BAD_REQUEST', '寄件編號只能有英文和數字');
       return v;
@@ -879,6 +1115,7 @@ function exportProblem_(r) {
   if (r[F.payStatus] !== '下單成功') return '還沒對帳成功';
   if (r[F.shipStatus] !== '未匯入') return '已經匯出過了（' + r[F.shipStatus] + '）';
   if (!/^\d{6}$/.test(String(r[F.storeCode]))) return '還沒填全家門市';
+  if (storeCheckOf_(r).state === 'bad') return '店號和店名對不起來，要先改好門市';
   if (!/^09\d{8}$/.test(normPhone_(r[F.phone]))) return '電話不是 09 開頭的 10 碼手機';
   if (!String(r[F.name]).trim()) return '沒有姓名';
   if (!String(r[F.batch])) return '還沒排進出貨批次';
@@ -930,7 +1167,7 @@ function apiImportHaomai_(user, items) {
       else if (s0 === '未匯入' && r[F.payStatus] === '下單成功') next.shipStatus = '已匯入好賣+';
       if (x.cancelled) out.cancelled.push(x.orderId);
       if (x.storeCode && (x.storeCode !== String(r[F.storeCode]) ||
-          (x.storeName && r[F.storeName] && storeKey_(x.storeName) !== storeKey_(r[F.storeName])))) {
+          (x.storeName && r[F.storeName] && !/^(ok|manual)$/.test(storeCheckOf_(r).state) && storeKey_(x.storeName) !== storeKey_(r[F.storeName])))) {
         out.mismatch.push(x.orderId);
       }
       var keys = Object.keys(next);
@@ -963,6 +1200,7 @@ function batchProblem_(r) {
   if (String(r[F.batch])) return '已經在第 ' + r[F.batch] + ' 批';
   if (r[F.shipStatus] !== '未匯入') return '出貨狀態是「' + r[F.shipStatus] + '」';
   if (!/^\d{6}$/.test(String(r[F.storeCode]))) return '還沒填全家門市';
+  if (storeCheckOf_(r).state === 'bad') return '店號和店名對不起來，要先改好門市';
   return '';
 }
 

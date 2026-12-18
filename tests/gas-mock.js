@@ -139,6 +139,12 @@ function createEnv(opts = {}) {
   const props = new Map();
   const logs = [];
   let fetchCount = 0;
+  const map = { count: 0, down: '', html: '', stores: [
+    ['022130', '六張黎店', '台北市信義區和平東路三段387號'], ['022131', '樹林新柑園店', '新北市樹林區柑園街一段302號1樓'],
+    ['022132', '八德新市店', '桃園市八德區興豐路485號'], ['011111', '別間店', '台北市測試路1號'],
+    ['019399', '台北１０１店', '台北市信義區市府路45號B1'], ['026048', '竹崎中山店', '嘉義縣竹崎鄉中山路282號'], ['018152', '宜蘭中山店', '宜蘭市中山路三段210號'],
+    ['015555', '新市店', '台南市新市區中正路1號'],
+  ] };
 
   const env = {
     SpreadsheetApp: {
@@ -174,6 +180,19 @@ function createEnv(opts = {}) {
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
     Session: { getEffectiveUser: () => ({ getEmail: () => owner }) },
     UrlFetchApp: {
+      // 全家門市地圖（storeList.aspx）：網頁格式和真的一樣
+      fetchAll: (reqs) => reqs.map((q) => {
+        map.count++;
+        if (map.down === 'throw') throw new Error('DNS error');
+        const u = new URL(q.url);
+        const type = u.searchParams.get('searchType');
+        const w = u.searchParams.get('searchWord');
+        const hits = map.stores.filter((s) => (type === '2' ? s[0] === w : s[1].includes(w)));
+        const html = '<ul><li><a href=\'#\'>' + (type === '2' ? '店鋪代號(' : '店鋪名稱(') + w + ')搜尋</a></li></ul>' + hits.map((s) => `<tr style="cursor:pointer" onclick='goNext(&quot;${s[0]}&quot;,&quot;全家${s[1]}&quot;)'>
+                <td class="StoreListM "><span class="StoreName">全家${s[1]}</span><br />
+                  <span class="StoreAddr">${s[2]}</span></td></tr>`).join('');
+        return { getResponseCode: () => (map.down ? 503 : 200), getContentText: () => (map.down ? 'busy' : map.html || html) };
+      }),
       fetch: (url) => {
         fetchCount++;
         const tok = decodeURIComponent(url.split('id_token=')[1]);
@@ -202,7 +221,7 @@ function createEnv(opts = {}) {
   const code = fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Code.gs'), 'utf8');
   const names = Object.keys(env);
   const exportsList = ['doPost', 'migrateShipFlow', 'storeHint_', 'storeKey_', 'doGet', 'setup', 'createDemoData', 'syncAll_', 'syncNow', 'clearTestData', 'readOrders_',
-    'normEmail_', 'initialPayStatus_', 'amountCheck_', 'parsePay_', 'parseLast5_', 'qtyOf_', 'unitPrice_', 'keyedHash_', 'sha256_', 'zhNum_', 'parseFormTime_', 'parseAdjust_', 'maskName_', 'maskPhone_', 'F', 'ORDER_FIELDS', 'SHEETS', 'autoSync', 'installAutoSync', 'applyLocalSources', 'moveProductOrders_', 'cleanHaomaiNo_', 'writeOrders_', 'bumpDataVersion_', 'readSources_', 'safeUrl_', 'normPhone_', 'publicSettings_'];
+    'normEmail_', 'initialPayStatus_', 'amountCheck_', 'parsePay_', 'parseLast5_', 'qtyOf_', 'unitPrice_', 'keyedHash_', 'sha256_', 'zhNum_', 'parseFormTime_', 'parseAdjust_', 'maskName_', 'maskPhone_', 'F', 'ORDER_FIELDS', 'SHEETS', 'autoSync', 'installAutoSync', 'applyLocalSources', 'moveProductOrders_', 'cleanHaomaiNo_', 'writeOrders_', 'bumpDataVersion_', 'readSources_', 'safeUrl_', 'normPhone_', 'publicSettings_', 'storeCheckOf_', 'checkStorePairs_'];
   // eslint-disable-next-line no-new-func
   const factory = new Function(...names, code + '\nreturn {' + exportsList.join(',') + '};');
   const gas = factory(...names.map((k) => env[k]));
@@ -230,7 +249,7 @@ function createEnv(opts = {}) {
     cache.clear();
   }
 
-  return { gas, env, master, files, cache, props, logs, owner, CLIENT_ID, token, call, setSetting, fetchCount: () => fetchCount };
+  return { map, gas, env, master, files, cache, props, logs, owner, CLIENT_ID, token, call, setSetting, fetchCount: () => fetchCount };
 }
 
 module.exports = { createEnv, MockSheet, MockSpreadsheet };

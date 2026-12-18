@@ -386,6 +386,17 @@ details.more[open] > summary { margin-bottom: 12px; }
 .store-now { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding: 10px 12px; border: 2px solid var(--ink); border-radius: 12px; background: #fff; }
 .store-now b { font-size: 17px; }
 .store-pre { margin-top: 12px; }
+/* 店號和店名對不起來：兩間各列出地址，點正確的那間 */
+.st-opts { display: grid; gap: 10px; margin: 8px 0 12px; }
+.st-opts p { margin: 0; }
+.st-opt { display: grid; gap: 2px; width: 100%; text-align: left; font: inherit; color: var(--ink); cursor: pointer; background: #fff; border: 2.5px solid var(--ink); border-radius: 12px; padding: 10px 12px; box-shadow: 2px 2px 0 var(--ink); }
+.st-opt:active { transform: translate(2px, 2px); box-shadow: none; }
+.st-opt b { font-size: 18px; }
+.st-opt .ad { font-size: 15px; font-weight: 700; }
+.st-opt .go-t { justify-self: end; font-weight: 900; font-size: 15px; }
+.st-card .ad { font-size: 15px; font-weight: 700; margin-top: 4px; }
+.oc:has(.sc-info) .acts { flex-wrap: wrap; }
+.sc-info { display: grid; gap: 2px; width: 100%; font-size: 14px; }
 /* 最上面的填門市：不用點進訂單就看得到 */
 .store-top { margin-bottom: 12px; display: grid; gap: 10px; }
 .store-top.urgent { background: var(--o-soft, #FFE7D1); box-shadow: 3px 3px 0 var(--ink); }
