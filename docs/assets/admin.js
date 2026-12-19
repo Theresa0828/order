@@ -1249,8 +1249,45 @@
   function setMsgs(list) {
     MSG = new Map();
     list.forEach((m) => { if (!MSG.has(m.id)) MSG.set(m.id, []); MSG.get(m.id).push(m); });
+    msgWait.forEach((x, id) => putMsgs(id, msgsOf(id)));
     msgAt = Date.now();
   }
+  // 狀態按了畫面就先變，後端在背景存（Google 那邊要好幾秒）。msgWait＝還沒存完的：訂單編號 → [狀態…]
+  const msgWait = new Map();
+  const msgQueue = new Map(); // 同一筆訂單照按的順序存
+  let msgRev = 0; // 有改過就加一：改之前就送出的「拿訊息」回來時不能蓋掉
+  function putMsgs(id, list) { MSG.set(id, list.concat(msgWait.get(id) || [])); }
+  async function sendState(id, status) {
+    const tmp = { t: new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 19).replace('T', ' '), id, r: '狀態', w: S.user, x: status };
+    const done = () => {
+      const left = msgWait.get(id).filter((m) => m !== tmp);
+      if (left.length) msgWait.set(id, left); else msgWait.delete(id);
+      msgRev++;
+    };
+    msgWait.set(id, (msgWait.get(id) || []).concat(tmp));
+    MSG.set(id, msgsOf(id).concat(tmp));
+    msgRev++;
+    const job = (msgQueue.get(id) || Promise.resolve()).catch(() => {}).then(() => GB.api('msgStatus', { orderId: id, status }));
+    msgQueue.set(id, job);
+    try {
+      const res = await job;
+      const n = msgsOf(id).length;
+      done();
+      putMsgs(id, res.messages);
+      if (msgsOf(id).length !== n) quietRefresh(); // 剛好有新留言
+    } catch (e) {
+      done();
+      MSG.set(id, msgsOf(id).filter((m) => m !== tmp));
+      quietRefresh();
+      throw e;
+    }
+  }
+  // 背景存完才要更新畫面時用：不打斷正在打的字
+  function quietRefresh() {
+    if (S.view === 'msg') refreshInbox();
+    else if (!document.querySelector('.sheet-bg') && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) render();
+  }
+  window.addEventListener('beforeunload', (e) => { if (msgWait.size) { e.preventDefault(); e.returnValue = ''; } });
   const msgsOf = (id) => MSG.get(id) || [];
   const stateOf = (o) => GB.msgState(msgsOf(o.orderId));
   const talk = (o) => msgsOf(o.orderId).filter((m) => m.r === '消費者' || m.r === '團主');
@@ -1277,7 +1314,10 @@
     const snap = () => JSON.stringify(Array.from(MSG.values()));
     try {
       const before = snap();
-      setMsgs((await GB.api('messages')).messages);
+      const rev = msgRev;
+      const list = (await GB.api('messages')).messages;
+      if (rev !== msgRev) { if (byHand) toast('已是最新訊息'); return; } // 等的時候改過狀態或回覆過，下次再拿
+      setMsgs(list);
       if (S.view === 'msg' && before !== snap()) refreshInbox();
       if (byHand) toast('已是最新訊息');
     } catch (e) { if (byHand) toast(e.message, true); }
@@ -1293,20 +1333,16 @@
         m.x ? h('div', { class: 'tx' }, m.x) : null))));
   }
 
-  // 改狀態（可復原）
-  async function setState(o, status, after) {
+  // 改狀態（可復原）：畫面馬上變，沒存到才改回來
+  function setState(o, status, after) {
     const old = stateOf(o);
     if (old === status) return;
-    const send = async (x) => { MSG.set(o.orderId, (await GB.api('msgStatus', { orderId: o.orderId, status: x })).messages); };
-    const undo = async () => {
-      try { await send(old); render(); toast('已改回「' + old + '」'); } catch (e) { toast(e.message, true); }
-    };
-    try {
-      await send(status);
-      if (after) after();
-      render();
-      toast((o.name || o.orderId) + ' 標成「' + status + '」', false, { label: '復原', fn: undo });
-    } catch (e) { toast(e.message, true); }
+    const who = o.name || o.orderId;
+    const put = (x) => sendState(o.orderId, x).catch((e) => toast(who + ' 沒有標成「' + x + '」，已改回來：' + e.message, true));
+    put(status);
+    if (after) after();
+    render();
+    toast(who + ' 標成「' + status + '」', false, { label: '復原', fn: () => { put(old); render(); toast('已改回「' + old + '」'); } });
   }
   function stateBtns(o, after) {
     const cur = stateOf(o);
@@ -1331,7 +1367,8 @@
       btns.forEach((b) => { b.disabled = true; });
       try {
         const res = await GB.api('reply', { orderId: o.orderId, text, image, status });
-        MSG.set(o.orderId, res.messages);
+        msgRev++;
+        putMsgs(o.orderId, res.messages);
         const sent = lastTalk(o);
         if (image && sent.img) GB.imgCache.set(sent.img, image);
         replyDraft.delete(o.orderId);
