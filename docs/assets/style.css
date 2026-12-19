@@ -832,3 +832,35 @@ button.chip .n { margin-left: 6px; font-size: 12px; opacity: .8; }
   .ib-thread .reply .acts > .btn { padding: 8px 12px; }
 }
 .inbox-on ~ .toast-wrap { bottom: auto; top: 14px; } /* 不要蓋住輸入框 */
+
+/* ---------- 改單、補單、更動紀錄 ---------- */
+.findall .add-btn, .findall .log-btn { order: 4; }
+@media (min-width: 640px) { .findall .btn, .findall .filter-btn { flex: 1 1 30%; } .findall .add-btn, .findall .log-btn { order: 0; } }
+.edit-btn { margin: 0 0 4px; }
+.form .two.wide-l { grid-template-columns: 2fr 1fr; }
+.form input, .form select, .form textarea { min-width: 0; width: 100%; }
+.form .why { background: var(--o-soft); border: 2px solid var(--ink); border-radius: 12px; padding: 10px 12px; }
+.edit-sum { display: grid; gap: 4px; font-size: 15px; margin: 0 0 12px; overflow-wrap: anywhere; }
+.edit-sum s, .lg s { color: var(--muted); }
+.edit-warn { background: #fff; border-left: 5px solid var(--red); border-radius: 8px; padding: 8px 12px; font-weight: 700; }
+.lg-card { padding: 12px 14px; }
+.lg-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.lg-id { font: inherit; font-weight: 800; background: none; border: none; padding: 6px 0; text-decoration: underline; cursor: pointer; color: var(--ink); }
+.lg-f { margin-top: 3px; overflow-wrap: anywhere; }
+.lg-why { margin: 6px 0 2px; padding: 6px 10px; background: var(--o-soft); border-radius: 8px; font-weight: 700; overflow-wrap: anywhere; }
+.hist .lg { padding: 10px 0; border-top: 1px dashed var(--line); }
+.log-who { min-height: 40px; font: inherit; font-size: 16px; font-weight: 700; border: 2px solid var(--ink); border-radius: 10px; background: #fff; color: var(--ink); padding: 4px 8px; max-width: 100%; }
+.log-end { text-align: center; padding: 12px; }
+.log-head h2 { white-space: nowrap; }
+@media (max-width: 759px) { .log-head .prod-tabs { flex: 1 1 auto; } .log-who { order: 1; } }
+/* 改單、補單：標題和存檔按鈕固定，中間捲動 */
+.sheet.pinned { display: flex; flex-direction: column; overflow: hidden; padding: 0; max-height: 92dvh; }
+.pinned > .row { padding: 14px 16px 10px; }
+.pin-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2px 16px 4px; }
+.pin-foot { border-top: 2px solid var(--ink); background: #fff; padding: 10px 16px calc(12px + env(safe-area-inset-bottom)); }
+.pin-foot .btn.full { margin: 0; }
+.pin-warn { display: grid; gap: 6px; font-size: 14px; max-height: 24vh; overflow-y: auto; overflow-wrap: anywhere; }
+.pin-warn:not(:empty) { margin-bottom: 8px; }
+.pin-warn .edit-warn { padding: 6px 10px; background: var(--cream); }
+.btn.not-yet { opacity: .55; }
+body:has(.sheet.pinned) .toast-wrap { bottom: auto; top: 14px; } /* 不要蓋住存檔按鈕 */

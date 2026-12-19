@@ -97,9 +97,11 @@ var ORDER_FIELDS = [
   ['packedAt', '包好時間'],       // 出貨幫手按「包好了」
   ['labeledAt', '貼單時間'],      // 出貨幫手按「貼好了」
   ['storeCheck', '門市檢查'],     // 店號和店名有沒有對上全家門市地圖（格式見 storeCheckOf_）；改了門市就自動失效、重新檢查
+  ['origin', '訂單來源'],         // 空白＝表單；「補單」＝後台手動補的（沒有來源列號，同步不會碰）
+  ['edited', '人工修改'],         // 後台改過的欄位，和表單上原本的值（JSON）。同步時靠它保留人工改的內容
 ];
 var ADDED_FIELDS = { haomaiNo: 1, haomaiAt: 1, storeCode: 1, storeName: 1, storeAt: 1, exportedAt: 1, hmStore: 1, shipNo: 1,
-  batch: 1, seq: 1, packedAt: 1, labeledAt: 1, storeCheck: 1 };
+  batch: 1, seq: 1, packedAt: 1, labeledAt: 1, storeCheck: 1, origin: 1, edited: 1 };
 var BATCH_MAX = 50; // 一批最多幾筆（好賣+一次取得寄件編號、出貨幫手一次包得完）
 // 好賣+匯單：商品金額＋運費＝消費者取貨時付的錢（設定可改）
 var HM_ITEM_DEFAULT = 21;
@@ -149,6 +151,15 @@ var EDITABLE = {
   payStatus: 1, shipStatus: 1, noteCustomer: 1, noteInternal: 1, email: 1, changed: 1, haomaiNo: 1,
   storeCode: 1, storeName: 1, shipNo: 1, storeCheck: 1,
 };
+
+// 「改單」可以改的欄位（訂單內容）。一定要寫原因，每個欄位的舊值、新值都記在「修改紀錄」
+var ORDER_EDITABLE = {
+  name: 1, phone: 1, social: 1, notify: 1, variant: 1, qty: 1, amount: 1, expected: 1,
+  payLast5: 1, payAmount: 1, payTime: 1, buyerNote: 1,
+};
+var ADDED_ID_FROM = 9001; // 補單的編號從 A-9001 開始，和表單來的（A-0001…）分開
+var LOG_HEAD = ['時間', '操作者', '動作', '訂單編號', '欄位', '舊值', '新值', '原因', '身分']; // 「原因」「身分」是後來加的，舊的工作表寫入時自動補標題
+var ROLE_TEXT = { sysadmin: '系統管理者', admin: '團主', helper: '出貨幫手' };
 
 var TZ = 'Asia/Taipei';
 
@@ -210,7 +221,9 @@ function route_(req) {
     case 'adminList': return apiAdminList_(email);
     case 'sync': return apiSync_(email, req);
     case 'update': return apiUpdate_(email, req.changes);
-    case 'log': return apiLog_(req.orderId, req.limit);
+    case 'editOrder': return apiEditOrder_(email, req);
+    case 'addOrder': return apiAddOrder_(email, req);
+    case 'log': return apiLog_(req);
     case 'exportHaomai': return apiExportHaomai_(email, req.orderIds);
     case 'importHaomai': return apiImportHaomai_(email, req.items);
     case 'makeBatch': return apiMakeBatch_(email, req.product, req.orderIds, req.batch, req.seqs);
@@ -285,7 +298,7 @@ function verifyIdToken_(token) {
   return email;
 }
 
-// 「管理員」工作表：D 欄「角色」寫「出貨幫手」的人只能用出貨幫手頁；空白或其他＝團主
+// 「管理員」工作表：D 欄「角色」寫「出貨幫手」的人只能用出貨幫手頁；「系統管理者」和團主權限一樣，只是紀錄上分得出來；空白或其他＝團主
 function isAdmin_(email) {
   var ne = normEmail_(email);
   return readAdmins_().some(function (a) { return a.enabled && a.role !== 'helper' && normEmail_(a.email) === ne; });
@@ -307,11 +320,18 @@ function readAdmins_() {
       email: String(r[0]).trim().toLowerCase(),
       name: String(r[1] || '').trim(),
       enabled: !/^(否|n|no|false|0|停用)$/i.test(String(r[2]).trim()),
-      role: /幫手|helper/i.test(String(r[3] || '')) ? 'helper' : 'admin',
+      role: /幫手|helper/i.test(String(r[3] || '')) ? 'helper' : /系統管理/.test(String(r[3] || '')) ? 'sysadmin' : 'admin',
     };
   });
   cache.put('admins', JSON.stringify(list), 60);
   return list;
+}
+
+/** 這個人的身分（寫進修改紀錄）；不在名單裡（消費者、系統）＝空白 */
+function roleText_(email) {
+  var ne = normEmail_(email);
+  var a = readAdmins_().filter(function (x) { return normEmail_(x.email) === ne; })[0];
+  return a ? ROLE_TEXT[a.role] : '';
 }
 
 // ============================================================
@@ -1005,7 +1025,7 @@ function apiAdminList_(email) {
   var t = readOrders_();
   var products = [];
   try {
-    products = readSources_().map(function (s) { return { code: s.code, name: s.name, enabled: s.enabled, haomaiUrl: s.haomaiUrl }; });
+    products = readSources_().map(function (s) { return { code: s.code, name: s.name, enabled: s.enabled, haomaiUrl: s.haomaiUrl, adjust: s.adjust }; });
   } catch (e) {
     products = [];
   }
@@ -1013,6 +1033,7 @@ function apiAdminList_(email) {
   return {
     ok: true,
     user: email,
+    staff: readAdmins_().map(function (a) { return { email: a.email, name: a.name, role: ROLE_TEXT[a.role] }; }),
     fields: ORDER_FIELDS.map(function (f) { return f[0]; }),
     labels: FIELD_LABEL,
     rows: t.rows.filter(function (r) { return r[F.orderId]; }),
@@ -1083,9 +1104,7 @@ function apiUpdate_(user, changes) {
       }
       results.push({ orderId: c.orderId, ok: true });
     });
-    if (t.partial) writeOrderRows_(t, touched); else writeOrders_(t, touched);
-    appendLog_(logs);
-    if (logs.length) bumpDataVersion_();
+    if (logs.length) { writeLogged_(t, touched, logs); bumpDataVersion_(); }
     var rows = Object.keys(touched).map(function (i) { return t.rows[Number(i)]; });
     return { ok: true, results: results, rows: rows };
   });
@@ -1158,19 +1177,233 @@ function sanitizeField_(k, v) {
   }
 }
 
-function apiLog_(orderId, limit) {
-  limit = Math.min(Math.max(Number(limit) || 300, 1), 2000);
-  var sh = sheet_(SHEETS.LOG);
-  var last = sh.getLastRow();
-  if (last < 2) return { ok: true, entries: [] };
-  var scan = orderId ? Math.min(last - 1, 20000) : Math.min(last - 1, limit);
-  var vals = sh.getRange(last - scan + 1, 1, scan, 7).getValues();
-  var entries = vals.map(function (r) {
-    return r.map(function (x) { return x instanceof Date ? fmtTime_(x) : String(x); });
+// ------------------------------------------------------------
+// 手動改單、補單：一定要寫原因；先寫紀錄再寫訂單，不會有「改了卻沒有紀錄」的情況
+// ------------------------------------------------------------
+
+function cleanReason_(v) {
+  v = String(v == null ? '' : v).replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (v.length < 2) throw userErr_('BAD_REQUEST', '請寫下原因，之後才查得到為什麼改');
+  if (v.length > 200) throw userErr_('BAD_REQUEST', '原因最多 200 字');
+  return v;
+}
+
+/** 檢查並整理訂單內容的一個欄位；不合格式就整筆不寫 */
+function cleanOrderField_(k, v) {
+  var label = FIELD_LABEL[k];
+  v = String(v === null || v === undefined ? '' : v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim();
+  var text = function (max) {
+    if (v.length > max) throw userErr_('BAD_REQUEST', '「' + label + '」最多 ' + max + ' 字');
+    return v;
+  };
+  var num = function (min, max) {
+    var t = toHalf_(v).replace(/[,$\s元]/g, '');
+    if (!/^\d{1,6}$/.test(t) || Number(t) < min || Number(t) > max) throw userErr_('BAD_REQUEST', '「' + label + '」要填 ' + min + '～' + max + ' 的整數');
+    return Number(t);
+  };
+  switch (k) {
+    case 'name':
+      if (!v) throw userErr_('BAD_REQUEST', '姓名不能空白');
+      return text(40);
+    case 'phone':
+      v = normPhone_(v);
+      if (!/^09\d{8}$/.test(v)) throw userErr_('BAD_REQUEST', '電話要是 09 開頭的 10 碼手機');
+      return v;
+    case 'qty': return num(1, 999);
+    case 'amount':
+    case 'expected': return num(0, 999999);
+    case 'payAmount': return v === '' ? '' : num(0, 999999);
+    case 'payLast5':
+      v = toHalf_(v).replace(/[\s、,，/]+/g, '/').replace(/^\/|\/$/g, '');
+      if (v !== '' && !/^\d{5}(\/\d{5}){0,4}$/.test(v)) throw userErr_('BAD_REQUEST', '匯款末五碼要是 5 個數字（兩筆以上用 / 分開）');
+      return v;
+    case 'social': v = v.replace(/^@+/, ''); return text(60);
+    case 'notify': return text(20);
+    case 'payTime': return text(40);
+    case 'variant': return text(200);
+    case 'buyerNote': return text(500);
+    default: throw userErr_('BAD_REQUEST', '欄位「' + k + '」不能修改');
+  }
+}
+
+/** 「人工修改」欄：{ 欄位: 表單上原本的值 }。看不懂就停下來，不要讓同步把人工改的內容蓋掉 */
+function editedOf_(r) {
+  var v = String(r[F.edited] || '');
+  if (!v) return {};
+  try {
+    var o = JSON.parse(v);
+    if (o && typeof o === 'object' && !Array.isArray(o)) return o;
+  } catch (e) { /* 下面一起處理 */ }
+  throw userErr_('SCHEMA', '訂單 ' + r[F.orderId] + ' 的「人工修改」欄被改壞了，請從試算表的版本記錄還原');
+}
+function has_(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+
+/** 先寫紀錄再寫訂單；訂單沒寫成功就補一筆「寫入失敗」，紀錄不會騙人 */
+function writeLogged_(t, touched, logs) {
+  appendLog_(logs);
+  try {
+    if (t.partial) writeOrderRows_(t, touched); else writeOrders_(t, touched);
+  } catch (e) {
+    appendLog_([[nowStr_(), logs[0][1], '寫入失敗', logs[0][3], '', '', '上面這次' + logs[0][2] + '沒有寫進訂單', '系統錯誤']]);
+    throw e;
+  }
+}
+
+/** 改單：req = { orderId, version, fields, reason } */
+function apiEditOrder_(user, req) {
+  var reason = cleanReason_(req.reason);
+  var id = String(req.orderId || '');
+  var raw = req.fields && typeof req.fields === 'object' ? req.fields : {};
+  var next = {};
+  Object.keys(raw).forEach(function (k) {
+    if (!has_(ORDER_EDITABLE, k)) throw userErr_('BAD_REQUEST', '欄位「' + k + '」不能修改');
+    next[k] = cleanOrderField_(k, raw[k]);
   });
-  if (orderId) entries = entries.filter(function (r) { return r[3] === String(orderId); });
-  entries.reverse();
-  return { ok: true, entries: entries.slice(0, limit) };
+  return withLock_(function () {
+    var t = readOrdersFor_([id]);
+    var i = t.byId[id];
+    if (i === undefined) throw userErr_('NOT_FOUND', '找不到這筆訂單，請重新整理');
+    var r = t.rows[i];
+    if (Number(r[F.version]) !== Number(req.version)) throw userErr_('CONFLICT', '有人剛改過這筆');
+    var now = nowStr_();
+    var logs = [];
+    var base = editedOf_(r);
+    var fromForm = r[F.sourceRow] !== '';
+    var put = function (k, v, why) {
+      logs.push([now, user, '手動改單', id, FIELD_LABEL[k], String(r[F[k]]), String(v), why || reason]);
+      r[F[k]] = v;
+    };
+    Object.keys(next).forEach(function (k) {
+      var old = String(r[F[k]]);
+      if (old === String(next[k])) return;
+      if (fromForm) { // 記住表單上原本的值：同步時才知道是人工改的，還是消費者改了表單
+        if (!has_(base, k)) base[k] = old;
+        if (String(base[k]) === String(next[k])) delete base[k]; // 改回和表單一樣，就不算人工修改了
+      }
+      put(k, next[k]);
+      next[k] = { changed: true };
+    });
+    if (!logs.length) throw userErr_('BAD_REQUEST', '內容都和原本一樣，沒有改到');
+    var did = function (k) { return !!(next[k] && next[k].changed); };
+    if (r[F.payStatus] === '未匯款' && (did('payLast5') || did('payAmount')) && initialPayStatus_({ payLast5: r[F.payLast5], payAmount: r[F.payAmount] }) === '待對帳') {
+      put('payStatus', '待對帳', '補上匯款資料，自動改成待對帳');
+    }
+    // 包好之後內容才改：包裹裡的東西不對了，要重包
+    var repack = (did('variant') || did('qty')) && r[F.shipStatus] !== '已出貨' && !!(String(r[F.packedAt]) || String(r[F.labeledAt]));
+    if (repack) {
+      ['packedAt', 'labeledAt'].forEach(function (k) { if (String(r[F[k]])) put(k, '', '內容改了，要重新包貨'); });
+    }
+    r[F.amountCheck] = checkOf_({ expected: r[F.expected], amount: r[F.amount], payAmount: r[F.payAmount] });
+    r[F.edited] = Object.keys(base).length ? JSON.stringify(base) : '';
+    bumpRow_(r, now, user);
+    var touched = {};
+    touched[i] = 1;
+    writeLogged_(t, touched, logs);
+    bumpDataVersion_();
+    return { ok: true, row: r, repack: repack };
+  });
+}
+
+/**
+ * 補單：req = { product, fields, reason, reqId }。reqId 由網頁產生，網路不穩重按時不會補成兩筆。
+ * 補的單編號從 9001 開始、沒有來源列號，同步和筆數核對都不會碰到它。
+ */
+function apiAddOrder_(user, req) {
+  var reason = cleanReason_(req.reason);
+  var reqId = String(req.reqId || '');
+  if (!/^[A-Za-z0-9-]{8,60}$/.test(reqId)) throw userErr_('BAD_REQUEST', '請重新整理後再試一次');
+  var code = String(req.product || '').trim().toUpperCase();
+  var src = readSources_().filter(function (x) { return x.code === code; })[0];
+  if (!src) throw userErr_('BAD_REQUEST', '請先選一團');
+  var raw = req.fields && typeof req.fields === 'object' ? req.fields : {};
+  Object.keys(raw).forEach(function (k) {
+    if (!has_(ORDER_EDITABLE, k) && ['email', 'storeCode', 'storeName', 'payStatus', 'noteInternal'].indexOf(k) < 0) throw userErr_('BAD_REQUEST', '欄位「' + k + '」不能填');
+  });
+  var d = {};
+  Object.keys(ORDER_EDITABLE).forEach(function (k) { d[k] = cleanOrderField_(k, raw[k]); }); // 姓名、電話、數量、金額沒填會被擋下
+  d.email = String(raw.email || '').trim() ? sanitizeField_('email', raw.email) : '';
+  d.noteInternal = sanitizeField_('noteInternal', raw.noteInternal);
+  if (String(raw.storeCode || '').trim() || String(raw.storeName || '').trim()) { // 門市要嘛都填，要嘛都不填（讓他自己填）
+    d.storeCode = cleanStoreCode_(raw.storeCode);
+    d.storeName = cleanStoreName_(raw.storeName);
+  }
+  d.payStatus = String(raw.payStatus || '') || initialPayStatus_(d);
+  if (['未匯款', '待對帳', '下單成功'].indexOf(d.payStatus) < 0) throw userErr_('BAD_REQUEST', '補單的對帳狀態不正確');
+
+  return withLock_(function () {
+    var cache = CacheService.getScriptCache();
+    var t = readOrders_();
+    var made = cache.get('add_' + reqId);
+    if (made && t.byId[made] !== undefined) return { ok: true, row: t.rows[t.byId[made]], again: true };
+    var n = ADDED_ID_FROM - 1;
+    t.rows.forEach(function (x) {
+      var m = x[F.product] === code && String(x[F.orderId]).match(/-(\d+)$/);
+      if (m) n = Math.max(n, Number(m[1]));
+    });
+    var id = code + '-' + pad_(n + 1, 4);
+    var now = nowStr_();
+    var r = ORDER_FIELDS.map(function () { return ''; });
+    r[F.orderId] = id;
+    r[F.product] = code;
+    r[F.productName] = src.name;
+    r[F.formTime] = now;
+    Object.keys(d).forEach(function (k) { r[F[k]] = d[k]; });
+    if (d.storeCode) r[F.storeAt] = now;
+    r[F.shipStatus] = SHIP_STATUS[0];
+    r[F.amountCheck] = checkOf_(d);
+    r[F.origin] = '補單';
+    r[F.importedAt] = now;
+    r[F.updatedAt] = now;
+    r[F.updatedBy] = user;
+    r[F.version] = 1;
+    t.rows.push(r);
+    var touched = {};
+    touched[t.rows.length - 1] = 1;
+    var logs = [[now, user, '手動補單', id, '', '', src.name + ' 補一筆：' + d.name, reason]];
+    Object.keys(d).forEach(function (k) {
+      if (String(d[k] === undefined ? '' : d[k]) !== '') logs.push([now, user, '手動補單', id, FIELD_LABEL[k], '', String(d[k]), reason]);
+    });
+    writeLogged_(t, touched, logs);
+    cache.put('add_' + reqId, id, 21600);
+    bumpDataVersion_();
+    return { ok: true, row: r };
+  });
+}
+
+/**
+ * 查修改紀錄（新的在前）。
+ * req.orderId：只看這筆訂單（全部找過，不會漏）。
+ * 沒有 orderId＝整個後台的紀錄：kind 'manual' 只看改單、補單；who 操作者；q 文字；ids 這些訂單；
+ * next＝還有更早的，下次帶回來當 before 繼續找。
+ */
+function apiLog_(req) {
+  var limit = Math.min(Math.max(Number(req.limit) || 300, 1), 2000);
+  var orderId = String(req.orderId || '');
+  var who = normEmail_(req.who || '');
+  var q = String(req.q || '').trim().toLowerCase().slice(0, 60);
+  var ids = {};
+  (Array.isArray(req.ids) ? req.ids : []).slice(0, 2000).forEach(function (x) { ids[String(x)] = 1; });
+  var sh = sheet_(SHEETS.LOG);
+  var n = Math.min(LOG_HEAD.length, sh.getMaxColumns());
+  var end = sh.getLastRow();
+  if (Number(req.before) > 1) end = Math.min(end, Number(req.before) - 1);
+  var out = [];
+  for (var scanned = 0; end >= 2 && out.length < limit && (orderId || scanned < 40000);) {
+    var start = Math.max(2, end - 3999);
+    var vals = sh.getRange(start, 1, end - start + 1, n).getValues();
+    scanned += vals.length;
+    for (var i = vals.length - 1; i >= 0 && out.length < limit; i--) {
+      end = start + i - 1;
+      var r = vals[i].map(function (x) { return x instanceof Date ? fmtTime_(x) : String(x); });
+      while (r.length < LOG_HEAD.length) r.push('');
+      if (orderId && r[3] !== orderId) continue;
+      if (req.kind === 'manual' && !/^手動|^寫入失敗/.test(r[2])) continue;
+      if (who && normEmail_(r[1]) !== who) continue;
+      if (q && !has_(ids, r[3]) && r.join(' ').toLowerCase().indexOf(q) < 0) continue;
+      out.push(r);
+    }
+  }
+  return { ok: true, entries: out, next: end >= 2 ? end + 1 : 0 };
 }
 
 /**
@@ -1616,7 +1849,7 @@ function syncAll_(user, opts) {
     var t2 = wrote ? readOrders_() : t;
     var counts = {};
     t2.rows.forEach(function (r) {
-      if (!r[F.orderId] || r[F.sourceMissing] === '是') return;
+      if (!r[F.orderId] || r[F.sourceMissing] === '是' || r[F.sourceRow] === '') return; // 補單不在表單裡，不算進核對
       counts[r[F.product]] = (counts[r[F.product]] || 0) + 1;
     });
     report.forEach(function (rep) {
@@ -1676,7 +1909,12 @@ function syncProduct_(src, t, ctx, data0) {
       cols[k] = names.map(function (n) { return findCol_(header, n, src.name); });
     } catch (e) {
       // 選填題目：這張表單本來就沒有才略過；以前讀到過資料、現在找不到，代表題目被改名，要停下來
-      var hadData = t.rows.some(function (r) { return r[F.product] === src.code && String(r[F[k]]) !== ''; });
+      // （只看表單來的值：補單、後台自己填的不算）
+      var hadData = t.rows.some(function (r) {
+        if (r[F.product] !== src.code || r[F.sourceRow] === '') return false;
+        var ed = editedOf_(r);
+        return String(has_(ed, k) ? ed[k] : r[F[k]]) !== '';
+      });
       if (!OPTIONAL_MAP[k] || hadData) throw e;
     }
   });
@@ -1686,7 +1924,7 @@ function syncProduct_(src, t, ctx, data0) {
   var existing = {};
   var knownCount = 0;
   t.rows.forEach(function (r, i) {
-    if (r[F.product] === src.code && r[F.orderId]) { existing[r[F.sourceRow]] = i; knownCount++; }
+    if (r[F.product] === src.code && r[F.orderId] && r[F.sourceRow] !== '') { existing[r[F.sourceRow]] = i; knownCount++; }
   });
 
   var plan = { adds: [], changes: [], missing: [], restored: [], identity: [] };
@@ -1708,8 +1946,13 @@ function syncProduct_(src, t, ctx, data0) {
     var r = t.rows[idx];
     if (r[F.sourceMissing] === '是') plan.restored.push(idx);
     var diffs = [];
+    var ed = editedOf_(r);
     RAW_FIELDS.forEach(function (k) {
       if (!cols[k] && k !== 'expected' && k !== 'payRaw') return; // 應匯金額、匯款原文是算出來的，一起比對
+      if (has_(ed, k)) { // 後台改過的欄位：和表單上原本的值比，表單沒變就保留人工改的
+        if (String(ed[k]) !== String(data[k])) diffs.push([k, ed[k], data[k], true]);
+        return;
+      }
       if (String(r[F[k]]) !== String(data[k])) diffs.push([k, r[F[k]], data[k]]);
     });
     if (!diffs.length) continue;
@@ -1799,10 +2042,17 @@ function syncProduct_(src, t, ctx, data0) {
   plan.changes.forEach(function (ch) {
     var r = t.rows[ch.idx];
     var oldRawNorm = normEmail_(r[F.rawEmail]);
+    var ed = editedOf_(r);
     ch.diffs.forEach(function (d) {
+      if (d[3]) { // 後台改過、消費者又改了表單：不蓋掉人工改的，只更新「表單上的值」並提醒團主
+        ctx.logs.push([now, user, '同步：表單有改，保留人工修改', r[F.orderId], FIELD_LABEL[d[0]], '表單：' + d[1], '表單：' + d[2]]);
+        if (String(r[F[d[0]]]) === String(d[2])) delete ed[d[0]]; else ed[d[0]] = String(d[2]);
+        return;
+      }
       ctx.logs.push([now, user, '同步：表單內容變動', r[F.orderId], FIELD_LABEL[d[0]], String(d[1]), String(d[2])]);
       r[F[d[0]]] = d[2];
     });
+    r[F.edited] = Object.keys(ed).length ? JSON.stringify(ed) : '';
     // 查詢Email 若沒被後台改過，就跟著表單更新
     if (normEmail_(r[F.email]) === oldRawNorm && normEmail_(r[F.rawEmail]) !== oldRawNorm) {
       ctx.logs.push([now, user, '同步：表單內容變動', r[F.orderId], FIELD_LABEL.email, r[F.email], r[F.rawEmail]]);
@@ -2103,7 +2353,17 @@ function appendLog_(entries) {
   var sh = sheet_(SHEETS.LOG);
   var start = sh.getLastRow() + 1;
   ensureRows_(sh, start + entries.length - 1);
-  sh.getRange(start, 1, entries.length, 7).setValues(entries.map(safeRow_));
+  var n = LOG_HEAD.length;
+  if (sh.getMaxColumns() < n) sh.insertColumnsAfter(sh.getMaxColumns(), n - sh.getMaxColumns());
+  var head = sh.getRange(1, 1, 1, n).getValues()[0];
+  if (String(head[n - 1]) === '') sh.getRange(1, 8, 1, n - 7).setValues([LOG_HEAD.slice(7)]);
+  var roles = {}; // 當時的身分一起記下來，之後名單改了也查得到
+  sh.getRange(start, 1, entries.length, n).setValues(entries.map(function (e) {
+    var r = e.slice(0, 8);
+    while (r.length < 8) r.push('');
+    if (!has_(roles, r[1])) roles[r[1]] = roleText_(r[1]);
+    return safeRow_(r.concat(roles[r[1]]));
+  }));
 }
 
 function ensureRows_(sh, lastNeeded) {
@@ -2334,7 +2594,7 @@ function setup() {
       return [p[0], p[1], '', '', '是', '', DEFAULT_ADJUST].concat(MAP_COLS.map(function (m) { return m[2]; }));
     }));
   var orders = ensureSheet_(ss, SHEETS.ORDERS, ORDER_FIELDS.map(function (f) { return f[1]; }), []);
-  var log = ensureSheet_(ss, SHEETS.LOG, ['時間', '操作者', '動作', '訂單編號', '欄位', '舊值', '新值'], []);
+  var log = ensureSheet_(ss, SHEETS.LOG, LOG_HEAD, []);
   var msg = ensureSheet_(ss, SHEETS.MSG, MSG_HEAD, []);
 
   [orders, log, msg].forEach(function (sh) {

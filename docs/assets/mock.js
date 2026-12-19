@@ -3,17 +3,20 @@
   'use strict';
   if (window.APP_CONFIG && window.APP_CONFIG.API_URL) return;
 
-  const KEY = 'gb_mock_v18';
-  const ADMINS = ['admin@demo.tw'];
+  const KEY = 'gb_mock_v19';
+  const STAFF = [{ email: 'sys@demo.tw', name: '小系', role: '系統管理者' }, { email: 'admin@demo.tw', name: '小主', role: '團主' }, { email: 'helper@demo.tw', name: '小幫', role: '出貨幫手' }];
+  const ADMINS = ['sys@demo.tw', 'admin@demo.tw']; // 系統管理者和團主權限一樣
   const HELPERS = ['helper@demo.tw']; // 出貨幫手：只能用出貨幫手頁
   const BATCH_MAX = 50;
   const FIELDS = ['orderId', 'product', 'productName', 'sourceRow', 'formTime', 'rawEmail', 'email', 'name', 'phone', 'variant', 'qty', 'amount',
     'payLast5', 'payAmount', 'payTime', 'expected', 'payRaw', 'social', 'notify', 'store', 'buyerNote', 'payStatus', 'shipStatus', 'noteCustomer', 'noteInternal',
     'amountCheck', 'changed', 'sourceMissing', 'importedAt', 'updatedAt', 'updatedBy', 'version', 'haomaiNo', 'haomaiAt',
-    'storeCode', 'storeName', 'storeAt', 'exportedAt', 'hmStore', 'shipNo', 'batch', 'seq', 'packedAt', 'labeledAt', 'storeCheck'];
+    'storeCode', 'storeName', 'storeAt', 'exportedAt', 'hmStore', 'shipNo', 'batch', 'seq', 'packedAt', 'labeledAt', 'storeCheck', 'origin', 'edited'];
   const LABELS = {
     payStatus: '對帳狀態', shipStatus: '好賣+出貨狀態', batch: '出貨批次', seq: '批次序號', packedAt: '包好時間', labeledAt: '貼單時間', storeCheck: '門市檢查', haomaiNo: '好賣+訂單編號', storeCode: '全家店號', storeName: '全家店名', shipNo: '寄件編號', hmStore: '好賣+取件門市', noteCustomer: '給消費者備註', noteInternal: '內部備註', email: '查詢Email', changed: '內容已變動',
   };
+  const EDIT_LABELS = { name: '姓名', phone: '電話', social: '社群帳號', notify: '通知方式', variant: '款式', qty: '數量', amount: '應付金額', expected: '應匯金額', payLast5: '匯款末五碼', payAmount: '匯款金額', payTime: '匯款時間', buyerNote: '消費者備註' };
+  Object.assign(LABELS, EDIT_LABELS);
   const PAY = ['未匯款', '待對帳', '下單成功', '金額有誤', '已取消', '已退款'];
   const SHIP = ['未匯入', '已匯入好賣+', '已出貨', '缺貨'];
   const HM = { hmItem: 21, hmShip: 39 }; // 好賣+匯單：商品 21＋運費 39，取貨時付 60
@@ -142,9 +145,21 @@
       r[F.payStatus] = '下單成功';
       if (i % 3) fillStore(r, i);
     });
+    // 改過單、補單各一筆，更動紀錄裡看得到
+    const ed = rows.find((r) => r[F.orderId] === 'A-0025');
+    const was = { name: ed[F.name], qty: 1, amount: 450, expected: 434 };
+    set('A-0025', { qty: 2, amount: 900, expected: 884, payAmount: 884, edited: JSON.stringify({ qty: '1', amount: '450', expected: '434', payAmount: '434' }) });
+    const extra = new Array(FIELDS.length).fill('');
+    Object.assign(extra, { [F.orderId]: 'E-9001', [F.product]: 'E', [F.productName]: '機甲吊飾', [F.formTime]: '2026-12-16 20:10:00', [F.email]: '', [F.name]: '何補單', [F.phone]: '0922333444', [F.variant]: '黑色', [F.qty]: 1,
+      [F.amount]: 250, [F.expected]: 234, [F.payLast5]: '77001', [F.payAmount]: 234, [F.amountCheck]: '相符', [F.payStatus]: '待對帳', [F.shipStatus]: '未匯入', [F.origin]: '補單', [F.importedAt]: now(), [F.updatedAt]: now(), [F.updatedBy]: 'admin@demo.tw', [F.version]: 1 });
+    rows.push(extra);
+    const why = ['客人私訊要多買 1 組，已補匯 450', '表單關了，客人私訊補單'];
     return {
       rows,
-      log: [[now(), '自動更新', '同步新增', '', '', '', '預覽資料 200 筆']],
+      log: [[now(), '自動更新', '同步新增', '', '', '', '預覽資料 200 筆'],
+        ...[['數量', was.qty, 2], ['應付金額', was.amount, 900], ['應匯金額', was.expected, 884], ['匯款金額', 434, 884]].map(([k, x, y]) => ['2026-12-16 18:30:12', 'sys@demo.tw', '手動改單', 'A-0025', k, String(x), String(y), why[0]]),
+        ['2026-12-16 20:10:00', 'admin@demo.tw', '手動補單', 'E-9001', '', '', '機甲吊飾 補一筆：何補單', why[1]],
+        ...[['姓名', '何補單'], ['電話', '0922333444'], ['款式', '黑色'], ['數量', '1'], ['應付金額', '250'], ['應匯金額', '234'], ['匯款末五碼', '77001'], ['匯款金額', '234']].map(([k, y]) => ['2026-12-16 20:10:00', 'admin@demo.tw', '手動補單', 'E-9001', k, '', y, why[1]])],
       // 訂單問題：[時間, 訂單編號, 角色, 誰, 內容]
       msgs: [
         ['2026-12-14 21:03:00', 'B-0006', '消費者', '消費者（demo.buyer@gmail.com）', '請問飄帶可以換成藍色嗎？'],
@@ -223,6 +238,98 @@
   }
   const allMsgs = (db) => (db.msgs || []).map((m) => Object.assign({ t: m[0], id: m[1], r: m[2], w: m[3], x: m[4] }, m[5] ? { img: m[5] } : {}));
   const fails = {};
+  // ---------- 改單、補單（和 Code.gs 一樣的規則）----------
+  function cleanField(k, v) {
+    v = String(v == null ? '' : v).trim();
+    const bad = (m) => { throw err('BAD_REQUEST', m); };
+    const int = (min) => { const t = toHalf(v).replace(/[,$\s元]/g, ''); if (!/^\d{1,6}$/.test(t) || Number(t) < min) bad('「' + LABELS[k] + '」要填 ' + min + ' 以上的整數'); return Number(t); };
+    if (k === 'name' && !v) bad('姓名不能空白');
+    if (k === 'phone') { v = toHalf(v).replace(/\D/g, ''); if (!/^09\d{8}$/.test(v)) bad('電話要是 09 開頭的 10 碼手機'); return v; }
+    if (k === 'qty') return int(1);
+    if (k === 'amount' || k === 'expected') return int(0);
+    if (k === 'payAmount') return v === '' ? '' : int(0);
+    if (k === 'payLast5') { v = toHalf(v).replace(/[\s、,，/]+/g, '/').replace(/^\/|\/$/g, ''); if (v && !/^\d{5}(\/\d{5}){0,4}$/.test(v)) bad('匯款末五碼要是 5 個數字（兩筆以上用 / 分開）'); return v; }
+    return k === 'social' ? v.replace(/^@+/, '') : v;
+  }
+  const checkText = (exp, pay) => (pay === '' ? '未填' : Number(pay) === Number(exp) ? '相符' : '不符（' + (pay > exp ? '多 ' : '少 ') + Math.abs(pay - exp) + '）');
+  function editOrder(db, req, email) {
+    const reason = String(req.reason || '').trim();
+    if (reason.length < 2) return err('BAD_REQUEST', '請寫下原因，之後才查得到為什麼改');
+    const next = {};
+    for (const k of Object.keys(req.fields || {})) { if (!EDIT_LABELS[k]) return err('BAD_REQUEST', '欄位「' + k + '」不能修改'); next[k] = cleanField(k, req.fields[k]); }
+    const r = db.rows.find((x) => x[F.orderId] === req.orderId);
+    if (!r) return err('NOT_FOUND', '找不到這筆訂單，請重新整理');
+    if (r[F.version] !== req.version) return err('CONFLICT', '有人剛改過這筆');
+    const t = now();
+    const base = JSON.parse(r[F.edited] || '{}');
+    const did = new Set();
+    const put = (k, v, why) => { db.log.push([t, email, '手動改單', req.orderId, LABELS[k], String(r[F[k]]), String(v), why || reason]); r[F[k]] = v; did.add(k); };
+    Object.keys(next).forEach((k) => {
+      const old = String(r[F[k]]);
+      if (old === String(next[k])) return;
+      if (r[F.sourceRow] !== '') { if (!(k in base)) base[k] = old; if (String(base[k]) === String(next[k])) delete base[k]; }
+      put(k, next[k]);
+    });
+    if (!did.size) return err('BAD_REQUEST', '內容都和原本一樣，沒有改到');
+    if (r[F.payStatus] === '未匯款' && (did.has('payLast5') || did.has('payAmount')) && (r[F.payLast5] || r[F.payAmount] !== '')) put('payStatus', '待對帳', '補上匯款資料，自動改成待對帳');
+    const repack = (did.has('variant') || did.has('qty')) && r[F.shipStatus] !== '已出貨' && !!(r[F.packedAt] || r[F.labeledAt]);
+    if (repack) ['packedAt', 'labeledAt'].forEach((k) => { if (r[F[k]]) put(k, '', '內容改了，要重新包貨'); });
+    r[F.amountCheck] = checkText(r[F.expected], r[F.payAmount]);
+    r[F.edited] = Object.keys(base).length ? JSON.stringify(base) : '';
+    bump(r, email);
+    save(db);
+    return { ok: true, row: r, repack };
+  }
+  function addOrder(db, req, email) {
+    const reason = String(req.reason || '').trim();
+    if (reason.length < 2) return err('BAD_REQUEST', '請寫下原因，之後才查得到為什麼改');
+    const p = PRODUCTS.find((x) => x.code === req.product);
+    if (!p) return err('BAD_REQUEST', '請先選一團');
+    const raw = req.fields || {};
+    const d = {};
+    Object.keys(EDIT_LABELS).forEach((k) => { d[k] = cleanField(k, raw[k]); });
+    d.email = String(raw.email || '').replace(/\s+/g, '').toLowerCase();
+    if (d.email && !/^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(d.email)) return err('BAD_REQUEST', 'Email 格式不正確');
+    d.noteInternal = String(raw.noteInternal || '').trim();
+    if (raw.storeCode || raw.storeName) {
+      const [bad, code, name] = cleanStore(raw.storeCode, raw.storeName);
+      if (bad) return bad;
+      d.storeCode = code; d.storeName = name; d.storeAt = now();
+    }
+    d.payStatus = raw.payStatus || (d.payLast5 || d.payAmount !== '' ? '待對帳' : '未匯款');
+    db.made = db.made || {};
+    const had = db.rows.find((x) => x[F.orderId] === db.made[req.reqId]);
+    if (had) return { ok: true, row: had, again: true };
+    const n = db.rows.reduce((m, x) => (x[F.product] === p.code ? Math.max(m, Number(x[F.orderId].split('-')[1])) : m), 9000) + 1;
+    const id = p.code + '-' + n;
+    const t = now();
+    const r = new Array(FIELDS.length).fill('');
+    Object.assign(r, { [F.orderId]: id, [F.product]: p.code, [F.productName]: p.name, [F.formTime]: t, [F.shipStatus]: '未匯入', [F.origin]: '補單', [F.importedAt]: t, [F.updatedAt]: t, [F.updatedBy]: email, [F.version]: 1 });
+    Object.keys(d).forEach((k) => { r[F[k]] = d[k]; });
+    r[F.amountCheck] = checkText(d.expected, d.payAmount);
+    db.rows.push(r);
+    db.log.push([t, email, '手動補單', id, '', '', p.name + ' 補一筆：' + d.name, reason]);
+    Object.keys(d).forEach((k) => { if (LABELS[k] && String(d[k]) !== '') db.log.push([t, email, '手動補單', id, LABELS[k], '', String(d[k]), reason]); });
+    db.made[req.reqId] = id;
+    save(db);
+    return { ok: true, row: r };
+  }
+  function readLog(db, req) {
+    const role = (e) => (STAFF.find((x) => x.email === e) || {}).role || '';
+    const out = [];
+    const q = String(req.q || '').trim().toLowerCase();
+    let i = (req.before > 1 ? Math.min(req.before - 2, db.log.length) : db.log.length) - 1; // 第 i 筆＝試算表第 i+2 列
+    for (; i >= 0 && out.length < (req.limit || 300); i--) {
+      const x = db.log[i];
+      const e = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => String(x[k] === undefined ? '' : x[k])).concat(role(x[1]));
+      if (req.orderId && e[3] !== req.orderId) continue;
+      if (req.kind === 'manual' && !/^手動|^寫入失敗/.test(e[2])) continue;
+      if (req.who && e[1] !== req.who) continue;
+      if (q && !(req.ids || []).includes(e[3]) && !e.join(' ').toLowerCase().includes(q)) continue;
+      out.push(e);
+    }
+    return { ok: true, entries: out, next: i >= 0 ? i + 3 : 0 };
+  }
 
   const toHalf = (v) => String(v == null ? '' : v).replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/　/g, ' ');
   function storeLocked(r) {
@@ -532,7 +639,7 @@
     if (req.action === 'adminList') {
       return {
         ok: true, user: email, fields: FIELDS, labels: LABELS, rows: db.rows,
-        products: PRODUCTS.map((p) => ({ code: p.code, name: p.name, enabled: true })),
+        products: PRODUCTS.map((p) => ({ code: p.code, name: p.name, enabled: true, adjust: ADJUST })), staff: STAFF,
         payStatus: PAY, shipStatus: SHIP, lastSync: db.lastSync || null, settings, messages: allMsgs(db),
       };
     }
@@ -554,6 +661,9 @@
       db.msgs.push([now(), req.orderId, '狀態', email, req.status]);
       save(db);
       return { ok: true, orderId: req.orderId, messages: allMsgs(db).filter((m) => m.id === req.orderId) };
+    }
+    if (req.action === 'editOrder' || req.action === 'addOrder') {
+      try { return (req.action === 'editOrder' ? editOrder : addOrder)(db, req, email); } catch (e) { if (e && e.error) return e; throw e; }
     }
     if (req.action === 'messages') return { ok: true, messages: allMsgs(db) };
     if (req.action === 'update') {
@@ -652,18 +762,14 @@
       const report = PRODUCTS.map((p) => {
         const add = ri(3);
         for (let k = 0; k < add; k++) { db.rows.push(fakeRow(p, db.nextRow[p.code] - 2)); db.nextRow[p.code]++; }
-        const count = db.rows.filter((r) => r[F.product] === p.code && r[F.sourceMissing] !== '是').length;
+        const count = db.rows.filter((r) => r[F.product] === p.code && r[F.sourceMissing] !== '是' && r[F.sourceRow] !== '').length;
         return { product: p.code, productName: p.name, ok: true, blocked: false, sourceCount: count, systemCount: count, added: add, changed: 0, missing: 0, restored: 0, verified: true, message: '', identity: [] };
       });
       db.lastSync = { time: now(), by: email, report };
       save(db);
       return { ok: true, report };
     }
-    if (req.action === 'log') {
-      let e = db.log.slice().reverse();
-      if (req.orderId) e = e.filter((x) => x[3] === req.orderId);
-      return { ok: true, entries: e.slice(0, req.limit || 300) };
-    }
+    if (req.action === 'log') return readLog(db, req);
     return err('BAD_REQUEST', '未知的操作');
   }
 
