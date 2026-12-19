@@ -83,6 +83,20 @@
     };
   }
 
+  // 電話：和 Code.gs 的 normPhone_、phoneBadText_ 一樣。phoneBad 回傳哪裡不對，空字串＝沒問題
+  function normPhone(v) {
+    let d = String(v == null ? '' : v).replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/\D/g, '');
+    if (d.startsWith('886') && d.length === 12) d = '0' + d.slice(3);
+    return d.length === 9 && d[0] === '9' ? '0' + d : d;
+  }
+  function phoneBad(v) {
+    const p = normPhone(v);
+    if (/^09\d{8}$/.test(p)) return '';
+    if (!p) return '沒有填電話';
+    if (!p.startsWith('09')) return '不是 09 開頭的手機';
+    return p.length < 10 ? '少 ' + (10 - p.length) + ' 碼' : '多 ' + (p.length - 10) + ' 碼';
+  }
+
   // ---------- 出貨各步驟的圖示（同一套線條、同粗細）----------
   // 顏色：分批＝藍、好賣+＝灰、包貨＝牛皮紙棕、貼單＝紫、交寄＝綠；紅色只用在錯誤和警告
   const ICONS = {
@@ -476,5 +490,5 @@
       h('button', { onclick: () => { GB.resetDemo(); } }, '重設')));
   }
 
-  window.GB = { CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, handleInAppBrowser, renderSignIn, getToken, signOut, api, mockBanner, decodeJwt };
+  window.GB = { CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, normPhone, phoneBad, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, handleInAppBrowser, renderSignIn, getToken, signOut, api, mockBanner, decodeJwt };
 })();

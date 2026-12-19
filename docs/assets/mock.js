@@ -3,7 +3,7 @@
   'use strict';
   if (window.APP_CONFIG && window.APP_CONFIG.API_URL) return;
 
-  const KEY = 'gb_mock_v19';
+  const KEY = 'gb_mock_v20';
   const STAFF = [{ email: 'sys@demo.tw', name: '小系', role: '系統管理者' }, { email: 'admin@demo.tw', name: '小主', role: '團主' }, { email: 'helper@demo.tw', name: '小幫', role: '出貨幫手' }];
   const ADMINS = ['sys@demo.tw', 'admin@demo.tw']; // 系統管理者和團主權限一樣
   const HELPERS = ['helper@demo.tw']; // 出貨幫手：只能用出貨幫手頁
@@ -145,6 +145,10 @@
       r[F.payStatus] = '下單成功';
       if (i % 3) fillStore(r, i);
     });
+    // 電話填錯：A-0027 少一碼（排不進批次）、示範消費者的 C-0012 少一碼（他自己可以改）、E-0003 填市話
+    set('A-0027', { phone: '091234567' });
+    set('C-0012', { phone: '095764132' });
+    set('E-0003', { phone: '0223456789' });
     // 改過單、補單各一筆，更動紀錄裡看得到
     const ed = rows.find((r) => r[F.orderId] === 'A-0025');
     const was = { name: ed[F.name], qty: 1, amount: 450, expected: 434 };
@@ -189,7 +193,7 @@
       storeCode: String(r[F.storeCode] || ''), storeName: String(r[F.storeName] || ''),
       storeHint: r[F.storeCode] ? null : (() => { const x = storeHint(r[F.store]); return x.code || x.name ? x : null; })(),
       storeBad: storeState(r).state === 'bad' && !storeLocked(r) ? { official: storeState(r).official, byName: storeState(r).byName } : null,
-      storeLocked: !!storeLocked(r), hmStore: String(r[F.hmStore] || ''), shipNo: String(r[F.shipNo] || ''), packing: !!String(r[F.batch] || ''),
+      storeLocked: !!storeLocked(r), phoneBad: phoneAsk(r), hmStore: String(r[F.hmStore] || ''), shipNo: String(r[F.shipNo] || ''), packing: !!String(r[F.batch] || ''),
       noteCustomer: r[F.noteCustomer], haomaiNo: r[F.haomaiNo] || '', name: maskName(r[F.name]), phone: maskPhone(r[F.phone]), updatedAt: r[F.updatedAt],
       msgs: (db.msgs || []).filter((m) => m[1] === r[F.orderId] && (m[2] === '消費者' || m[2] === '團主')).map((m) => Object.assign({ t: m[0], me: m[2] === '消費者', x: m[4] }, m[5] ? { img: m[5] } : {})),
     };
@@ -414,12 +418,61 @@
   function exportProblem(r) {
     if (r[F.payStatus] !== '下單成功') return '還沒對帳成功';
     if (r[F.shipStatus] !== '未匯入') return '已經匯出過了（' + r[F.shipStatus] + '）';
-    if (!/^\d{6}$/.test(String(r[F.storeCode]))) return '還沒填全家門市';
-    if (storeState(r).state === 'bad') return '店號和店名對不起來，要先改好門市';
-    if (!/^09\d{8}$/.test(String(r[F.phone]).replace(/\D/g, ''))) return '電話不是 09 開頭的 10 碼手機';
-    if (!String(r[F.name]).trim()) return '沒有姓名';
+    const why = dataProblem(r);
+    if (why) return why;
     if (!String(r[F.batch])) return '還沒排進出貨批次';
     return '';
+  }
+  function dataProblem(r) {
+    if (/【好賣\+退件/.test(r[F.noteInternal])) return '好賣+退過這筆，改好後要先按「改好了」';
+    if (!/^\d{6}$/.test(String(r[F.storeCode]))) return '還沒填全家門市';
+    const state = storeState(r).state;
+    if (state === 'bad') return '店號和店名對不起來，要先改好門市';
+    if (!state) return '門市還沒檢查完';
+    if (GB.phoneBad(r[F.phone])) return '電話' + GB.phoneBad(r[F.phone]) + '，好賣+只收 09 開頭的 10 碼手機';
+    if (!String(r[F.name]).trim()) return '沒有姓名';
+    return '';
+  }
+  // ---------- 消費者更正電話、好賣+退件 ----------
+  const phoneAsk = (r) => (storeLocked(r) ? '' : GB.phoneBad(r[F.phone]));
+  function setPhone(db, req, email) {
+    const isMine = (r) => normEmail(r[F.email]) === normEmail(email);
+    const r = db.rows.find((x) => x[F.orderId] === req.orderId);
+    const phone = GB.normPhone(req.phone);
+    if (GB.phoneBad(phone)) return err('BAD_REQUEST', '手機要 09 開頭、剛好 10 個數字');
+    if (!r || !isMine(r)) return err('FORBIDDEN', '這筆不是你的訂單');
+    if (!phoneAsk(r)) return err('STATE', '這筆的電話現在不能在這裡改，要換電話請在「訂單問題聯絡」留言給團主');
+    if (db.rows.some((x) => GB.normPhone(x[F.phone]) === phone && !isMine(x))) return err('STATE', '這支手機有用別的 Email 下過單，為了保護資料不能直接改，請在「訂單問題聯絡」留言給團主');
+    const wrong = GB.normPhone(r[F.phone]);
+    const who = '消費者（' + email + '）';
+    const targets = db.rows.filter((x) => x === r || (isMine(x) && GB.normPhone(x[F.phone]) === wrong && phoneAsk(x)));
+    targets.forEach((x) => {
+      const base = JSON.parse(x[F.edited] || '{}');
+      if (!('phone' in base)) base.phone = String(x[F.phone]);
+      x[F.edited] = JSON.stringify(base);
+      db.log.push([now(), who, '消費者更正電話', x[F.orderId], LABELS.phone, String(x[F.phone]), phone]);
+      x[F.phone] = phone;
+      bump(x, who);
+    });
+    save(db);
+    return { ok: true, count: targets.length, orders: targets.map((x) => publicOrder(x, db)) };
+  }
+  function rejectHaomai(db, req, email) {
+    const r = db.rows.find((x) => x[F.orderId] === req.orderId);
+    if (!r) return err('NOT_FOUND', '找不到這筆訂單，請重新整理');
+    if (!r[F.batch] || String(r[F.batch]) !== String(req.batch || '')) return err('STATE', '這筆已經不在這一批裡了，請重新整理');
+    if (r[F.shipStatus] !== '已匯入好賣+') return err('STATE', '這筆的出貨狀態是「' + r[F.shipStatus] + '」，不用拿掉');
+    if (r[F.haomaiNo] || r[F.shipNo]) return err('STATE', '好賣+已經收了這筆（有好賣+訂單編號），要取消請到好賣+');
+    const why = String(req.reason || '').replace(/[【】\s]+/g, ' ').trim().slice(0, 80) || '沒寫原因';
+    const was = r[F.batch] + '-' + pad2(r[F.seq]);
+    const packed = !!r[F.packedAt];
+    db.log.push([now(), email, '好賣+退件', req.orderId, LABELS.batch, was, '', why]);
+    r[F.shipStatus] = '未匯入';
+    r[F.noteInternal] = '【好賣+退件：' + why + '】' + String(r[F.noteInternal] || '').replace(/【好賣\+退件[^】]*】\s*/g, '');
+    ['exportedAt', 'batch', 'seq', 'packedAt', 'labeledAt'].forEach((k) => { r[F[k]] = ''; });
+    bump(r, email);
+    save(db);
+    return { ok: true, row: r, was, packed };
   }
   // ---------- 出貨批次（和 Code.gs 一樣的規則）----------
   const pad2 = (n) => String(n).padStart(2, '0');
@@ -427,9 +480,7 @@
     if (r[F.payStatus] !== '下單成功') return '還沒對帳成功';
     if (String(r[F.batch])) return '已經在第 ' + r[F.batch] + ' 批';
     if (r[F.shipStatus] !== '未匯入') return '出貨狀態是「' + r[F.shipStatus] + '」';
-    if (!/^\d{6}$/.test(String(r[F.storeCode]))) return '還沒填全家門市';
-    if (storeState(r).state === 'bad') return '店號和店名對不起來，要先改好門市';
-    return '';
+    return dataProblem(r);
   }
   function shipItem(r) {
     const d = String(r[F.phone]).replace(/\D/g, '');
@@ -553,6 +604,7 @@
     if (req.action === 'getImage') {
       return getImg(db, req.id, (id) => isAdmin || db.rows.some((r) => r[F.orderId] === id && normEmail(r[F.email]) === normEmail(email)));
     }
+    if (req.action === 'setPhone') return setPhone(db, req, email);
     if (req.action === 'myOrders') {
       const ne = normEmail(email);
       const mineRows = db.rows.filter((r) => normEmail(r[F.email]) === ne);
@@ -607,6 +659,7 @@
       save(db);
       return { ok: true, batch: id, rows, skipped };
     }
+    if (req.action === 'rejectHaomai') return rejectHaomai(db, req, email);
     if (req.action === 'unbatch') {
       const ids = Array.isArray(req.orderIds) ? req.orderIds.map(String) : [];
       if (!ids.length) return err('BAD_REQUEST', '請選要移出的訂單');

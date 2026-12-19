@@ -816,6 +816,56 @@ test('門市檢查：消費者自己看得到填錯了，改一次，填錯成�
   mine.forEach((id, i) => call(owner, 'update', { changes: [{ orderId: id, version: byId(id)[F.version], fields: { storeCode: saved[i][F.storeCode], storeName: saved[i][F.storeName] } }] }));
 });
 
+test('更正電話：電話不對的消費者自己改，填錯成一樣的一起改；電話沒錯的、別人的、別人在用的號碼都不行；同步不會蓋回去', () => {
+  const ne = gas.normEmail_(owner);
+  const mine = orders().filter((r) => gas.normEmail_(r[F.email]) === ne && r[F.shipStatus] === '未匯入' && !/取消|退款/.test(r[F.payStatus])).map((r) => r[F.orderId]);
+  assert.ok(mine.length >= 2, '測試資料要有同一人的兩筆');
+  const [a, b] = mine;
+  const keep = [a, b].map((id) => byId(id)[F.phone]);
+  const put = (id, v) => { const t = gas.readOrders_(); const i = t.byId[id]; t.rows[i][F.phone] = v; gas.writeOrders_(t, { [i]: 1 }); gas.bumpDataVersion_(); };
+  const fix = (phone, who, id) => call(who === undefined ? owner : who, 'setPhone', { orderId: id || a, phone });
+  const seen = (id) => { E.cache.clear(); return call(owner, 'myOrders').orders.find((o) => o.orderId === id).phoneBad; };
+  // 電話沒問題的不能從這裡改
+  assert.strictEqual(seen(a), '');
+  assert.strictEqual(fix('0966123987').error, 'STATE');
+  assert.strictEqual(byId(a)[F.phone], keep[0]);
+  put(a, '091234567'); put(b, '091234567');
+  assert.strictEqual(seen(a), '少 1 碼');
+  // 格式不對、別人的訂單、沒登入
+  ['091234567', '0223456789', '09123456789', ''].forEach((v) => assert.strictEqual(fix(v).error, 'BAD_REQUEST', v));
+  assert.strictEqual(fix('0966123987', 'someone.else@gmail.com').error, 'FORBIDDEN');
+  assert.strictEqual(fix('0966123987', '').error, 'AUTH');
+  // 別人（別的 Email）在用的號碼：不能改過去，不然用電話＋自己的末五碼就看得到別人的訂單
+  const other = orders().find((r) => gas.normEmail_(r[F.email]) !== ne && /^09\d{8}$/.test(r[F.phone]) && !keep.includes(r[F.phone]));
+  assert.match(fix(other[F.phone]).message, /別的 Email/);
+  assert.strictEqual(byId(a)[F.phone], '091234567', '被擋的都沒有寫進去');
+  const others = orders().filter((r) => r[F.orderId] !== a && r[F.orderId] !== b).map((r) => r.slice());
+  const r1 = fix(' 0966-123-987 ');
+  assert.ok(r1.ok, JSON.stringify(r1));
+  assert.deepStrictEqual([r1.count, byId(a)[F.phone], byId(b)[F.phone]], [2, '0966123987', '0966123987'], '填錯成一樣的一起改');
+  assert.ok(r1.orders.every((o) => o.phoneBad === '' && !/0966123987/.test(JSON.stringify(o))), '回傳的電話一樣遮蔽');
+  assert.deepStrictEqual(orders().filter((r) => r[F.orderId] !== a && r[F.orderId] !== b), others, '其他訂單不動');
+  assert.ok(call(owner, 'log', { orderId: a }).entries.some((e) => e[2] === '消費者更正電話' && e[5] === '091234567' && e[6] === '0966123987'));
+  sync();
+  assert.strictEqual(byId(a)[F.phone], '0966123987', '同步不會蓋回表單上的');
+  // 已經交給好賣+、已取消的不再提醒，也不能改
+  put(a, '091234567');
+  E.cache.clear();
+  const st = (f) => call(owner, 'update', { changes: [{ orderId: a, version: byId(a)[F.version], fields: f }] });
+  const pay0 = byId(a)[F.payStatus];
+  st({ payStatus: '已取消' });
+  assert.deepStrictEqual([seen(a), fix('0966123987').error], ['', 'STATE']);
+  st({ payStatus: pay0 });
+  // 改太多次會暫停
+  E.cache.clear();
+  let last;
+  for (let i = 0; i < 11; i++) last = fix(other[F.phone]);
+  assert.strictEqual(last.error, 'LIMIT');
+  E.cache.clear();
+  // 還原
+  [a, b].forEach((id, i) => { const r = call(owner, 'editOrder', { orderId: id, version: byId(id)[F.version], fields: { phone: keep[i] }, reason: '測試還原' }); assert.ok(r.ok, JSON.stringify(r)); });
+});
+
 test('匯出好賣+：只匯出對帳成功、填了門市、還沒匯出的；匯出後改成已匯入好賣+，不能匯出的說原因', () => {
   const ids = orders().filter((r) => r[F.product] === 'E').slice(0, 6).map((r) => r[F.orderId]);
   const [okId, noStore, notPaid, badPhone, okId2, noBatch] = ids;
@@ -825,15 +875,24 @@ test('匯出好賣+：只匯出對帳成功、填了門市、還沒匯出的；�
   prep(noStore, { payStatus: '下單成功', storeCode: '', storeName: '' });
   prep(notPaid, { payStatus: '待對帳', storeCode: '022132', storeName: '八德新市店' });
   prep(badPhone, { payStatus: '下單成功', storeCode: '022132', storeName: '八德新市店' });
-  const sh = E.master.getSheetByName('訂單');
   prep(noBatch, { payStatus: '下單成功', storeCode: '022130', storeName: '六張黎店' });
-  sh.getRange(orders().findIndex((r) => r[F.orderId] === badPhone) + 2, F.phone + 1).setValue('02-2345-6789');
+  const setPhone = (v) => { const t = gas.readOrders_(); const i = t.byId[badPhone]; t.rows[i][F.phone] = v; gas.writeOrders_(t, { [i]: 1 }); gas.bumpDataVersion_(); };
+  const phone0 = byId(badPhone)[F.phone];
+  // 門市還沒檢查完、電話不對的：分批就先擋下來，不會等到匯出（好賣+一筆錯就整檔退回）
+  assert.match(call(owner, 'makeBatch', { product: 'E', orderIds: [okId] }).message, /門市還沒檢查完/);
+  call(owner, 'checkStores');
+  [['02-2345-6789', /不是 09 開頭/], ['091234567', /少 1 碼/], ['09123456789', /多 1 碼/], ['', /沒有填電話/]].forEach(([v, why]) => {
+    setPhone(v);
+    assert.match(call(owner, 'makeBatch', { product: 'E', orderIds: [badPhone] }).message, why, v);
+  });
+  setPhone(phone0);
   // 新流程：先排進出貨批次才能匯出（沒填門市、沒對帳的排不進去）
   const mb = call(owner, 'makeBatch', { product: 'E', orderIds: [okId, noStore, notPaid, badPhone, okId2] });
   assert.ok(mb.ok, JSON.stringify(mb));
   assert.strictEqual(mb.batch, 'E1');
   assert.deepStrictEqual(mb.rows.map((r) => r[F.orderId]), [okId, badPhone, okId2]);
   assert.deepStrictEqual(mb.rows.map((r) => r[F.seq]), [1, 2, 3], '依順序給序號');
+  setPhone('02-2345-6789'); // 排進去之後電話才變成不對的（例：消費者改了表單），匯出時還是會擋
   const before = orders();
   const res = call(owner, 'exportHaomai', { orderIds: [okId, noStore, notPaid, badPhone, okId2, okId, 'Z-9999', noBatch] });
   assert.ok(res.ok, JSON.stringify(res));
@@ -895,10 +954,43 @@ test('匯入好賣+訂單檔：用訂單編號對回，填好賣+編號和寄件
   assert.strictEqual(call('someone.else@gmail.com', 'importHaomai', { items: [{ orderId: a, haomaiNo: 'L26ZZZZ' }] }).error, 'FORBIDDEN');
 });
 
+test('好賣+退件：只拿掉那一筆，其他序號和狀態不變；改好前不能再排；好賣+已經收的不能拿掉', () => {
+  const ids = orders().filter((r) => r[F.product] === 'E' && !r[F.batch] && r[F.shipStatus] === '未匯入').slice(10, 13).map((r) => r[F.orderId]);
+  const up = (id, f) => call(owner, 'update', { changes: [{ orderId: id, version: byId(id)[F.version], fields: f }] });
+  ids.forEach((id) => up(id, { payStatus: '下單成功', storeCode: '022130', storeName: '六張黎店', noteInternal: '原本的備註' }));
+  call(owner, 'checkStores');
+  const batch = call(owner, 'makeBatch', { product: 'E', orderIds: ids }).batch;
+  const rej = (id, o) => call(owner, 'rejectHaomai', Object.assign({ batch, orderId: id, reason: '取件門市【暫停】取貨' }, o));
+  assert.strictEqual(rej(ids[1]).error, 'STATE', '還沒匯出的不用這個');
+  // 金額設錯：每一筆都會被退，匯出前就擋下來，什麼都不動
+  const set = (k, v) => { E.setSetting(k, v); E.cache.clear(); };
+  set('好賣+商品金額', '20');
+  assert.match(call(owner, 'exportHaomai', { orderIds: ids }).message, /60～20000/);
+  assert.ok(ids.every((id) => byId(id)[F.shipStatus] === '未匯入'));
+  set('好賣+商品金額', '21');
+  assert.strictEqual(call(owner, 'exportHaomai', { orderIds: ids }).rows.length, 3);
+  const before = orders().filter((r) => r[F.orderId] !== ids[1]).map((r) => r.slice());
+  assert.strictEqual(rej(ids[1], { batch: 'E99' }).error, 'STATE');
+  assert.strictEqual(call('someone.else@gmail.com', 'rejectHaomai', { batch, orderId: ids[1] }).error, 'FORBIDDEN');
+  const r = rej(ids[1]);
+  assert.ok(r.ok, JSON.stringify(r));
+  const b = byId(ids[1]);
+  assert.deepStrictEqual([b[F.batch], b[F.seq], b[F.shipStatus], b[F.exportedAt]], ['', '', '未匯入', '']);
+  assert.strictEqual(b[F.noteInternal], '【好賣+退件：取件門市 暫停 取貨】原本的備註');
+  assert.deepStrictEqual(orders().filter((x) => x[F.orderId] !== ids[1]), before, '其他筆完全不動');
+  assert.match(call(owner, 'makeBatch', { product: 'E', orderIds: [ids[1]] }).message, /改好了/);
+  up(ids[1], { noteInternal: '原本的備註' });
+  assert.strictEqual(call(owner, 'makeBatch', { product: 'E', orderIds: [ids[1]] }).rows.length, 1, '按「改好了」之後可以再排');
+  // 已經有好賣+訂單編號＝好賣+收了
+  call(owner, 'importHaomai', { items: [{ orderId: ids[0], haomaiNo: 'L26REJ001', storeCode: '022130', storeName: '六張黎店' }] });
+  assert.match(rej(ids[0]).message, /已經收了/);
+});
+
 test('出貨批次：同一團、已對帳、填了門市才排得進去；一批最多 50 筆；序號接續；移出後可以加回', () => {
   const pool = orders().filter((r) => r[F.product] === 'B').slice(20, 80).map((r) => r[F.orderId]);
   const prep = (id, f) => call(owner, 'update', { changes: [{ orderId: id, version: byId(id)[F.version], fields: f }] });
   pool.forEach((id, k) => prep(id, k === 0 ? { payStatus: '下單成功', shipStatus: '未匯入', storeCode: '', storeName: '' } : { payStatus: '下單成功', shipStatus: '未匯入', storeCode: '022130', storeName: '六張黎店' }));
+  call(owner, 'checkStores');
   const others = orders().filter((r) => pool.indexOf(r[F.orderId]) < 0).map((r) => r.slice());
   // 51 筆一次排：超過上限，整批拒絕
   assert.strictEqual(call(owner, 'makeBatch', { product: 'B', orderIds: pool.slice(1, 52) }).error, 'BAD_REQUEST');
@@ -952,6 +1044,7 @@ test('出貨幫手：只能用出貨幫手頁，看不到 Email、完整電話�
   // 準備一批：C 團 3 筆
   const ids = orders().filter((r) => r[F.product] === 'C').slice(30, 33).map((r) => r[F.orderId]);
   ids.forEach((id) => call(owner, 'update', { changes: [{ orderId: id, version: byId(id)[F.version], fields: { payStatus: '下單成功', shipStatus: '未匯入', storeCode: '022131', storeName: '樹林新柑園店' } }] }));
+  call(owner, 'checkStores');
   const batch = call(owner, 'makeBatch', { product: 'C', orderIds: ids }).batch;
   const list = call(helper, 'shipList');
   assert.ok(list.ok, JSON.stringify(list));
@@ -1303,7 +1396,7 @@ test('權限表：消費者／團主／出貨幫手 每個操作能不能用（�
   const sh = E.master.getSheetByName('管理員');
   sh.appendRow([helper, '幫手', '是', '出貨幫手']);
   E.cache.clear();
-  const ADMIN_ONLY = ['sync', 'update', 'log', 'exportHaomai', 'importHaomai', 'makeBatch', 'unbatch', 'previewAs', 'reply', 'msgStatus', 'messages', 'editOrder', 'addOrder'];
+  const ADMIN_ONLY = ['sync', 'update', 'log', 'exportHaomai', 'importHaomai', 'makeBatch', 'unbatch', 'rejectHaomai', 'previewAs', 'reply', 'msgStatus', 'messages', 'editOrder', 'addOrder'];
   const SHIP = ['shipList', 'shipMark', 'shipBatch'];
   const denied = (who, a) => ['FORBIDDEN', 'HELPER'].includes(call(who, a, { changes: [], orderIds: [], items: [] }).error);
   // 消費者（不在管理員名單）：後台、出貨幫手頁都不行

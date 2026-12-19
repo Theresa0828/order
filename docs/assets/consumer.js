@@ -95,6 +95,10 @@
     if (p === '已取消' || p === '已退款') return { closed: true, pill: [p, 'gray'], tab: 'all', msg: ['gray', '這筆訂單' + p] };
     if (p === '金額有誤') return { at: 0, bad: true, todo: true, store, pill: ['金額不對', 'red'], tab: 'pay', msg: ['bad', '匯款金額不對', '請看下方團主的話，或私訊團主'] };
     if (p === '未匯款') return { at: 0, todo: true, store, pill: ['未匯款', 'gray'], tab: 'pay', msg: ['act', '未收到款項', '請匯好後，在下方「訂單問題聯絡」內，回覆您的匯款末五碼'] };
+    if (o.phoneBad) {
+      const wait = p === '待對帳';
+      return { at: wait ? 0 : o.packing ? 3 : 2, bad: !wait, todo: true, store, pill: ['電話要改', 'red'], tab: wait ? 'pay' : 'ok', msg: ['bad', '⚠ 電話' + o.phoneBad, '請在下面改成正確的手機，不然團主沒辦法寄出'] };
+    }
     if (o.storeBad && s !== '缺貨' && s !== '已出貨') {
       const wait = p === '待對帳';
       return { at: wait ? 0 : o.packing ? 3 : 2, bad: !wait, todo: true, store, pill: ['門市要改', 'red'], tab: wait ? 'pay' : 'ok', msg: ['bad', '⚠ 店號和店名對不起來', '請在下面選出正確的門市，不然團主沒辦法寄出'] };
@@ -159,7 +163,7 @@
     if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); const i = el.querySelector('input'); if (i) i.focus({ preventScroll: true }); }
   };
 
-  const onlyStore = (o, pr) => pr.at === 2 && !o.storeCode; // 下單成功、只差填門市
+  const onlyStore = (o, pr) => pr.at === 2 && !o.storeCode && !o.phoneBad; // 下單成功、只差填門市
 
   function storeBox(o, pr) {
     // 還沒填的：統一在最上面填，這裡只放一顆跳上去的按鈕
@@ -181,6 +185,32 @@
         pr.store ? h('button', { class: 'btn sm', type: 'button', onclick: () => { storeEditing.add(o.orderId); render(); } }, '修改') : null);
     }
     return storeForm(o, pr, false);
+  }
+
+  // 電話格式不對（少一碼、填市話）：自己改。填錯成一樣的其他訂單，後端會一起改
+  function phoneBox(o) {
+    const input = h('input', { type: 'tel', inputmode: 'numeric', autocomplete: 'tel', maxlength: 13, placeholder: '09 開頭，共 10 碼', 'aria-label': '正確的手機號碼' });
+    const btn = h('button', { class: 'btn go big full', type: 'submit' }, '改成這支手機');
+    const submit = async (e) => {
+      e.preventDefault();
+      const p = GB.normPhone(input.value);
+      const why = GB.phoneBad(p);
+      if (why) { GB.toast(p ? '這支號碼' + why + '，手機要 09 開頭、10 碼' : '請填手機號碼', true); input.focus(); return; }
+      if (GB.PREVIEW_AS) { GB.toast('這是預覽畫面，不能代替消費者改電話', true); return; }
+      if (!(await GB.ask(h('div', null, h('p', null, '取貨簡訊會傳到這支手機，對嗎？'), h('p', { class: 'ph-big mono' }, p.slice(0, 4) + ' ' + p.slice(4, 7) + ' ' + p.slice(7))), '對，改成這支', false, false, '再改一下'))) return;
+      btn.disabled = true;
+      try {
+        const res = await GB.api('setPhone', { orderId: o.orderId, phone: p });
+        res.orders.forEach((no) => { const i = last.orders.findIndex((x) => x.orderId === no.orderId); if (i >= 0) last.orders[i] = no; });
+        render();
+        GB.toast(res.orders.length > 1 ? res.orders.length + ' 筆的電話都改好了，謝謝！' : '電話改好了，謝謝！');
+      } catch (err) { GB.toast(err.message, true); btn.disabled = false; }
+    };
+    return h('form', { class: 'store-form', onsubmit: submit },
+      h('div', { class: 'st-t' }, '📱 更正電話'),
+      h('div', { class: 'fine' }, '你下單時填的是：', h('b', null, o.phone || '（沒填）'), '，' + o.phoneBad),
+      h('label', null, h('span', null, '正確的手機'), input),
+      btn);
   }
 
   // 和這筆填錯成一樣的其他訂單：改一次，一起改
@@ -443,6 +473,7 @@
       h('div', { class: 'co-body' },
         pr.closed ? null : track(pr),
         h('div', { class: 'msg ' + mc }, title, sub ? h('small', null, sub) : null),
+        o.phoneBad && !pr.closed ? phoneBox(o) : null,
         pr.store ? storeBox(o, pr) : (o.storeCode ? h('div', { class: 'store-now' },
           h('div', { class: 'grow' }, h('div', { class: 'fine' }, '📍 取貨門市'), h('b', null, storeLabel(o.storeCode, o.storeName)),
             o.storeLocked && !pr.closed ? h('div', { class: 'fine' }, '🔒 已交給好賣+寄送，不能再改。有問題請在下方「訂單問題聯絡」留言') : null)) : null),

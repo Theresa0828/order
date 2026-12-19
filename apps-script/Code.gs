@@ -203,6 +203,7 @@ function route_(req) {
   if (action === 'myOrders') return apiMyOrders_(email);
   if (action === 'setStore') return apiSetStore_({ email: email }, req);
   if (action === 'checkStore') return apiCheckStore_({ email: email }, req);
+  if (action === 'setPhone') return apiSetPhone_(email, req);
   if (action === 'ask') return apiAsk_({ email: email }, req.orderId, req.text, req.image);
   if (action === 'getImage') return apiGetImage_(isAdmin_(email) ? null : { email: email }, req.id); // 團主每張都能看，其他人只能看自己訂單的
 
@@ -228,6 +229,7 @@ function route_(req) {
     case 'importHaomai': return apiImportHaomai_(email, req.items);
     case 'makeBatch': return apiMakeBatch_(email, req.product, req.orderIds, req.batch, req.seqs);
     case 'unbatch': return apiUnbatch_(email, req.orderIds);
+    case 'rejectHaomai': return apiRejectHaomai_(email, req);
     case 'checkStores': return apiCheckStores_(email);
     case 'previewAs': return apiPreviewAs_(req.orderId);
     case 'reply': return apiReply_(email, req.orderId, req.text, req.done === true, req.image, req.status);
@@ -354,7 +356,7 @@ function apiMyOrders_(email) {
 function myOrdersData_(email) {
   var ne = normEmail_(email);
   var cache = CacheService.getScriptCache();
-  var key = 'q4_' + getDataVersion_() + '_' + keyedHash_(ne).slice(0, 32);
+  var key = 'q5_' + getDataVersion_() + '_' + keyedHash_(ne).slice(0, 32);
   var hit = cache.get(key);
   if (hit) return JSON.parse(hit);
   var t = readOrders_();
@@ -388,7 +390,7 @@ function apiLookup_(phone, last5) {
   if (fails >= 5) throw userErr_('LIMIT', '這支電話試太多次了，請 1 小時後再試，或私訊團主');
   if (gfails >= LOOKUP_FAIL_CAP) throw userErr_('LIMIT', '查詢的人太多，請 10 分鐘後再試，或改用 Gmail 登入');
 
-  var key = 'p4_' + getDataVersion_() + '_' + keyedHash_(p).slice(0, 32);
+  var key = 'p5_' + getDataVersion_() + '_' + keyedHash_(p).slice(0, 32);
   var hit = cache.get(key);
   var orders;
   if (hit) {
@@ -512,6 +514,71 @@ function apiSetStore_(who, req) {
     var orders = targets.map(function (k) { return publicOrder_(t.rows[k]); });
     return { ok: true, orders: attachMsgs_(orders), count: logs.length };
   });
+}
+
+/**
+ * 消費者更正電話：只有電話格式不對（少一碼、填市話…）才能自己改，格式對的要換請留言給團主。
+ * 只給 Gmail 登入的人用：電話不對的訂單，本來就沒辦法用「電話＋末五碼」查到。
+ * 同一個人填錯成一樣的其他訂單一起改；和後台改單一樣記住表單原本的值，同步時不會被蓋回去。
+ */
+function apiSetPhone_(email, req) {
+  var id = String(req.orderId || '');
+  var ne = normEmail_(email);
+  var phone = normPhone_(req.phone);
+  if (phoneBadText_(phone)) throw userErr_('BAD_REQUEST', '手機要 09 開頭、剛好 10 個數字');
+  var cache = CacheService.getScriptCache();
+  var rk = 'phn_' + keyedHash_(ne).slice(0, 24);
+  var tries = Number(cache.get(rk) || 0);
+  if (tries >= 10) throw userErr_('LIMIT', '修改太多次了，請 1 小時後再試，或在「訂單問題聯絡」留言給團主');
+  cache.put(rk, String(tries + 1), 3600);
+  return withLock_(function () {
+    var t = readOrders_();
+    var i = t.byId[id];
+    if (i === undefined) throw userErr_('NOT_FOUND', '找不到這筆訂單');
+    var isMine = function (r) { return normEmail_(r[F.email]) === ne; };
+    if (!isMine(t.rows[i])) throw userErr_('FORBIDDEN', '這筆不是你的訂單');
+    if (!phoneAskText_(t.rows[i])) throw userErr_('STATE', '這筆的電話現在不能在這裡改，要換電話請在「訂單問題聯絡」留言給團主');
+    // 別人（其他 Email）已經在用的號碼不能直接改過去：改了就能用那支電話查到別人的訂單
+    if (t.rows.some(function (r) { return r[F.orderId] && normPhone_(r[F.phone]) === phone && !isMine(r); })) {
+      throw userErr_('STATE', '這支手機有用別的 Email 下過單，為了保護資料不能直接改，請在「訂單問題聯絡」留言給團主');
+    }
+    var wrong = normPhone_(t.rows[i][F.phone]);
+    var now = nowStr_();
+    var label = '消費者（' + ne + '）';
+    var touched = {};
+    var logs = [];
+    t.rows.forEach(function (r, k) {
+      if (k !== i && !(r[F.orderId] && isMine(r) && normPhone_(r[F.phone]) === wrong && phoneAskText_(r))) return;
+      var old = String(r[F.phone]);
+      if (r[F.sourceRow] !== '') {
+        var base = editedOf_(r);
+        if (!has_(base, 'phone')) base.phone = old;
+        if (String(base.phone) === phone) delete base.phone;
+        r[F.edited] = Object.keys(base).length ? JSON.stringify(base) : '';
+      }
+      r[F.phone] = phone;
+      bumpRow_(r, now, label);
+      touched[k] = 1;
+      logs.push([now, label, '消費者更正電話', r[F.orderId], FIELD_LABEL.phone, old, phone]);
+    });
+    writeLogged_(t, touched, logs);
+    bumpDataVersion_();
+    return { ok: true, orders: attachMsgs_(Object.keys(touched).map(function (k) { return publicOrder_(t.rows[Number(k)]); })), count: logs.length };
+  });
+}
+
+/** 要請消費者更正電話的原因（空字串＝不用）：電話格式不對，而且還沒交給好賣+、沒有取消 */
+function phoneAskText_(r) {
+  return storeLocked_(r) ? '' : phoneBadText_(r[F.phone]);
+}
+
+/** 電話哪裡不對（空字串＝沒問題）。好賣+只收 09 開頭、剛好 10 碼的手機 */
+function phoneBadText_(phone) {
+  var p = normPhone_(phone);
+  if (/^09\d{8}$/.test(p)) return '';
+  if (!p) return '沒有填電話';
+  if (p.indexOf('09') !== 0) return '不是 09 開頭的手機';
+  return p.length < 10 ? '少 ' + (10 - p.length) + ' 碼' : '多 ' + (p.length - 10) + ' 碼';
 }
 
 /** 為什麼這筆不能改門市（空字串＝可以改） */
@@ -815,7 +882,7 @@ function readMessages_() {
  */
 function ownsOrder_(email, id) {
   var ne = normEmail_(email);
-  var hit = CacheService.getScriptCache().get('q4_' + getDataVersion_() + '_' + keyedHash_(ne).slice(0, 32));
+  var hit = CacheService.getScriptCache().get('q5_' + getDataVersion_() + '_' + keyedHash_(ne).slice(0, 32));
   if (hit) return JSON.parse(hit).orders.some(function (o) { return o.orderId === id; });
   var sh = sheet_(SHEETS.ORDERS);
   var last = sh.getLastRow();
@@ -992,6 +1059,7 @@ function publicOrder_(r) {
     storeHint: hint && (hint.code || hint.name) ? hint : null,
     storeLocked: !!storeLocked_(r),
     storeBad: sc.state === 'bad' && !storeLocked_(r) ? { official: sc.official, byName: sc.byName } : null, // 店號和店名對不起來，請他改
+    phoneBad: phoneAskText_(r), // 電話哪裡不對（例：少 1 碼），請他更正；空字串＝沒問題
     hmStore: String(r[F.hmStore] || ''), // 好賣+上的取件門市（匯入好賣+訂單檔後才有）
     shipNo: String(r[F.shipNo] || ''),
     packing: !!String(r[F.batch] || ''), // 排進出貨批次＝包貨理貨中（不給消費者看批次和序號）
@@ -1414,6 +1482,8 @@ function apiLog_(req) {
 function apiExportHaomai_(user, orderIds) {
   if (!Array.isArray(orderIds) || !orderIds.length) throw userErr_('BAD_REQUEST', '請選要匯出的訂單');
   if (orderIds.length > 5000) throw userErr_('BAD_REQUEST', '一次最多匯出 5000 筆');
+  var money = hmMoneyProblem_(publicSettings_());
+  if (money) throw userErr_('STATE', money);
   return withLock_(function () {
     var t = readOrders_();
     var now = nowStr_();
@@ -1448,11 +1518,70 @@ function apiExportHaomai_(user, orderIds) {
 function exportProblem_(r) {
   if (r[F.payStatus] !== '下單成功') return '還沒對帳成功';
   if (r[F.shipStatus] !== '未匯入') return '已經匯出過了（' + r[F.shipStatus] + '）';
-  if (!/^\d{6}$/.test(String(r[F.storeCode]))) return '還沒填全家門市';
-  if (storeCheckOf_(r).state === 'bad') return '店號和店名對不起來，要先改好門市';
-  if (!/^09\d{8}$/.test(normPhone_(r[F.phone]))) return '電話不是 09 開頭的 10 碼手機';
-  if (!String(r[F.name]).trim()) return '沒有姓名';
+  var why = dataProblem_(r);
+  if (why) return why;
   if (!String(r[F.batch])) return '還沒排進出貨批次';
+  return '';
+}
+
+/** 好賣+匯單檔的金額規則（每一筆都用同樣的金額，錯了就整檔都不收）。空字串＝沒問題 */
+function hmMoneyProblem_(s) {
+  var a = Number(s.hmItem), b = Number(s.hmShip);
+  if (a >= 10 && a <= 20000 && b >= 0 && b <= 200 && a + b >= 60 && a + b <= 20000) return '';
+  return '「設定」分頁的好賣+金額不對（商品 ' + a + '＋運費 ' + b + '）：商品要 10～20000、運費 0～200，加起來要 60～20000';
+}
+
+/** 好賣+退過的：自己的備註裡有「【好賣+退件：原因】」。改好、按「改好了」拿掉這段，才能再排進批次 */
+var HM_BACK_RE = /【好賣\+退件[^】]*】\s*/g;
+
+/**
+ * 好賣+說匯單檔第幾行有錯（整個檔案都不收）：把那一筆拿出批次，改回未匯入，備註寫上原因，放到「要處理」。
+ * 其他筆維持已匯出、序號不變；網頁會重新產生不含這筆的檔案。
+ */
+function apiRejectHaomai_(user, req) {
+  var id = String(req.orderId || '');
+  var why = String(req.reason || '').replace(/[\u0000-\u001F\u007F【】]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || '沒寫原因';
+  return withLock_(function () {
+    var t = readOrdersFor_([id]);
+    var i = t.byId[id];
+    if (i === undefined) throw userErr_('NOT_FOUND', '找不到這筆訂單，請重新整理');
+    var r = t.rows[i];
+    if (!String(r[F.batch]) || String(r[F.batch]) !== String(req.batch || '')) throw userErr_('STATE', '這筆已經不在這一批裡了，請重新整理');
+    if (r[F.shipStatus] !== '已匯入好賣+') throw userErr_('STATE', '這筆的出貨狀態是「' + r[F.shipStatus] + '」，不用拿掉');
+    if (String(r[F.haomaiNo]) || String(r[F.shipNo])) throw userErr_('STATE', '好賣+已經收了這筆（有好賣+訂單編號），要取消請到好賣+');
+    var now = nowStr_();
+    var was = r[F.batch] + '-' + pad2_(r[F.seq]);
+    var packed = !!String(r[F.packedAt]);
+    var note = ('【好賣+退件：' + why + '】' + String(r[F.noteInternal] || '').replace(HM_BACK_RE, '')).slice(0, 500);
+    var logs = [
+      [now, user, '好賣+退件', id, FIELD_LABEL.batch, was, '', why],
+      [now, user, '好賣+退件', id, FIELD_LABEL.shipStatus, '已匯入好賣+', '未匯入', why],
+    ];
+    r[F.shipStatus] = '未匯入';
+    r[F.noteInternal] = note;
+    ['exportedAt', 'batch', 'seq', 'packedAt', 'labeledAt'].forEach(function (k) { r[F[k]] = ''; });
+    bumpRow_(r, now, user);
+    var touched = {};
+    touched[i] = 1;
+    writeLogged_(t, touched, logs);
+    bumpDataVersion_();
+    return { ok: true, row: r, was: was, packed: packed };
+  });
+}
+
+/**
+ * 資料有沒有問題（空字串＝可以交給好賣+）。分批和匯出都用這個檢查。
+ * 好賣+匯單檔只要有一筆不對，整個檔案都會被退回，所以寧可先擋下來。
+ */
+function dataProblem_(r) {
+  if (String(r[F.noteInternal] || '').search(HM_BACK_RE) >= 0) return '好賣+退過這筆，改好後要先按「改好了」';
+  if (!/^\d{6}$/.test(String(r[F.storeCode]))) return '還沒填全家門市';
+  var state = storeCheckOf_(r).state;
+  if (state === 'bad') return '店號和店名對不起來，要先改好門市';
+  if (!state) return '門市還沒檢查完';
+  var bad = phoneBadText_(r[F.phone]);
+  if (bad) return '電話' + bad + '，好賣+只收 09 開頭的 10 碼手機';
+  if (!String(r[F.name]).trim()) return '沒有姓名';
   return '';
 }
 
@@ -1533,9 +1662,7 @@ function batchProblem_(r) {
   if (r[F.payStatus] !== '下單成功') return '還沒對帳成功';
   if (String(r[F.batch])) return '已經在第 ' + r[F.batch] + ' 批';
   if (r[F.shipStatus] !== '未匯入') return '出貨狀態是「' + r[F.shipStatus] + '」';
-  if (!/^\d{6}$/.test(String(r[F.storeCode]))) return '還沒填全家門市';
-  if (storeCheckOf_(r).state === 'bad') return '店號和店名對不起來，要先改好門市';
-  return '';
+  return dataProblem_(r);
 }
 
 /**

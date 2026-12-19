@@ -889,3 +889,10 @@ button.chip .n { margin-left: 6px; font-size: 12px; opacity: .8; }
 .pin-warn .edit-warn { padding: 6px 10px; background: var(--cream); }
 .btn.not-yet { opacity: .55; }
 body:has(.sheet.pinned) .toast-wrap { bottom: auto; top: 14px; } /* 不要蓋住存檔按鈕 */
+
+/* ---------- 更正電話、好賣+退件 ---------- */
+.store-form > label { display: grid; gap: 4px; font-size: 14px; font-weight: 800; }
+.store-form > label > input[type="tel"] { font-size: 18px; padding: 10px 12px; border: 2.5px solid var(--ink); border-radius: 12px; background: #fff; width: 100%; min-width: 0; }
+.store-form > label > input[type="tel"]:focus-visible { outline: 3px solid var(--b); outline-offset: 2px; }
+.ph-big { font-size: 26px; font-weight: 900; text-align: center; margin: 10px 0; }
+.hm-hit { margin: 12px 0; }
