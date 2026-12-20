@@ -17,6 +17,7 @@
     from: '', to: '', // 下單日期範圍（YYYY-MM-DD，空白＝不限），① 對帳和 🔎 篩選共用
     logKind: 'manual', logWho: '', // 📜 更動紀錄：只看改單補單、只看誰
     msgTab: '', thread: '', // 💬 訊息：目前的分頁、打開的對話（訂單編號）
+    info: {}, // 每一批的期限：拿到寄件編號、標籤印好的時間，解散過的批次
     plans: null, early: {}, // 每一團選的寄出日；early＝不等還沒回的，先分批
     bopen: undefined, bstep: {}, blist: '', bmore: '', // ③ 分批：展開哪一團（''＝都收起來）、上次看到它在第幾步、打開「看名單」「其他」的是哪一團
     bpick: {}, // 建批次：每一團選的分法（'max'＝條數最多的先，或某一堆）
@@ -50,8 +51,8 @@
   const timeOf = (o) => (S.plans ? GB.ship.time(o, S.plans) : null);
   const timeState = (o) => { if (!S.plans) return 'yes'; const t = timeOf(o); return t ? { 可以: 'yes', 不行: 'no' }[t.ans] || 'wait' : 'none'; };
   const TIME_WAIT = '新的寄出日還沒確認';
-  const TIME_NO = '新的寄出日不方便取貨';
-  const timeHeld = (o) => { const t = o.batch ? timeOf(o) : null; return !t || t.ans === '可以' ? '' : t.ans ? TIME_NO : TIME_WAIT; }; // 已經分批、之後又改了日期
+  const TIME_NO = '這天不方便取貨';
+  const timeHeld = (o) => { const t = o.batch ? timeOf(o) : null; return !t || t.ans === '可以' ? '' : t.ans ? TIME_NO : TIME_WAIT; }; // 已經分批，後來說不方便（或晚幾天寄、還沒回）
   // 好賣+退過的：備註裡有「【好賣+退件：原因】」，按「改好了」才能再排
   const HM_BACK = /【好賣\+退件：?([^】]*)】\s*/;
   const hmBack = (o) => { const m = String(o.noteInternal || '').match(HM_BACK); return m && o.shipStatus === '未匯入' ? m[1] || '沒寫原因' : ''; };
@@ -133,7 +134,7 @@
       return;
     }
     S.fields = res.fields; S.products = res.products.filter((p) => p.enabled !== false);
-    S.pay = res.payStatus; S.ship = res.shipStatus; S.user = res.user; S.staff = res.staff || []; S.lastSync = res.lastSync; S.settings = res.settings || {}; S.plans = res.plans || null;
+    S.pay = res.payStatus; S.ship = res.shipStatus; S.user = res.user; S.staff = res.staff || []; S.lastSync = res.lastSync; S.settings = res.settings || {}; S.plans = res.plans || null; S.info = res.batchInfo || {};
     S.rows = res.rows.map(toObj);
     setMsgs(res.messages || []);
     reindex();
@@ -849,6 +850,7 @@
   function nextBatch(code) {
     let n = 0;
     S.rows.forEach((o) => { const m = String(o.batch || '').match(/^([A-Z])(\d{1,3})$/); if (m && m[1] === code) n = Math.max(n, Number(m[2])); });
+    Object.keys(S.info || {}).forEach((b) => { if (b.charAt(0) === code && S.info[b].gone) n = Math.max(n, Number(b.slice(1))); }); // 解散過的編號不再用
     return code + (n + 1);
   }
   function applyRows(arrs) {
@@ -1014,8 +1016,8 @@
       + '👉 請在 ' + GB.ship.text(d.askBy) + '前到訂單查詢頁，按「可以取貨」或「這次不方便」。\n沒確認的這次不會寄，等下一次。\n' + new URL(CONSUMER_URL, location.href).href
       + (rows && rows.length ? '\n\n還沒確認的人（名字第一個字＋手機末 3 碼）：\n' + whoList(rows) : '');
   }
-  async function copyPlan(code, d, rows, moved) {
-    const text = planText(code, d, rows, moved);
+  const copyPlan = (code, d, rows, moved) => copyText(planText(code, d, rows, moved));
+  async function copyText(text) {
     try { await navigator.clipboard.writeText(text); toast('已複製，貼到群組就好'); } catch (e) { GB.tell(text); }
   }
 
@@ -1023,25 +1025,26 @@
   const byReason = (os, why) => { const m = new Map(); os.forEach((o) => { if (!m.has(why(o))) m.set(why(o), []); m.get(why(o)).push(o); }); return Array.from(m); };
   const names = (os) => os.slice(0, 5).map((o) => seqLabel(o) + ' ' + (o.name || '')).join('、') + (os.length > 5 ? '…等 ' + os.length + ' 筆' : '');
   const batchDay = (os) => os.map((o) => GB.ship.mark(o)).find((m) => m.ship) || null; // 這一批預計哪天寄
-  /** 選寄出日。batch 有填＝從那一批的「改日期」進來 */
-  function planSheet(code, batch) {
+  /** 日期的計算結果和提醒（選寄出日、晚幾天寄共用）。回傳要顯示的句子 */
+  function dayNotes(d, auto) {
+    const off = GB.ship.holidays(d.ship, d.arrive);
+    const note = [];
+    if (off.length && auto) note.push('中間有' + off.join('、') + '，不配送，已經往後算了 ' + (GB.ship.gap(d.ship, d.arrive) - 2) + ' 天。');
+    if (off.includes('春節')) note.push('⚠ 春節期間全家會另外公告，請先看公告，或避開這段時間寄。');
+    if (d.arrive > GB.ship.KNOWN_TO) note.push('⚠ 2028 年的國定假日還沒放進系統，請自己看一下日曆。');
+    return note;
+  }
+  const noteP = (x) => h('p', { class: x.startsWith('⚠') ? 'pl-warn' : 'fine' }, x);
+
+  /** 選這一團的寄出日（還沒分批的全部一起問；已經分批的要先解散） */
+  function planSheet(code) {
     const T = GB.ship.today();
     const p = S.plans[code];
-    const live = p && p.ship >= T ? p : null;
-    const open = new Map();
-    S.rows.forEach((o) => { if (o.product === code && o.batch && !closed(o) && o.shipStatus !== '已出貨') { if (!open.has(o.batch)) open.set(o.batch, []); open.get(o.batch).push(o); } });
-    const now = batch ? batchDay(open.get(batch) || []) : live;
+    const now = p && p.ship >= T ? p : null;
     const first = now && now.ship > T ? now.ship : GB.ship.add(T, 5);
-    const rest = S.rows.filter((o) => o.product === code && ok(o) && o.shipStatus === '未匯入' && !o.batch).length;
     const day = h('input', { type: 'date', value: first, min: GB.ship.add(T, 1), max: GB.ship.add(T, 120), 'aria-label': '哪天寄出', oninput: () => draw() });
     const arr = h('input', { type: 'date', 'aria-label': '全家公告的到店日', oninput: () => draw() });
     if (now && now.ship === first && now.arrive !== GB.ship.arrive(first)) arr.value = now.arrive;
-    const restBox = h('input', { type: 'checkbox', checked: !batch || (!!live && !!now && live.ship === now.ship), onchange: () => draw() });
-    const boxes = Array.from(open).map(([b, os]) => ({ b, os, el: h('input', { type: 'checkbox', checked: b === batch, onchange: () => draw() }) }));
-    const pick = boxes.length ? h('div', { class: 'pl-who' }, h('b', null, '哪些訂單用這個日期？'),
-      rest || !batch ? h('label', null, restBox, '還沒分批的' + (rest ? ' ' + rest + ' 筆' : '')) : null,
-      boxes.map((x) => h('label', null, x.el, '第 ' + x.b + ' 批 ' + x.os.length + ' 筆' + (batchDay(x.os) ? '（原定 ' + GB.ship.md(batchDay(x.os).ship) + ' 寄）' : '')))) : null;
-    if (!rest && batch) restBox.checked = false;
     const view = h('div', { 'aria-live': 'polite' });
     const btn = h('button', { class: 'btn go big full', type: 'button', onclick: () => done() }, '就選這天');
     let d = null;
@@ -1054,38 +1057,127 @@
       if (arr.value && (arr.value <= s || arr.value > GB.ship.add(s, 30))) { view.appendChild(h('p', { class: 'pl-warn' }, '到店日要在寄出後 1～30 天內')); return; }
       d = GB.ship.dates(s, arr.value || GB.ship.arrive(s), T);
       view.appendChild(planLine(d, T));
-      const off = GB.ship.holidays(s, d.arrive);
-      const note = [];
-      if (off.length && !arr.value) note.push('中間有' + off.join('、') + '，不配送，已經往後算了 ' + (GB.ship.gap(s, d.arrive) - 2) + ' 天。');
-      if (off.includes('春節')) note.push('⚠ 春節期間全家會另外公告，請先看公告，或避開這段時間寄。');
-      if (d.arrive > GB.ship.KNOWN_TO) note.push('⚠ 2028 年的國定假日還沒放進系統，請自己看一下日曆。');
+      const note = dayNotes(d, !arr.value);
       if (GB.ship.gap(T, d.askBy) < 2) note.push('⚠ 只剩 ' + (GB.ship.gap(T, d.askBy) + 1) + ' 天讓大家回覆，可能很多人來不及。');
-      note.forEach((x) => view.appendChild(h('p', { class: x.startsWith('⚠') ? 'pl-warn' : 'fine' }, x)));
-      btn.disabled = !(restBox.checked || boxes.some((x) => x.el.checked));
+      note.forEach((x) => view.appendChild(noteP(x)));
+      btn.disabled = false;
     }
     async function done() {
       if (!d) return;
-      const bs = boxes.filter((x) => x.el.checked);
-      const old = bs.length || (live && restBox.checked && (live.ship !== d.ship || live.arrive !== d.arrive) && S.rows.some((o) => o.product === code && !o.batch && timeState(o) === 'yes'));
+      const same = now && now.ship === d.ship && now.arrive === d.arrive;
+      const old = !!now && !same && S.rows.some((o) => o.product === code && !o.batch && ok(o) && timeState(o) === 'yes');
       if (old && !(await GB.ask('之前回覆過的人要再確認一次，確定改成 ' + GB.ship.text(d.ship) + '寄出嗎？', '改成這天'))) return;
       btn.disabled = true;
       try {
-        const res = await GB.api('setShipPlan', { product: code, ship: d.ship, arrive: d.arrive, rest: restBox.checked, batches: bs.map((x) => x.b) });
+        const res = await GB.api('setShipPlan', { product: code, ship: d.ship, arrive: d.arrive, rest: true });
         S.plans = res.plans;
         delete S.early[code];
         S.bopen = code;
-        applyRows(res.rows);
         sheet.close();
         render();
-        const text = planText(code, d, null, !!old);
-        if (await GB.ask(h('div', null, h('p', null, h('b', null, GB.ship.text(d.ship) + '寄出，選好了')), h('p', { class: 'fine' }, '再來把這段貼到群組，請大家確認：'), h('pre', { class: 'pl-text' }, text)), '📋 複製', false, false, '先不要')) copyPlan(code, d, null, !!old);
+        const text = planText(code, d, null, old);
+        if (await GB.ask(h('div', null, h('p', null, h('b', null, GB.ship.text(d.ship) + '寄出，選好了')), h('p', { class: 'fine' }, '再來把這段貼到群組，請大家確認：'), h('pre', { class: 'pl-text' }, text)), '📋 複製', false, false, '先不要')) copyText(text);
       } catch (e) { toast(e.message, true); btn.disabled = false; }
     }
-    const sheet = formSheet(batch ? '第 ' + batch + ' 批改哪天寄？' : pname(code) + ' 哪天寄出？', [
-      h('label', { class: 'pl-day' }, '寄出日', day), view, pick,
+    const sheet = formSheet(pname(code) + ' 哪天寄出？', [
+      h('label', { class: 'pl-day' }, '寄出日', day), view,
       h('details', { class: 'more', open: !!arr.value }, h('summary', null, '全家公告的到店日不一樣？'), h('label', { class: 'pl-day' }, '改成這天到店（空白＝自動算）', arr)),
     ], btn, () => false);
     draw();
+  }
+
+  // ---------- 已經分批的要改日期 ----------
+  // 拿到寄件編號前：解散整批，和還沒分批的人一起重新問。拿到後：好賣+不能取消，只能晚幾天寄
+  const infoOf = (b) => (S.info || {})[b] || {};
+  const locked = (os) => os.some((o) => !!o.shipNo || o.shipStatus === '已出貨');
+  const inHm = (o) => o.shipStatus === '已匯入好賣+';
+
+  async function dissolve(b, live, os) {
+    const code = b.charAt(0);
+    const sent = os.filter(inHm); // 排進來後才取消的也要在好賣+取消
+    if (sent.length && !(await GB.ask('第 ' + b + ' 批已經匯出，先到好賣+取消這 ' + sent.length + ' 筆\n\n好賣+「訂單管理」→ 勾這 ' + sent.length + ' 筆 → 取消訂單。\n沒取消的話，之後重新匯出會變成寄兩次。\n（檔案還沒上傳到好賣+的，直接按右邊）', '好賣+取消好了', false, false, '還沒，先不解散'))) return;
+    const m = batchDay(live);
+    const p = S.plans[code];
+    const next = p && p.ship >= GB.ship.today() && !(m && p.ship === m.ship && p.arrive === m.arrive) ? p : null;
+    const packed = live.filter((o) => !!o.packedAt).length;
+    if (!(await GB.ask('解散第 ' + b + ' 批？\n\n' + live.length + ' 筆回到 ③ 分批，' + (next ? '加入下一次（' + GB.ship.text(next.ship) + '寄），請他們確認日期。' : '選好新的寄出日後，和還沒分批的人一起重新問。')
+      + (packed ? '\n包好的 ' + packed + ' 包，會請出貨幫手先收著。' : ''), '解散', true))) return;
+    try {
+      const res = await GB.api('dissolveBatch', { batch: b, cancelled: sent.length > 0 });
+      S.plans = res.plans; S.info = res.batchInfo;
+      delete S.early[code];
+      S.bopen = code;
+      if (S.product && S.product !== code) S.product = code;
+      applyRows(res.rows);
+      go('batch');
+      const at = body.querySelector('.bp.open'); // 直接看到這一團的卡片
+      if (at) at.scrollIntoView({ block: 'center' });
+      toast('第 ' + b + ' 批解散了' + (next ? '' : '，再來選新的寄出日'));
+    } catch (e) { toast(e.message, true); }
+  }
+
+  /** 拿到寄件編號後，當天寄不了：整批晚幾天寄 */
+  function delaySheet(b, live) {
+    const T = GB.ship.today();
+    const end = GB.ship.noEnd(infoOf(b));
+    const cur = batchDay(live);
+    const min = GB.ship.add(T, 1);
+    if (end < min) { GB.tell('第 ' + b + ' 批的寄件編號到期了（14 天）。\n\n請到好賣+取消這幾筆訂單，再到「這批的 ' + live.length + ' 筆」按「移出這批」，重新分批。'); return; }
+    const day = h('input', { type: 'date', value: cur && cur.ship >= min && cur.ship < end ? GB.ship.add(cur.ship, 1) : min, min, max: end, 'aria-label': '改哪天寄', oninput: () => draw() });
+    const view = h('div', { 'aria-live': 'polite' });
+    const btn = h('button', { class: 'btn go big full', type: 'button', onclick: () => done() }, '改成這天');
+    let d = null;
+    function draw() {
+      clear(view);
+      d = null;
+      btn.disabled = true;
+      const s = day.value;
+      if (!s || s < min || s > end) { view.appendChild(h('p', { class: 'pl-warn' }, '要選 ' + GB.ship.text(min) + '到 ' + GB.ship.text(end) + '之間，寄件編號 14 天內要寄')); return; }
+      if (cur && cur.ship === s) { view.appendChild(h('p', { class: 'pl-warn' }, '這是原本的日期')); return; }
+      d = { ship: s, arrive: GB.ship.arrive(s) };
+      view.appendChild(h('p', { class: 'b' }, GB.ship.text(s) + '寄出 → ' + GB.ship.text(d.arrive) + '到店'));
+      dayNotes(d, true).forEach((x) => view.appendChild(noteP(x)));
+      btn.disabled = false;
+    }
+    async function done() {
+      if (!d) return;
+      btn.disabled = true;
+      try {
+        const res = await GB.api('delayBatch', { batch: b, ship: d.ship, arrive: d.arrive });
+        applyRows(res.rows);
+        sheet.close();
+        render();
+        const os = res.rows.map(toObj).filter((o) => !closed(o));
+        const ask = os.filter(timeHeld); // 原本說不方便的：新的日期要他說可以才寄
+        const text = '📦【' + pname(b.charAt(0)) + '】晚幾天寄出\n\n改成 ' + GB.ship.text(d.ship) + '寄出\n' + GB.ship.text(d.arrive) + '左右到你的全家\n' + GB.ship.text(GB.ship.pickBy(d.arrive)) + '前要取貨\n\n👉 ' + (ask.length === os.length ? '要按「可以取貨」才會寄，不方便的也請回覆。\n請在' : '可以取貨的不用做任何事。\n不方便的，請在') + (d.ship === min ? '今天' : ' ' + GB.ship.text(GB.ship.add(d.ship, -1))) + '前到訂單查詢頁' + (ask.length === os.length ? '回覆' : '按「這天不方便」') + '。\n' + new URL(CONSUMER_URL, location.href).href
+          + '\n\n這次改日期的人（名字第一個字＋手機末 3 碼）：\n' + whoList(os) + (ask.length && ask.length < os.length ? '\n\n⚠ 這幾位要按「可以取貨」才會寄：\n' + whoList(ask) : '');
+        if (await GB.ask(h('div', null, h('p', null, h('b', null, '改成 ' + GB.ship.text(d.ship) + '寄出了')), h('p', { class: 'fine' }, '再來把這段貼到群組：'), h('pre', { class: 'pl-text' }, text)), '📋 複製', false, false, '先不要')) copyText(text);
+      } catch (e) { toast(e.message, true); btn.disabled = false; }
+    }
+    const sheet = formSheet('第 ' + b + ' 批晚幾天寄', [
+      h('p', { class: 'fine' }, '已經有寄件編號，不能重新分批。大家照新的日期寄，不方便的人可以在查詢頁說。'),
+      h('label', { class: 'pl-day' }, '改成哪天寄', day), view,
+    ], btn, () => false);
+    draw();
+  }
+
+  /** 拿到寄件編號後，有一個人臨時不能取貨：這包拿出來，其他照常寄 */
+  async function holdShip(o) {
+    if (!(await GB.ask((o.name || o.orderId) + ' 這包先不寄？\n\n出貨幫手會看到要把 ' + seqLabel(o) + ' 拿出來，其他照常寄。', '這包先不寄'))) return;
+    try {
+      const res = await GB.api('holdShip', { orderId: o.orderId });
+      applyRows(res.rows);
+      render();
+      toast(seqLabel(o) + ' ' + (o.name || '') + ' 先不寄');
+    } catch (e) { toast(e.message, true); }
+  }
+
+  /** 移出一筆：他不能取貨（no），或缺貨、等下一批 */
+  async function moveOut(o, b, no) {
+    const name = o.name || o.orderId;
+    const sent = inHm(o);
+    if ((sent || no) && !(await GB.ask((no ? name + ' 這次不能取貨，移出第 ' + b + ' 批？\n下次選寄出日時再問。' : name + ' 移出第 ' + b + ' 批？') + (sent ? '\n\n⚠ 先到好賣+取消那筆訂單，不然會寄兩次。' : ''), sent ? '好賣+取消好了，移出' : '移出', false, false, sent ? '還沒' : '不要'))) return;
+    await unbatch([o.orderId], name + ' 移出第 ' + b + ' 批' + (no ? '，下次再寄' : '，回到 ③ 分批'), no || sent ? '' : b, { no: !!no, cancelled: sent });
   }
 
   /** 出貨提醒：該分批、該寄出、快來不及的。後台每一頁最上面都看得到 */
@@ -1106,13 +1198,19 @@
       else if (T >= p.askBy && n('wait')) out.push({ d: p.askBy, batch: true, when: '回覆截止', text: pname(code) + ' 還有 ' + n('wait') + ' 筆沒回' + on, go: to('batch', code) });
     });
     batches((x) => !isDone(x) && liveOf(x.os).length > 0).forEach((x) => {
-      const m = batchDay(liveOf(x.os));
+      const i = batchInfo(x.b, x.os);
+      const go2 = to('ship', x.b.charAt(0));
+      const end = infoOf(x.b).noAt ? GB.ship.noEnd(infoOf(x.b)) : '';
+      if (end && GB.ship.gap(T, end) <= 3) out.push({ d: end, late: end < T, when: end < T ? '編號過期了' : '編號快過期', text: '第 ' + x.b + ' 批還有 ' + (i.n - i.shipped + i.held.length) + ' 包沒寄・' + GB.ship.md(end) + ' 到期', go: go2 });
+      if (!i.n || i.shipped === i.n) return; // 剩下的都是先不寄的
+      const lab = GB.ship.label(infoOf(x.b));
+      if (lab) { out.push({ d: T, late: lab.over, soon: !lab.over && !lab.soon, when: lab.over ? '標籤過期了' : lab.rest, text: '第 ' + x.b + ' 批・' + (lab.over ? '請出貨幫手重印' : lab.until + ' 前要交寄'), go: go2 }); return; }
+      const m = batchDay(i.live);
       if (!m) return;
       const g = GB.ship.gap(T, m.ship);
       if (g > 1) return;
-      const i = batchInfo(x.b, x.os);
       const left = i.waitExport.length ? '還沒匯出' : i.packed < i.n ? '包好 ' + i.packed + ' / ' + i.n : i.labeled < i.n ? '貼好 ' + i.labeled + ' / ' + i.n : '都好了，下午 5 點前交寄';
-      out.push({ d: m.ship, late: g < 0, soon: g === 1, when: g < 0 ? '晚了 ' + -g + ' 天' : g ? '明天寄出' : '今天寄出', text: '第 ' + x.b + ' 批・' + left, go: to('ship', x.b.charAt(0)) });
+      out.push({ d: m.ship, late: g < 0, soon: g === 1, when: g < 0 ? '晚了 ' + -g + ' 天' : g ? '明天寄出' : '今天寄出', text: '第 ' + x.b + ' 批・' + left, go: go2 });
     });
     return out.sort((a, b) => a.d.localeCompare(b.d));
   }
@@ -1149,10 +1247,10 @@
     } catch (e) { toast(e.message, true); btn.disabled = false; }
   }
 
-  async function unbatch(ids, msg, back) {
+  async function unbatch(ids, msg, back, more) {
     const before = new Map(ids.map((id) => [id, (get(id) || {}).seq]));
     try {
-      const res = await GB.api('unbatch', { orderIds: ids });
+      const res = await GB.api('unbatch', Object.assign({ orderIds: ids }, more));
       applyRows(res.rows);
       render();
       if (res.skipped.length) { toast(res.skipped.length + ' 筆不能移出：' + res.skipped[0].reason, true); return; }
@@ -1180,6 +1278,7 @@
       .sort((x, y) => x.b.charAt(0).localeCompare(y.b.charAt(0)) || Number(x.b.slice(1)) - Number(y.b.slice(1)));
   }
   const liveOf = (os) => os.filter((o) => !closed(o));
+  const heldOut = (o) => inHm(o) && !!o.shipNo && !!timeHeld(o); // 有寄件編號了、但他不能取貨：這包先不寄
   const isDone = (x) => { const l = liveOf(x.os); return l.length > 0 && l.every((o) => o.shipStatus === '已出貨'); };
 
   function viewShip() {
@@ -1187,8 +1286,10 @@
     ensureInput();
     const open = batches((x) => !isDone(x) && liveOf(x.os).length > 0 && (!q || x.os.some((o) => matches(o, q))));
     // 先挑團主自己有事要做的那批（匯出、拿寄件編號、交寄），都沒有才顯示在等出貨幫手
-    const mineToDo = (x) => { const i = batchInfo(x.b, x.os); return i.waitExport.length || (i.packed === i.n && i.withNo < i.n) || (i.withNo === i.n && i.labeled === i.n); };
-    if (open.length) body.appendChild(shipHero(open.find(mineToDo) || open[0]));
+    const left = open.filter((x) => { const i = batchInfo(x.b, x.os); return i.shipped < i.n; }); // 不算只剩「先不寄」的
+    const early = (i) => { const m = batchDay(i.live); return !!m && m.ship > GB.ship.today(); };
+    const mineToDo = (x) => { const i = batchInfo(x.b, x.os); return i.waitExport.length || (i.packed === i.n && i.withNo < i.n && !early(i)) || (i.withNo === i.n && i.labeled === i.n); };
+    if (left.length) body.appendChild(shipHero(left.find(mineToDo) || left[0]));
     body.appendChild(h('div', { class: 'helper-row' },
       h('span', { class: 'lbl' }, '出貨幫手用自己的 Gmail 登入這個後台，會直接進出貨幫手頁（包貨、貼單）'),
       h('a', { class: 'btn sm', href: SHIP_PAGE }, '看出貨幫手的畫面 ›')));
@@ -1206,10 +1307,12 @@
   }
 
   function batchInfo(b, os) {
-    const live = liveOf(os);
+    const all = liveOf(os);
+    const held = all.filter(heldOut); // 先不寄的：不算在這批要做的數量裡
+    const live = all.filter((o) => !heldOut(o));
     const n = live.length;
     const cnt = (fn) => live.filter(fn).length;
-    return { b, os, live, n, packed: cnt((o) => !!o.packedAt), waitExport: live.filter((o) => o.shipStatus === '未匯入'),
+    return { b, os, live, n, held, packed: cnt((o) => !!o.packedAt), waitExport: live.filter((o) => o.shipStatus === '未匯入'),
       withNo: cnt((o) => !!o.shipNo), labeled: cnt((o) => !!o.labeledAt), shipped: cnt((o) => o.shipStatus === '已出貨') };
   }
 
@@ -1223,20 +1326,24 @@
       const tw = i.waitExport.filter((o) => held(o) === TEL_WAIT).length;
       sub = '下載檔案 → 到好賣+「大量匯單」上傳。出貨幫手可以同時包貨。' + (tw ? '⚠ ' + tw + ' 筆手機還沒核對，核對完才能匯出。' : '');
       btn = h('button', { class: 'btn big full st cue' + GB.once('cue-x-' + i.b), onclick: (e) => runExport(i.waitExport, e.currentTarget, i.b) }, '匯出好賣+匯單檔');
+    } else if (i.packed === i.n && i.withNo < i.n && batchDay(i.live) && batchDay(i.live).ship > GB.ship.today()) {
+      st = 'st-hm'; ic = 'down'; title = '等 ' + GB.ship.text(batchDay(i.live).ship) + '再拿寄件編號';
+      sub = name + '包好了。寄出當天再到好賣+拿編號：拿了就不能取消，也不能改日期。';
     } else if (i.packed === i.n && i.withNo < i.n) {
       st = 'st-hm'; ic = 'down'; title = '拿' + name + '的寄件編號';
       sub = '包好了。到好賣+取得寄件編號 → 匯出訂單檔 → 回來選檔案（照下面卡片的 a、b、c）。';
       btn = h('button', { class: 'btn big full st cue' + GB.once('cue-i-' + i.b), onclick: pickImport }, '選好賣+訂單檔');
     } else if (i.packed < i.n) {
       st = 'st-pack'; ic = 'pack'; title = '等出貨幫手包貨';
-      sub = name + '包好 ' + i.packed + ' / ' + i.n + '。全部包好，你再去好賣+拿寄件編號（拿了 14 天內要寄）。';
+      sub = name + '包好 ' + i.packed + ' / ' + i.n + '。全部包好，寄出當天你再去好賣+拿寄件編號。';
     } else if (i.labeled < i.n) {
       st = 'st-label'; ic = 'label'; title = '等出貨幫手貼單';
-      sub = name + '貼好 ' + i.labeled + ' / ' + i.n;
+      const lab = GB.ship.label(infoOf(i.b));
+      sub = name + '貼好 ' + i.labeled + ' / ' + i.n + (!lab ? '' : lab.over ? '。⚠ 標籤過期了，要重印' : '。標籤 ' + lab.until + ' 前要交寄');
     } else {
       st = 'st-send'; ic = 'send'; title = name + '可以交寄了';
       sub = '包好、貼好都 ' + i.n + ' / ' + i.n + '。寄完由出貨幫手或你按「這批已寄出」。';
-      btn = h('button', { class: 'btn big full st cue' + GB.once('cue-s-' + i.b), onclick: () => shipBatch(i.b, i.live) }, '這批已寄出');
+      btn = h('button', { class: 'btn big full st cue' + GB.once('cue-s-' + i.b), onclick: () => shipBatch(i.b, liveOf(i.os)) }, '這批已寄出');
     }
     const wait = !btn;
     return h('div', { class: 'now-hero ' + st }, GB.icon(ic, GB.once('hero-' + i.b + ic).trim()),
@@ -1247,14 +1354,20 @@
   }
 
   function batchCard(b, os) {
-    const live = liveOf(os);
+    const all = liveOf(os);
+    const out = all.filter(heldOut); // 先不寄的
+    const live = all.filter((o) => !heldOut(o));
     const gone = os.filter((o) => closed(o) && o.shipStatus !== '已出貨');
     const n = live.length;
+    const lock = locked(all); // 拿到寄件編號了：不能解散、不能改日期
+    const left = all.filter((o) => o.shipStatus !== '已出貨');
+    const day = batchDay(left) || batchDay(all); // 部分寄出了：看還沒寄的那幾包的日期
+    const lab = GB.ship.label(infoOf(b));
+    const end = infoOf(b).noAt ? GB.ship.noEnd(infoOf(b)) : '';
     const cnt = (fn) => live.filter(fn).length;
     const packed = cnt((o) => !!o.packedAt);
     const waitExport = live.filter((o) => o.shipStatus === '未匯入');
     const stuck = SC.busy ? [] : waitExport.filter(held);
-    const late = live.filter((o) => o.shipStatus === '已匯入好賣+' && timeHeld(o)); // 已經匯出才改日期的：擋不住，提醒團主
     const withNo = cnt((o) => !!o.shipNo);
     const labeled = cnt((o) => !!o.labeledAt);
     const shipped = cnt((o) => o.shipStatus === '已出貨');
@@ -1267,7 +1380,7 @@
       [packed === n, 'st-pack', 'pack', '出貨幫手', '包貨', '包好 ' + packed + ' / ' + n + '・' + GB.pile.group(live).map((p) => p.name + ' ' + p.items.filter((o) => !!o.packedAt).length + '/' + p.items.length).join('、'),
         h('a', { class: 'btn sm st-line st-pack', href: helper }, '看包貨進度')],
       [!waitExport.length, 'st-hm', 'up', '你', '匯出好賣+匯單檔', waitExport.length ? waitExport.length + ' 筆還沒匯出・可以和包貨同時做'
-        : '已匯出・消費者不能再改門市' + (exported.length ? '。好賣+出現紅字，按下面的按鈕拿掉那一筆' : ''),
+        : '已匯出・消費者不能再改門市和手機' + (exported.length ? '。好賣+出現紅字，按下面的按鈕拿掉那一筆' : ''),
         waitExport.length ? h('button', { class: 'btn st sm', onclick: (e) => runExport(waitExport, e.currentTarget, b) }, '匯出')
           : exported.length ? h('div', { class: 'acts' },
             hmBtn(),
@@ -1276,6 +1389,7 @@
             h('button', { class: 'btn sm', onclick: () => unexport(exported, b) }, '改回未匯出')) : null],
       [withNo === n, 'st-hm', 'down', '你', '拿寄件編號，匯入系統', '有寄件編號 ' + withNo + ' / ' + n,
         canImport ? h('div', null,
+          day && day.ship > GB.ship.today() ? h('p', { class: 'pl-warn' }, '⚠ 等 ' + GB.ship.text(day.ship) + '寄出當天再拿。拿了就不能取消，也不能改日期。') : null,
           h('ol', { class: 'sub-steps', type: 'a' },
             h('li', null, packed < n ? h('b', { style: 'color:var(--red)' }, '等包好 ' + n + ' 個再做（現在 ' + packed + '）') : '包好了 ✓'),
             h('li', null, '好賣+「訂單管理」勾這批 ' + n + ' 筆 → 按「取得寄件編號」（取得後 14 天內要寄）'),
@@ -1286,11 +1400,12 @@
             videoBtn(S.settings.hmVideoNo, '看教學影片'),
             h('button', { class: 'btn st sm', onclick: pickImport }, '選好賣+訂單檔'),
             GB.MOCK ? h('button', { class: 'btn sm', onclick: simulateHaomai }, '試用：假裝已下載') : null)) : null],
-      [labeled === n, 'st-label', 'label', '出貨幫手', '貼單', '貼好 ' + labeled + ' / ' + n, withNo ? h('a', { class: 'btn sm st-line st-label', href: helper + '&t=label' }, '看貼單進度') : null],
+      [labeled === n, 'st-label', 'label', '出貨幫手', '印標籤、貼單', '貼好 ' + labeled + ' / ' + n + (lab || !withNo || labeled === n ? '' : '・標籤印了 24 小時內要交寄，當天再印'), withNo ? h('a', { class: 'btn sm st-line st-label', href: helper + '&t=label' }, '看貼單進度') : null],
       [shipped === n, 'st-send', 'send', '出貨幫手', '交寄', shipped ? '已寄出 ' + shipped + ' / ' + n : '寄完按「這批已寄出」，消費者會看到「已出貨」',
-        shipped < n && withNo ? h('button', { class: 'btn st sm', onclick: () => shipBatch(b, live) }, '這批已寄出')
+        shipped < n && withNo ? h('button', { class: 'btn st sm', onclick: () => shipBatch(b, all) }, '這批已寄出')
           : shipped ? h('button', { class: 'btn sm', onclick: () => unship(b, live.filter((o) => o.shipStatus === '已出貨').map((o) => o.orderId)) }, '按錯了，改回未寄出') : null],
     ];
+    if (n && shipped === n) steps.forEach((x) => { x[0] = true; }); // 都寄出了：沒勾到「貼好」也算做完，不再倒數
     const at = steps.findIndex((x) => !x[0]);
     const showBtn = (d, i) => !d || i === 1 || i === 4; // 做完的步驟收起按鈕；匯出、交寄留著「改回」
     const nowSet = new Set([at]);
@@ -1303,46 +1418,55 @@
         o.packedAt ? h('span', { class: 'pill st st-pack' }, '包好') : null,
         o.haomaiNo ? h('span', { class: 'pill gray mono' }, '好賣+訂單 ' + o.haomaiNo) : null,
         o.shipNo ? h('span', { class: 'pill b mono' }, '寄件編號 ' + o.shipNo) : null,
-        o.labeledAt ? h('span', { class: 'pill st st-label' }, '貼好') : null].filter(Boolean),
+        o.labeledAt ? h('span', { class: 'pill st st-label' }, '貼好') : null,
+        out.includes(o) ? h('span', { class: 'pill red' }, '先不寄') : null].filter(Boolean),
       actions: o.shipStatus === '未匯入' || o.shipStatus === '缺貨'
         ? [phoneBad(o) ? fixPhone(o) : null, held(o) === TEL_WAIT ? ['問過本人，放行', 'sm', () => okPhone(o)] : timeHeld(o) ? ['問過本人，可以取貨', 'sm', () => okTime(o)] : null, storeBad(o) || (noCheck(o) && !SC.busy) ? ['門市沒問題', 'sm', () => okStore(o)] : null,
-          ['移出這批', 'sm', () => unbatch([o.orderId], (o.name || o.orderId) + ' 移出第 ' + b + ' 批，回到 ③ 分批', b)]].filter(Boolean) : late.includes(o) ? [['問過本人，可以取貨', 'sm', () => okTime(o)]] : [],
+          ['不能取貨，移出', 'sm', () => moveOut(o, b, true)], ['移出這批', 'sm', () => moveOut(o, b)]].filter(Boolean)
+        : !inHm(o) || closed(o) ? []
+          : !o.shipNo ? [['不能取貨，移出', 'sm', () => moveOut(o, b, true)], ['移出這批', 'sm', () => moveOut(o, b)]]
+            : end && end < GB.ship.today() ? [['移出這批', 'sm', () => moveOut(o, b)]]
+              : timeHeld(o) ? [['問過本人，可以取貨', 'sm', () => okTime(o)]] : [['這包先不寄', 'sm', () => holdShip(o)]],
     })));
-    const allIds = live.map((o) => o.orderId);
-    return h('div', { class: 'card batch-card' + (at < 0 ? ' dim' : '') },
+    const fin = at < 0 && !out.length; // 全部寄出了
+    return h('div', { class: 'card batch-card' + (fin ? ' dim' : '') },
       h('div', { class: 'row' },
         h('div', { class: 'b-id' }, b),
-        h('div', { class: 'grow' }, h('b', null, pname(b.charAt(0)) + '・第 ' + b.slice(1) + ' 批'), h('div', { class: 'fine' }, n + ' 個包裹' + (at < 0 ? '・全部寄出了' : ''))),
-        at < 0 ? h('span', { class: 'pill st st-send' }, '已寄出') : null),
-      S.plans && (at >= 0 || batchDay(live)) ? h('div', { class: 'row b-day' }, h('b', { class: 'grow' }, batchDay(live) ? '📅 ' + GB.ship.text(batchDay(live).ship) + '寄出 → ' + GB.ship.text(batchDay(live).arrive) + '到店' : '📅 還沒選寄出日'),
-        at >= 0 ? h('button', { class: 'btn sm', type: 'button', onclick: () => planSheet(b.charAt(0), b) }, batchDay(live) ? '改日期' : '選日期') : null) : null,
+        h('div', { class: 'grow' }, h('b', null, pname(b.charAt(0)) + '・第 ' + b.slice(1) + ' 批'), h('div', { class: 'fine' }, n + ' 個包裹' + (fin ? '・全部寄出了' : out.length ? (n && at < 0 ? '寄出了' : '') + '・另外 ' + out.length + ' 包先不寄' : ''))),
+        fin ? h('span', { class: 'pill st st-send' }, '已寄出') : null),
+      S.plans && left.length ? h('div', { class: 'row b-day' },
+        h('div', { class: 'grow' }, h('b', null, day ? '📅 ' + GB.ship.text(day.ship) + '寄出' : '📅 沒有選寄出日'),
+          h('div', { class: 'fine' }, !lock ? '要改日期就解散，重新問大家' : '🔒 不能解散了' + (end ? '，最晚 ' + GB.ship.md(end) + ' 寄' : ''))),
+        h('button', { class: 'btn sm', type: 'button', onclick: () => (lock ? delaySheet(b, left) : dissolve(b, all, os)) }, lock ? '晚幾天寄' : '解散這批')) : null,
+      lab && at >= 0 ? GB.labelBar(lab) : null,
       gone.length ? h('div', { class: 'warn-box' }, '⚠ ' + gone.length + ' 筆排進來後取消了：' + gone.map((o) => seqLabel(o) + ' ' + (o.name || '')).join('、') +
         '。包裹拿出來不要寄' + (gone.some((o) => o.shipStatus !== '未匯入') ? '，也要到好賣+取消那筆訂單' : '')) : null,
-      late.length ? h('div', { class: 'warn-box' }, '⚠ 日期改過，' + late.length + ' 筆還沒說可以取貨',
-        byReason(late, (o) => (timeHeld(o) === TIME_NO ? '不方便，包裹先拿出來' : '還沒回')).map(([why, xs]) => h('div', { class: 'wb-l' }, why + '：' + names(xs)))) : null,
+      out.length ? h('div', { class: 'warn-box' }, '⚠ ' + out.length + ' 包先不寄，請拿出來',
+        byReason(out, (o) => (timeHeld(o) === TIME_NO ? '他不方便取貨' : '改了日期，他還沒回')).map(([why, xs]) => h('div', { class: 'wb-l' }, why + '：' + names(xs)))) : null,
       bad ? h('div', { class: 'warn-box' }, '⚠ ' + bad + ' 筆好賣+的門市和消費者填的不一樣，在「要處理」') : null,
       stuck.length ? h('div', { class: 'warn-box' }, '⚠ ' + stuck.length + ' 筆還不能匯出',
         byReason(stuck, held).map(([why, xs]) => h('div', { class: 'wb-l' }, why + '：' + names(xs))),
         h('div', { class: 'wb-l' }, '在下面「這批的 ' + os.length + ' 筆」改好，或移出這批')) : null,
-      h('ol', { class: 'bsteps' }, steps.map(([d, st, ic, who, t, sub, btn], i) => h('li', { class: st + (d ? ' done' : nowSet.has(i) ? ' now' : '') },
+      n ? h('ol', { class: 'bsteps' }, steps.map(([d, st, ic, who, t, sub, btn], i) => h('li', { class: st + (d ? ' done' : nowSet.has(i) ? ' now' : '') },
         h('span', { class: 'bdot', 'aria-hidden': 'true' }, d ? '✓' : GB.icon(ic)),
         h('div', { class: 'grow' }, h('b', null, (i + 1) + ' ' + t), h('span', { class: 'who' }, who), h('div', { class: 'fine' }, sub),
           btn && showBtn(d, i) && btn.tagName === 'DIV' ? btn : null),
-        btn && showBtn(d, i) && btn.tagName !== 'DIV' ? btn : null))),
-      listBox,
-      !shipped && !live.some((o) => o.shipStatus !== '未匯入') && allIds.length
-        ? h('button', { class: 'btn ghost sm', style: 'margin-top:6px', onclick: async () => (await GB.ask('解散第 ' + b + ' 批？\n' + allIds.length + ' 筆回到 ③ 分批，序號會清掉。', '解散', true)) && unbatch(allIds, '第 ' + b + ' 批已解散') }, '解散這批') : null);
+        btn && showBtn(d, i) && btn.tagName !== 'DIV' ? btn : null))) : null,
+      listBox);
   }
 
-  async function shipBatch(b, live) {
+  async function shipBatch(b, all) {
+    const out = all.filter(heldOut);
+    const live = all.filter((o) => !heldOut(o));
     const n = live.length;
     const c = (fn) => live.filter(fn).length;
     const lines = ['第 ' + b + ' 批交寄了嗎？', '包好 ' + c((o) => !!o.packedAt) + ' / ' + n + '・貼好 ' + c((o) => !!o.labeledAt) + ' / ' + n];
     const noNo = c((o) => !o.shipNo);
     const bd = batchDay(live);
     if (bd && bd.ship > GB.ship.today()) lines.push('⚠ 跟消費者說的是 ' + GB.ship.text(bd.ship) + '寄，今天還沒到');
-    const hold = c((o) => o.shipStatus !== '已出貨' && timeHeld(o));
-    if (hold) lines.push('⚠ ' + hold + ' 筆還沒說新的日期可以取貨，先不要寄，不會改成已出貨');
+    if (out.length) lines.push('⚠ ' + out.length + ' 包先不寄，不會改成已出貨：' + names(out));
+    const lab = GB.ship.label(infoOf(b));
+    if (lab && lab.over) lines.push('⚠ 標籤' + lab.until + ' 過期了，要重印才寄得出去');
     if (noNo) lines.push('⚠ ' + noNo + ' 筆還沒有寄件編號，不會改成已出貨');
     if (c((o) => !!o.shipNo && !o.labeledAt)) lines.push('⚠ 有包裹還沒勾「貼好」，確定都貼了再按');
     lines.push('按了之後，消費者會看到「已出貨，等全家簡訊取貨」。');
@@ -1541,6 +1665,7 @@
       const parsed = await parseHaomai(X, file);
       if (!parsed.items.length) { toast(parsed.total ? '檔案裡的訂單都不是這個系統匯出的（商品名稱開頭沒有訂單編號）' : '檔案裡沒有訂單', true); return; }
       const res = await GB.api('importHaomai', { items: parsed.items });
+      if (res.batchInfo) S.info = res.batchInfo;
       res.rows.map(toObj).forEach((o) => { const i = S.byId.get(o.orderId); if (i !== undefined) S.rows[i] = o; });
       render();
       const lines = ['更新 ' + res.updated + ' 筆' + (res.shipped ? '（' + res.shipped + ' 筆已出貨）' : '') + (res.same ? '，' + res.same + ' 筆沒有變動' : '')];
@@ -2066,7 +2191,7 @@
       o.payRaw ? ['原文', o.payRaw] : null, o.payTime ? ['匯款時間', o.payTime] : null,
       ['姓名', o.name], ['電話', (o.phone || '沒填') + (GB.phoneOk(o) ? (/｜團主$/.test(o.phoneCheck) ? '　✓ 團主放行' : '　✓ 本人核對過 ' + GB.phoneOk(o).slice(5, 16)) : telWait(o) && !closed(o) ? '　⚠ 還沒核對，不能出貨' : '')], o.social ? ['脆／LINE', o.social + (o.notify ? '（' + o.notify + ' 通知）' : '')] : null,
       ['取貨門市', (storeLabel(o) || '還沒填') + ({ ok: '　✓ 對過了', manual: '　✓ 你按過沒問題', bad: '　⚠ 店號和店名對不起來' }[GB.storeCheck(o).state] || '')],
-      S.plans && ok(o) && timeOf(o) ? ['取貨時間', GB.ship.text(timeOf(o).ship) + '寄、' + GB.ship.text(timeOf(o).arrive) + '到店　' + ({ 可以: timeOf(o).extra === '團主' ? '✓ 團主放行' : '✓ 他說可以', 不行: '✗ 他說不方便' + (timeOf(o).extra ? '，' + GB.ship.text(timeOf(o).extra) + '以後可以' : '') }[timeOf(o).ans] || '⚠ 還沒確認')] : null,
+      S.plans && ok(o) && timeOf(o) ? ['取貨時間', GB.ship.text(timeOf(o).ship) + '寄、' + GB.ship.text(timeOf(o).arrive) + '到店　' + ({ 可以: timeOf(o).extra === '團主' ? '✓ 團主放行' : timeOf(o).extra === '延後' ? '✓ 改晚幾天寄，他沒說不方便' : '✓ 他說可以', 不行: '✗ 他說不方便' + (timeOf(o).extra ? '，' + GB.ship.text(timeOf(o).extra) + '以後可以' : '') }[timeOf(o).ans] || '⚠ 還沒確認')] : null,
       GB.storeCheck(o).state === 'ok' && GB.storeCheck(o).official ? ['門市地址', GB.storeCheck(o).official.addr] : null, o.batch ? ['出貨批次', seqLabel(o) + (o.packedAt ? '・包好了' : '') + (o.labeledAt ? '・貼好了' : '')] : null, o.store ? ['表單上寫的門市', o.store] : null, o.buyerNote ? ['他的備註', o.buyerNote] : null,
       ['表單 Email', o.origin === '補單' ? '（後台補單，沒有填表單）' : o.rawEmail], [o.origin === '補單' ? '補單時間' : '下單時間', o.formTime], ['編號', o.orderId]].filter(Boolean);
     const edits = editedList(o);
@@ -2393,7 +2518,7 @@
   function markText(label, v) {
     const p = String(v || '').split('｜');
     if (p.length < 2) return v;
-    if (label === '取貨時間確認') return GB.ship.md(p[0]) + ' 寄・' + GB.ship.md(p[1]) + ' 到店，' + (p[2] === '可以' ? '可以取貨' : p[2] === '不行' ? '不方便' : '等他確認') + (p[4] === '團主' ? '（團主放行）' : p[4] ? '，' + GB.ship.md(p[4]) + ' 以後可以' : '');
+    if (label === '取貨時間確認') return GB.ship.md(p[0]) + ' 寄・' + GB.ship.md(p[1]) + ' 到店，' + (p[2] === '可以' ? '可以取貨' : p[2] === '不行' ? '不方便' : '等他確認') + (p[4] === '團主' ? '（團主放行）' : p[4] === '延後' ? '（團主改晚幾天寄）' : p[4] ? '，' + GB.ship.md(p[4]) + ' 以後可以' : '');
     return label === '手機核對' ? (p[2] === '團主' ? '團主放行' : '本人核對過') : v;
   }
   function logCard(g, inOrder) {

@@ -728,6 +728,16 @@ button.chip .n { margin-left: 6px; font-size: 12px; opacity: .8; }
 .b-day { margin: 8px 0; }
 .wb-l { margin-top: 4px; font-weight: 600; }
 .warn-box { overflow-wrap: anywhere; }
+/* 標籤倒數：平常白底、剩不到 12 小時黃底、過期紅底 */
+.lab-t { display: grid; gap: 2px; margin: 10px 0; padding: 10px 12px; border: 2px solid var(--ink); border-radius: 12px; background: #fff; }
+.lab-t > b { font-size: 17px; font-weight: 900; }
+.lab-t > span { font-size: 15px; }
+.lab-t.soon { background: #FFF0C2; }
+.lab-t.over { background: var(--red-soft); border-color: var(--red); }
+.lab-t .acts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
+.lab-t .btn, .sp-gone .btn { min-height: 44px; }
+.sp-print p, .sp-gone p { margin: 4px 0 10px; }
+.sp-gone p { font-weight: 600; font-size: 15px; }
 
 /* ---------- 出貨幫手頁 v2 ---------- */
 .sp-back { display: flex; width: 100%; justify-content: center; margin: 6px 0 12px; }
@@ -1083,3 +1093,6 @@ body.cv-on .toast-wrap { bottom: auto; top: 76px; } /* 不要蓋住打字的地�
 @media (prefers-reduced-motion: reduce) {
   .store-form.back .st-two input, .cv-bg, .cv, .pc-row.shake, .pc-row.ok .pc-s, .bubble.sending { animation: none; }
 }
+
+/* 很窄的手機（320）：最上面那排放不下就換行，不要把整頁撐寬 */
+@media (max-width: 350px) { .brandbar { flex-wrap: wrap; } }

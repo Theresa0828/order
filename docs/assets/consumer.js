@@ -115,11 +115,15 @@
     }
     if (noCheck(o)) return Object.assign({ at: o.packing ? 3 : 2, tab: 'ok' }, asking);
     if (hasStore && askTime(o)) return { at: 3, todo: true, store, pill: ['請確認時間', 'o'], tab: 'ok', msg: ['act', '👉 請確認能不能取貨', '沒確認，團主不能寄出'] };
+    if (o.packing && o.ship && o.ship.late && o.ship.ans === 'yes') {
+      return { at: 3, store, pill: ['晚幾天寄', 'o'], tab: 'ok', msg: ['wait', '📦 改成 ' + GB.ship.text(o.ship.date) + '寄出', '預計 ' + GB.ship.text(o.ship.arrive) + '到店。可以取貨的不用做任何事' + pickupPay()] };
+    }
     if (o.packing && o.ship && o.ship.ans === 'no') return { at: 3, store, pill: ['等團主處理', 'b'], tab: 'ok', msg: ['wait', '⏳ 你說這次不方便取貨', '團主會先不寄。要改成可以，請在下面留言給團主'] };
     if (o.packing || s === '已匯入好賣+' || s === '已在好賣+下單') {
       return { at: 3, store, pill: ['包貨理貨中', 'green'], tab: 'ok', msg: ['ok', '📦 包貨理貨中', (o.ship ? '預計 ' + GB.ship.text(o.ship.date) + '寄出' : '團主正在包貨，寄出後這裡會更新') + pickupPay()] };
     }
     if (!hasStore) return { at: 2, todo: true, store, pill: ['請填門市', 'o'], tab: 'ok', msg: ['act', '👉 請填取貨門市', '團主會照你填的全家門市寄出'] };
+    if (o.shipAgain) return { at: 3, store, pill: ['等新日期', 'b'], tab: 'ok', msg: ['wait', '⏳ 寄出日要改', '團主選好新的日期，會再問你能不能取貨'] };
     if (o.ship && o.ship.ans === 'no') return { at: 3, store, pill: ['等下次寄出', 'b'], tab: 'ok', msg: ['wait', '⏳ 這次先不寄', '下次要寄之前，會再請你確認時間'] };
     if (o.ship) return { at: 3, store, pill: ['等包貨', 'green'], tab: 'ok', msg: ['ok', '✓ 都確認好了', '預計 ' + GB.ship.text(o.ship.date) + '寄出' + pickupPay()] };
     return { at: 3, store, pill: ['等包貨', 'green'], tab: 'ok', msg: ['ok', '✓ 下單成功，門市已填好', '團主開始包貨時，這裡會更新'] };
@@ -430,7 +434,7 @@
     return h('div', { class: 'store-now' },
       h('div', { class: 'grow' }, h('div', { class: 'fine' }, '📅 ' + GB.ship.text(p.date) + '寄出'),
         p.ans === 'no' ? h('b', null, '這次不方便' + (p.after ? '，' + GB.ship.text(p.after) + '以後可以' : '')) : h('b', null, GB.ship.text(p.arrive) + '到店，' + GB.ship.md(p.pickBy) + ' 前取貨')),
-      p.open ? h('button', { class: 'btn sm', type: 'button', onclick: () => againTime(o) }, p.ans ? '修改' : '確認') : null);
+      p.open ? h('button', { class: 'btn sm', type: 'button', onclick: () => { againTime(o); if (p.late && p.ans === 'yes') { tc.no = true; render(); } } }, p.late && p.ans === 'yes' ? '這天不方便' : p.ans ? '修改' : '確認') : null);
   }
 
   // 和這筆填錯成一樣的其他訂單：改一次，一起改

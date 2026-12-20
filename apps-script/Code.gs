@@ -195,6 +195,7 @@ function doPost(e) {
 
 function route_(req) {
   PLANS_ = null;
+  BATCHES_ = null;
   var action = String(req.action || '');
   if (action === 'lookup') return apiLookup_(req.phone, req.last5); // 沒有 Gmail 的消費者
   if (action === 'setStore' && !req.token) return apiSetStore_({ phone: req.phone, last5: req.last5 }, req);
@@ -215,10 +216,11 @@ function route_(req) {
   if (action === 'getImage') return apiGetImage_(isAdmin_(email) ? null : { email: email }, req.id); // 團主每張都能看，其他人只能看自己訂單的
 
   // 出貨幫手頁：團主和出貨幫手都能用（出貨幫手只看得到包貨、貼單需要的資料）
-  if (action === 'shipList' || action === 'shipMark' || action === 'shipBatch') {
+  if (action === 'shipList' || action === 'shipMark' || action === 'shipBatch' || action === 'labelPrint') {
     if (!isStaff_(email)) throw userErr_('FORBIDDEN', '此帳號沒有出貨權限');
     if (action === 'shipList') return apiShipList_(email);
     if (action === 'shipMark') return apiShipMark_(email, req.orderId, req.what, req.on === true);
+    if (action === 'labelPrint') return apiLabelPrint_(email, req);
     return apiShipBatch_(email, req.batch, req.orderIds, req.undo === true);
   }
 
@@ -236,7 +238,10 @@ function route_(req) {
     case 'importHaomai': return apiImportHaomai_(email, req.items);
     case 'makeBatch': return apiMakeBatch_(email, req.product, req.orderIds, req.batch, req.seqs);
     case 'setShipPlan': return apiSetShipPlan_(email, req);
-    case 'unbatch': return apiUnbatch_(email, req.orderIds);
+    case 'unbatch': return apiUnbatch_(email, req.orderIds, req);
+    case 'dissolveBatch': return apiDissolveBatch_(email, req);
+    case 'delayBatch': return apiDelayBatch_(email, req);
+    case 'holdShip': return apiHoldShip_(email, req.orderId);
     case 'rejectHaomai': return apiRejectHaomai_(email, req);
     case 'checkStores': return apiCheckStores_(email);
     case 'previewAs': return apiPreviewAs_(req.orderId);
@@ -715,7 +720,42 @@ function plans_() {
   return PLANS_;
 }
 
-/** 「取貨時間確認」欄：「寄出日｜到店日｜可以或不行｜時間｜補充」。補充＝團主放行，或他說幾號以後可以 */
+/**
+ * 每一批的期限：{ A1: { noAt: 拿到寄件編號的時間, printedAt: 標籤印好的時間, gone: { at, n, packed } } }。
+ * gone＝這批解散了（出貨幫手頁要提醒「包好的先收著」，編號也不再重複使用）
+ */
+var BATCHES_ = null; // 同一次請求只讀一次
+function batchInfo_() {
+  if (!BATCHES_) BATCHES_ = JSON.parse(PropertiesService.getScriptProperties().getProperty('BATCH_INFO') || '{}');
+  return BATCHES_;
+}
+/** 改一批的期限資料（值是空字串＝拿掉）。要在 withLock_ 裡、讀過 BATCHES_ = null 之後用 */
+function setBatchInfo_(t, id, fields) {
+  var all = batchInfo_();
+  var one = all[id] = all[id] || {};
+  Object.keys(fields).forEach(function (k) { if (fields[k]) one[k] = fields[k]; else delete one[k]; });
+  if (!Object.keys(one).length) delete all[id];
+  if (JSON.stringify(all).length > 6000) { // 指令碼屬性一格最多 9KB：都寄完的、解散很久的不用留
+    var open = {};
+    t.rows.forEach(function (r) { if (String(r[F.batch]) && r[F.shipStatus] !== '已出貨') open[r[F.batch]] = 1; });
+    var old = addDays_(today_(), -30);
+    Object.keys(all).forEach(function (b) { if (b !== id && !open[b] && !(all[b].gone && all[b].gone.at.slice(0, 10) >= old)) delete all[b]; });
+  }
+  PropertiesService.getScriptProperties().setProperty('BATCH_INFO', JSON.stringify(all));
+}
+var SHIP_NO_DAYS = 14; // 好賣+：寄件編號 14 天內要寄，過期才能在好賣+取消
+/** 這一批最晚哪天要寄（拿到編號那天算第 1 天；不知道哪天拿的＝從今天算） */
+function shipNoEnd_(id) {
+  var at = (batchInfo_()[id] || {}).noAt;
+  return addDays_(at ? at.slice(0, 10) : today_(), SHIP_NO_DAYS - 1);
+}
+function batchId_(v) {
+  var b = String(v || '').trim().toUpperCase();
+  if (!/^[A-Z]\d{1,3}$/.test(b)) throw userErr_('BAD_REQUEST', '批次編號不正確');
+  return b;
+}
+
+/** 「取貨時間確認」欄：「寄出日｜到店日｜可以或不行｜時間｜補充」。補充＝團主放行、延後（團主晚幾天寄，他還可以說不方便），或他說幾號以後可以 */
 function shipMark_(ship, arrive, ans, at, extra) { return [ship, arrive, ans || '', at || '', extra || ''].join('｜'); }
 function readMark_(r) {
   var p = String(r[F.shipAsk] || '').split('｜');
@@ -734,13 +774,13 @@ function shipTime_(r) {
   m.askBy = p.askBy;
   return m;
 }
-/** 現在能不能回答（下單成功、還沒寄出；分批後就固定了，除非團主又改了那一批的日期） */
+/** 現在能不能回答（下單成功、還沒寄出；分批後就固定了，除非團主晚幾天寄） */
 function shipOpen_(r, t) {
   if (!t || r[F.payStatus] !== '下單成功') return false;
   if (r[F.shipStatus] !== '未匯入' && r[F.shipStatus] !== '已匯入好賣+') return false;
-  return String(r[F.batch]) ? t.ans === '' && t.ship >= today_() : r[F.shipStatus] === '未匯入';
+  return String(r[F.batch]) ? (t.ans === '' || t.extra === '延後') && t.ship >= today_() : r[F.shipStatus] === '未匯入';
 }
-/** 已經分批、後來又改寄出日：他還沒說新的日期可以取貨，這一包先不能寄（空字串＝可以寄；功能上線前排的批次沒有日期，不擋） */
+/** 已經分批、後來說不方便（或晚幾天寄、他還沒回）：這一包先不能寄（空字串＝可以寄；功能上線前排的批次沒有日期，不擋） */
 function shipHold_(r) {
   var m = readMark_(r);
   if (!String(r[F.batch]) || !m.ship || m.ans === '可以' || r[F.shipStatus] === '已出貨') return '';
@@ -755,7 +795,7 @@ function timeProblem_(r) {
 }
 
 /**
- * 團主選寄出日。rest＝還沒分批的；batches＝已經分批、還沒寄出的哪幾批也改成這天。
+ * 團主選這一團的寄出日（只管還沒分批的；已經分批的要先解散，見 apiDissolveBatch_）。
  * 日期一改，之前的回答就不算數，消費者要重新確認。clear＝取消這次的寄出日。
  */
 function apiSetShipPlan_(user, req) {
@@ -764,14 +804,12 @@ function apiSetShipPlan_(user, req) {
   var today = today_();
   var ship = String(req.ship || '');
   var arrive = String(req.arrive || '');
-  var batches = Array.isArray(req.batches) ? req.batches.map(String) : [];
   if (req.clear !== true) {
     if (!isDay_(ship)) throw userErr_('BAD_REQUEST', '請選寄出日');
     if (ship <= today) throw userErr_('BAD_REQUEST', '寄出日最快選明天，要留時間讓消費者確認');
     if (ship > addDays_(today, PLAN_MAX_DAYS)) throw userErr_('BAD_REQUEST', '寄出日太遠了，最多選 ' + PLAN_MAX_DAYS + ' 天內');
     if (!arrive) arrive = arriveOf_(ship);
     if (!isDay_(arrive) || arrive <= ship || arrive > addDays_(ship, 30)) throw userErr_('BAD_REQUEST', '到店日要在寄出後 1～30 天內');
-    if (req.rest !== true && !batches.length) throw userErr_('BAD_REQUEST', '請選哪些訂單要用這個日期');
   }
   return withLock_(function () {
     var t = readOrders_();
@@ -781,33 +819,20 @@ function apiSetShipPlan_(user, req) {
     var now = nowStr_();
     var old = plans[product] ? plans[product].ship + ' 寄・' + plans[product].arrive + ' 到店' : '';
     var logs = [];
-    var touched = {};
     if (req.clear === true) {
       delete plans[product];
       logs.push([now, user, '取消寄出日', '', product + ' 寄出日', old, '']);
     } else {
       var d = planDates_(ship, arrive, today);
-      if (req.rest === true) {
-        d.at = now;
-        d.by = user;
-        plans[product] = d;
-        logs.push([now, user, '選寄出日', '', product + ' 寄出日', old, ship + ' 寄・' + arrive + ' 到店']);
-      }
-      t.rows.forEach(function (r, i) {
-        if (r[F.product] !== product || !String(r[F.batch]) || batches.indexOf(String(r[F.batch])) < 0 || r[F.shipStatus] === '已出貨') return;
-        var m = readMark_(r);
-        if (m.ship === ship && m.arrive === arrive) return;
-        var was = String(r[F.shipAsk]);
-        r[F.shipAsk] = shipMark_(ship, arrive);
-        bumpRow_(r, now, user);
-        touched[i] = 1;
-        logs.push([now, user, '這批改寄出日', r[F.orderId], FIELD_LABEL.shipAsk, was, r[F.shipAsk]]);
-      });
+      d.at = now;
+      d.by = user;
+      plans[product] = d;
+      logs.push([now, user, '選寄出日', '', product + ' 寄出日', old, ship + ' 寄・' + arrive + ' 到店']);
     }
-    writeLogged_(t, touched, logs);
+    appendLog_(logs);
     PropertiesService.getScriptProperties().setProperty('SHIP_PLANS', JSON.stringify(plans));
     bumpDataVersion_();
-    return { ok: true, plans: plans, rows: Object.keys(touched).map(function (i) { return t.rows[Number(i)]; }) };
+    return { ok: true, plans: plans, rows: [] };
   });
 }
 
@@ -1316,7 +1341,7 @@ function apiMsgStatus_(user, orderId, status) {
 function publicShip_(r) {
   var t = r[F.payStatus] === '下單成功' && r[F.shipStatus] !== '缺貨' ? shipTime_(r) : null;
   if (!t) return null;
-  return { date: t.ship, arrive: t.arrive, pickBy: addDays_(t.arrive, PICK_DAYS - 1), askBy: t.askBy || '', ans: t.ans === '可以' ? 'yes' : t.ans === '不行' ? 'no' : '', after: t.ans === '不行' ? t.extra : '', open: shipOpen_(r, t) };
+  return { date: t.ship, arrive: t.arrive, pickBy: addDays_(t.arrive, PICK_DAYS - 1), askBy: t.askBy || '', ans: t.ans === '可以' ? 'yes' : t.ans === '不行' ? 'no' : '', after: t.ans === '不行' ? t.extra : '', open: shipOpen_(r, t), late: !!String(r[F.batch]) && t.extra === '延後' };
 }
 
 function publicOrder_(r) {
@@ -1341,6 +1366,7 @@ function publicOrder_(r) {
     storeBad: sc.state === 'bad' && !storeLocked_(r) ? { official: sc.official, byName: sc.byName } : null, // 店號和店名對不起來，請他改
     phoneBad: phoneAskText_(r), // 電話哪裡不對（例：少 1 碼），請他更正；空字串＝沒問題
     phoneOk: phoneOk_(r), // 本人核對過手機了
+    shipAgain: r[F.payStatus] === '下單成功' && r[F.shipStatus] === '未匯入' && !!readMark_(r).ship && !shipTime_(r), // 問過、但那個日期不算了：等團主重選
     ship: publicShip_(r), // 預計哪天寄、哪天到店、他回答了沒；null＝團主還沒選寄出日
     hmStore: String(r[F.hmStore] || ''), // 好賣+上的取件門市（匯入好賣+訂單檔後才有）
     shipNo: String(r[F.shipNo] || ''),
@@ -1394,6 +1420,7 @@ function apiAdminList_(email) {
     settings: publicSettings_(),
     messages: readMessages_(),
     plans: plans_(),
+    batchInfo: batchInfo_(),
   };
 }
 
@@ -1828,7 +1855,7 @@ function exportProblem_(r) {
   if (why) return why;
   if (!String(r[F.batch])) return '還沒排進出貨批次';
   var m = readMark_(r);
-  if (m.ship && m.ans !== '可以') return m.ans === '不行' ? '他說新的時間不方便取貨，請移出這批' : '寄出日改過，他還沒確認新的時間';
+  if (m.ship && m.ans !== '可以') return m.ans === '不行' ? '他說這天不方便取貨，請移出這批' : '寄出日改過，他還沒確認新的時間';
   return '';
 }
 
@@ -1925,10 +1952,15 @@ function apiImportHaomai_(user, items) {
     var touched = {};
     var logs = [];
     var out = { updated: 0, same: 0, shipped: 0, unknown: [], mismatch: [], cancelled: [] };
+    var got = {}; // 這次拿到寄件編號的批次：從今天算 14 天內要寄
+    BATCHES_ = null;
+    var alive = {}; // 解散後重新匯出的：同一個編號在好賣+有「已取消」和新的兩筆，只看新的
+    clean.forEach(function (x) { if (!x.cancelled) alive[x.orderId] = 1; });
     clean.forEach(function (x) {
       var i = /^[A-Z]-\d{1,6}$/.test(x.orderId) ? t.byId[x.orderId] : undefined;
       if (i === undefined || !x.haomaiNo) { out.unknown.push(x.orderId || '（沒有編號）'); return; }
       var r = t.rows[i];
+      if (x.cancelled && (alive[x.orderId] || r[F.shipStatus] === '未匯入')) { out.same++; return; }
       var hm = [x.storeCode, x.storeName].filter(String).join(' ');
       var next = {};
       if (String(r[F.haomaiNo]) !== x.haomaiNo) next.haomaiNo = x.haomaiNo;
@@ -1949,6 +1981,7 @@ function apiImportHaomai_(user, items) {
         r[F[k]] = next[k];
       });
       if (next.shipStatus === '已出貨') out.shipped++;
+      if (next.shipNo && String(r[F.batch])) got[r[F.batch]] = 1;
       bumpRow_(r, now, user);
       touched[i] = 1;
       out.updated++;
@@ -1956,7 +1989,9 @@ function apiImportHaomai_(user, items) {
     writeOrders_(t, touched);
     appendLog_(logs);
     if (logs.length) bumpDataVersion_();
+    Object.keys(got).forEach(function (b) { if (!(batchInfo_()[b] || {}).noAt) setBatchInfo_(t, b, { noAt: now }); });
     out.ok = true;
+    out.batchInfo = batchInfo_();
     out.rows = Object.keys(touched).map(function (i) { return t.rows[Number(i)]; });
     return out;
   });
@@ -2002,6 +2037,10 @@ function apiMakeBatch_(user, product, orderIds, batch, seqs) {
       if (m && m[1] === product) maxN = Math.max(maxN, Number(m[2]));
       if (batch && b === batch) inBatch.push(r);
     });
+    BATCHES_ = null;
+    Object.keys(batchInfo_()).forEach(function (b) { // 解散過的編號不再用，出貨幫手才不會搞混
+      if (b.charAt(0) === product && batchInfo_()[b].gone) maxN = Math.max(maxN, Number(b.slice(1)));
+    });
     if (batch && inBatch.some(function (r) { return r[F.shipStatus] === '已出貨'; })) throw userErr_('STATE', '第 ' + batch + ' 批已經寄出，不能再加');
     var id = batch || (product + (maxN + 1));
     var seq = inBatch.reduce(function (m, r) { return Math.max(m, Number(r[F.seq]) || 0); }, 0);
@@ -2044,11 +2083,24 @@ function apiMakeBatch_(user, product, orderIds, batch, seqs) {
   });
 }
 
-/** 移出批次（缺貨、要等下一批）：還沒匯出好賣+的才可以 */
-function apiUnbatch_(user, orderIds) {
+/** 把一筆拿出批次，包好、貼好、好賣+的資料都清掉（好賣+那邊已經取消） */
+function leaveBatch_(r) {
+  ['batch', 'seq', 'packedAt', 'labeledAt'].forEach(function (k) { r[F[k]] = ''; });
+  if (r[F.shipStatus] !== '已匯入好賣+') return;
+  r[F.shipStatus] = '未匯入';
+  ['exportedAt', 'haomaiNo', 'hmStore', 'shipNo'].forEach(function (k) { r[F[k]] = ''; });
+}
+
+/**
+ * 移出批次（缺貨、要等下一批）。req.cancelled＝團主說好賣+那筆取消了；req.no＝他這次不能取貨（下次再問）。
+ * 已經拿到寄件編號的：好賣+要等編號過期才能取消，過期後才能移出。
+ */
+function apiUnbatch_(user, orderIds, req) {
+  req = req || {};
   if (!Array.isArray(orderIds) || !orderIds.length) throw userErr_('BAD_REQUEST', '請選要移出的訂單');
   if (orderIds.length > 5000) throw userErr_('BAD_REQUEST', '一次最多 5000 筆');
   return withLock_(function () {
+    BATCHES_ = null;
     var t = readOrders_();
     var now = nowStr_();
     var touched = {};
@@ -2059,16 +2111,18 @@ function apiUnbatch_(user, orderIds) {
       var i = t.byId[oid];
       if (i === undefined) { skipped.push({ orderId: oid, reason: '找不到這筆訂單' }); return; }
       var r = t.rows[i];
-      if (!String(r[F.batch])) return;
+      var b = String(r[F.batch]);
+      if (!b) return;
       if (r[F.shipStatus] !== '未匯入' && r[F.shipStatus] !== '缺貨') {
-        skipped.push({ orderId: oid, reason: '已經匯出到好賣+，要先在好賣+取消，再把出貨狀態改回未匯入' });
-        return;
+        var why = r[F.shipStatus] !== '已匯入好賣+' ? '出貨狀態是「' + r[F.shipStatus] + '」'
+          : String(r[F.shipNo]) && shipNoEnd_(b) >= today_() && (batchInfo_()[b] || {}).noAt ? '已經拿到寄件編號，好賣+要等 ' + dayText_(shipNoEnd_(b)) + ' 過期後才能取消'
+            : req.cancelled !== true ? '已經匯出到好賣+，要先在好賣+取消那筆訂單' : '';
+        if (why) { skipped.push({ orderId: oid, reason: why }); return; }
       }
-      logs.push([now, user, '移出出貨批次', oid, FIELD_LABEL.batch, r[F.batch] + '-' + pad2_(r[F.seq]), '']);
-      r[F.batch] = '';
-      r[F.seq] = '';
-      r[F.packedAt] = '';
-      r[F.labeledAt] = '';
+      logs.push([now, user, '移出出貨批次', oid, FIELD_LABEL.batch, b + '-' + pad2_(r[F.seq]), '', req.no === true ? '他這次不能取貨' : '']);
+      var m = readMark_(r);
+      if (req.no === true && m.ship) r[F.shipAsk] = shipMark_(m.ship, m.arrive, '不行', now);
+      leaveBatch_(r);
       bumpRow_(r, now, user);
       touched[i] = 1;
     });
@@ -2076,6 +2130,150 @@ function apiUnbatch_(user, orderIds) {
     appendLog_(logs);
     if (logs.length) bumpDataVersion_();
     return { ok: true, rows: Object.keys(touched).map(function (i) { return t.rows[Number(i)]; }), skipped: skipped };
+  });
+}
+
+/**
+ * 解散整批、重選寄出日：全部回到 ③ 分批，和還沒分批的人一起問新的日期。
+ * 拿到寄件編號後就鎖住（好賣+不能取消）；已經匯出的，團主要先在好賣+取消（req.cancelled）。
+ * 這一團已經選好下一次日期的話，直接加入那一次；不然清掉日期，回到第 1 步。
+ */
+function apiDissolveBatch_(user, req) {
+  var id = batchId_(req.batch);
+  return withLock_(function () {
+    PLANS_ = null;
+    BATCHES_ = null;
+    var t = readOrders_();
+    var mine = [];
+    t.rows.forEach(function (r, i) { if (String(r[F.batch]) === id) mine.push(i); });
+    if (!mine.length) throw userErr_('NOT_FOUND', '找不到第 ' + id + ' 批，請重新整理');
+    if (mine.some(function (i) { return String(t.rows[i][F.shipNo]) || t.rows[i][F.shipStatus] === '已出貨'; })) {
+      throw userErr_('STATE', '第 ' + id + ' 批已經拿到寄件編號，不能解散。寄不了的話，請按「晚幾天寄」');
+    }
+    if (req.cancelled !== true && mine.some(function (i) { return t.rows[i][F.shipStatus] === '已匯入好賣+'; })) {
+      throw userErr_('HM_CANCEL', '第 ' + id + ' 批已經匯出，請先到好賣+取消這幾筆訂單');
+    }
+    var now = nowStr_();
+    var product = id.charAt(0);
+    var m = mine.map(function (i) { return readMark_(t.rows[i]); }).filter(function (x) { return x.ship; })[0];
+    var packed = mine.filter(function (i) { return String(t.rows[i][F.packedAt]); }).length;
+    var touched = {};
+    var logs = [];
+    mine.forEach(function (i) {
+      var r = t.rows[i];
+      logs.push([now, user, '解散批次', r[F.orderId], FIELD_LABEL.batch, id + '-' + pad2_(r[F.seq]), '']);
+      leaveBatch_(r);
+      bumpRow_(r, now, user);
+      touched[i] = 1;
+    });
+    var plans = plans_();
+    var p = plans[product];
+    if (p && m && p.ship === m.ship && p.arrive === m.arrive) {
+      logs.push([now, user, '取消寄出日', '', product + ' 寄出日', p.ship + ' 寄・' + p.arrive + ' 到店', '', '解散第 ' + id + ' 批']);
+      delete plans[product];
+      PropertiesService.getScriptProperties().setProperty('SHIP_PLANS', JSON.stringify(plans));
+    }
+    writeLogged_(t, touched, logs);
+    setBatchInfo_(t, id, { noAt: '', printedAt: '', gone: { at: now, n: mine.length, packed: packed } });
+    bumpDataVersion_();
+    return { ok: true, plans: plans, batchInfo: batchInfo_(), rows: mine.map(function (i) { return t.rows[i]; }) };
+  });
+}
+
+/**
+ * 拿到寄件編號後，當天寄不了：整批晚幾天寄（編號 14 天內）。原本說可以的照樣寄，但可以改說「這天不方便」；
+ * 原本說不方便的，用新的日期再問一次。
+ */
+function apiDelayBatch_(user, req) {
+  var id = batchId_(req.batch);
+  var ship = String(req.ship || '');
+  if (!isDay_(ship)) throw userErr_('BAD_REQUEST', '請選寄出日');
+  if (ship <= today_()) throw userErr_('BAD_REQUEST', '請選明天以後的日子');
+  var arrive = String(req.arrive || '') || arriveOf_(ship);
+  if (!isDay_(arrive) || arrive <= ship || arrive > addDays_(ship, 30)) throw userErr_('BAD_REQUEST', '到店日要在寄出後 1～30 天內');
+  return withLock_(function () {
+    BATCHES_ = null;
+    var t = readOrders_();
+    var now = nowStr_();
+    var mine = [];
+    t.rows.forEach(function (r, i) { if (String(r[F.batch]) === id && r[F.shipStatus] !== '已出貨') mine.push(i); });
+    if (!mine.length) throw userErr_('NOT_FOUND', '第 ' + id + ' 批沒有還沒寄出的包裹，請重新整理');
+    if (!mine.some(function (i) { return String(t.rows[i][F.shipNo]); })) throw userErr_('STATE', '還沒拿到寄件編號：要改日期請按「解散這批」，重新問大家');
+    if (ship > shipNoEnd_(id)) throw userErr_('BAD_REQUEST', '寄件編號 14 天內要寄，最晚 ' + dayText_(shipNoEnd_(id)));
+    var touched = {};
+    var logs = [];
+    mine.forEach(function (i) {
+      var r = t.rows[i];
+      var m = readMark_(r);
+      if (m.ship === ship && m.arrive === arrive) return;
+      var was = String(r[F.shipAsk]);
+      r[F.shipAsk] = !m.ship || m.ans === '可以' ? shipMark_(ship, arrive, '可以', now, '延後') : shipMark_(ship, arrive);
+      bumpRow_(r, now, user);
+      touched[i] = 1;
+      logs.push([now, user, '晚幾天寄', r[F.orderId], FIELD_LABEL.shipAsk, was, r[F.shipAsk]]);
+    });
+    if (!logs.length) throw userErr_('BAD_REQUEST', '和原本是同一天');
+    writeLogged_(t, touched, logs);
+    bumpDataVersion_();
+    return { ok: true, rows: Object.keys(touched).map(function (i) { return t.rows[Number(i)]; }) };
+  });
+}
+
+/** 拿到寄件編號後，有一個人臨時不能取貨：這包先不寄，其他照常（問過本人可以了，再按「放行」） */
+function apiHoldShip_(user, orderId) {
+  orderId = String(orderId || '');
+  return withLock_(function () {
+    var t = readOrders_();
+    var i = t.byId[orderId];
+    if (i === undefined) throw userErr_('NOT_FOUND', '找不到這筆訂單，請重新整理');
+    var r = t.rows[i];
+    if (!String(r[F.batch])) throw userErr_('STATE', '這筆已經不在出貨批次裡了，請重新整理');
+    if (r[F.shipStatus] === '已出貨') throw userErr_('STATE', '這筆已經寄出了');
+    if (!String(r[F.shipNo])) throw userErr_('STATE', '還沒有寄件編號的，請直接移出這批');
+    var now = nowStr_();
+    var m = readMark_(r);
+    var was = String(r[F.shipAsk]);
+    r[F.shipAsk] = shipMark_(m.ship || today_(), m.arrive || arriveOf_(today_()), '不行', now);
+    bumpRow_(r, now, user);
+    var touched = {};
+    touched[i] = 1;
+    writeLogged_(t, touched, [[now, user, '這包先不寄', orderId, FIELD_LABEL.shipAsk, was, r[F.shipAsk]]]);
+    bumpDataVersion_();
+    return { ok: true, rows: [r] };
+  });
+}
+
+/**
+ * 標籤印好了：開始倒數（全家機台印的常溫標籤，24 小時內要到櫃檯繳費，過期要重印）。
+ * on=false：按錯了，取消倒數。again=true：過期重印，舊標籤作廢，還沒寄的要重新貼。
+ */
+function apiLabelPrint_(user, req) {
+  var id = batchId_(req.batch);
+  var on = req.on === true;
+  return withLock_(function () {
+    BATCHES_ = null;
+    var t = readOrders_();
+    var now = nowStr_();
+    var mine = [];
+    t.rows.forEach(function (r, i) { if (String(r[F.batch]) === id && r[F.shipStatus] !== '已出貨') mine.push(i); });
+    if (!mine.length) throw userErr_('STATE', '第 ' + id + ' 批沒有還沒寄出的包裹，請重新整理');
+    if (on && !mine.some(function (i) { return String(t.rows[i][F.shipNo]); })) throw userErr_('STATE', '還沒有寄件編號，不能印標籤');
+    var touched = {};
+    var logs = [[now, user, on ? (req.again === true ? '重印標籤' : '標籤印好了') : '取消標籤倒數', '', '第 ' + id + ' 批', (batchInfo_()[id] || {}).printedAt || '', on ? now : '']];
+    if (on && req.again === true) {
+      mine.forEach(function (i) {
+        var r = t.rows[i];
+        if (!String(r[F.labeledAt])) return;
+        logs.push([now, user, '重印標籤', r[F.orderId], FIELD_LABEL.labeledAt, String(r[F.labeledAt]), '']);
+        r[F.labeledAt] = '';
+        bumpRow_(r, now, user);
+        touched[i] = 1;
+      });
+    }
+    writeLogged_(t, touched, logs);
+    setBatchInfo_(t, id, { printedAt: on ? now : '' });
+    bumpDataVersion_();
+    return { ok: true, batchInfo: batchInfo_(), items: mine.map(function (i) { return shipItem_(t.rows[i]); }) };
   });
 }
 
@@ -2128,7 +2326,7 @@ function apiShipList_(email) {
     p.variants = Object.keys(m).map(function (v) { return [v, m[v]]; });
     return p;
   });
-  return { ok: true, user: email, isAdmin: isAdmin_(email), items: items, products: products };
+  return { ok: true, user: email, isAdmin: isAdmin_(email), items: items, products: products, batchInfo: batchInfo_() };
 }
 
 function readSourcesSafe_() {

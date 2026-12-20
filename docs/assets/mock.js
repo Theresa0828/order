@@ -3,7 +3,7 @@
   'use strict';
   if (window.APP_CONFIG && window.APP_CONFIG.API_URL) return;
 
-  const KEY = 'gb_mock_v25';
+  const KEY = 'gb_mock_v26';
   const STAFF = [{ email: 'sys@demo.tw', name: '小系', role: '系統管理者' }, { email: 'admin@demo.tw', name: '小主', role: '團主' }, { email: 'helper@demo.tw', name: '小幫', role: '出貨幫手' }];
   const ADMINS = ['sys@demo.tw', 'admin@demo.tw']; // 系統管理者和團主權限一樣
   const HELPERS = ['helper@demo.tw']; // 出貨幫手：只能用出貨幫手頁
@@ -174,7 +174,7 @@
     rows.push(extra);
     const why = ['客人私訊要多買 1 組，已補匯 450', '表單關了，客人私訊補單'];
     return {
-      rows, plans,
+      rows, plans, binfo: { C2: { noAt: now() } }, // C2 今天剛拿到寄件編號
       log: [[now(), '自動更新', '同步新增', '', '', '', '預覽資料 200 筆'],
         ...[['數量', was.qty, 2], ['應付金額', was.amount, 900], ['應匯金額', was.expected, 884], ['匯款金額', 434, 884]].map(([k, x, y]) => ['2026-12-16 18:30:12', 'sys@demo.tw', '手動改單', 'A-0025', k, String(x), String(y), why[0]]),
         ['2026-12-16 20:10:00', 'admin@demo.tw', '手動補單', 'E-9001', '', '', '機甲吊飾 補一筆：何補單', why[1]],
@@ -216,7 +216,7 @@
       storeCode: String(r[F.storeCode] || ''), storeName: String(r[F.storeName] || ''),
       storeHint: r[F.storeCode] ? null : (() => { const x = storeHint(r[F.store]); return x.code || x.name ? x : null; })(),
       storeBad: storeState(r).state === 'bad' && !storeLocked(r) ? { official: storeState(r).official, byName: storeState(r).byName } : null,
-      storeLocked: !!storeLocked(r), phoneBad: phoneAsk(r), phoneOk: !!phoneChecked(r), ship: publicShip(r, db), hmStore: String(r[F.hmStore] || ''), shipNo: String(r[F.shipNo] || ''), packing: !!String(r[F.batch] || ''),
+      storeLocked: !!storeLocked(r), phoneBad: phoneAsk(r), phoneOk: !!phoneChecked(r), ship: publicShip(r, db), shipAgain: r[F.payStatus] === '下單成功' && r[F.shipStatus] === '未匯入' && !!shipMark(r).ship && !shipTime(r, db), hmStore: String(r[F.hmStore] || ''), shipNo: String(r[F.shipNo] || ''), packing: !!String(r[F.batch] || ''),
       noteCustomer: r[F.noteCustomer], haomaiNo: r[F.haomaiNo] || '', name: maskName(r[F.name]), phone: maskPhone(r[F.phone]), updatedAt: r[F.updatedAt],
       msgs: (db.msgs || []).filter((m) => m[1] === r[F.orderId] && (m[2] === '消費者' || m[2] === '團主')).map((m) => Object.assign({ t: m[0], me: m[2] === '消費者', x: m[4] }, m[5] ? { img: m[5] } : {})),
     };
@@ -464,10 +464,10 @@
   const shipTime = (r, db) => GB.ship.time({ product: r[F.product], batch: r[F.batch], shipAsk: r[F.shipAsk] }, db.plans);
   const shipMark = (r) => GB.ship.mark({ shipAsk: r[F.shipAsk] });
   const shipHold = (r) => { const m = shipMark(r); return !r[F.batch] || !m.ship || m.ans === '可以' || r[F.shipStatus] === '已出貨' ? '' : m.ans === '不行' ? '他說這天不方便取貨' : '寄出日改過，他還沒確認'; };
-  const shipOpen = (r, t) => !!t && r[F.payStatus] === '下單成功' && (r[F.batch] ? ['未匯入', '已匯入好賣+'].includes(r[F.shipStatus]) && !t.ans && t.ship >= GB.ship.today() : r[F.shipStatus] === '未匯入');
+  const shipOpen = (r, t) => !!t && r[F.payStatus] === '下單成功' && (r[F.batch] ? ['未匯入', '已匯入好賣+'].includes(r[F.shipStatus]) && (!t.ans || t.extra === '延後') && t.ship >= GB.ship.today() : r[F.shipStatus] === '未匯入');
   function publicShip(r, db) {
     const t = r[F.payStatus] === '下單成功' && r[F.shipStatus] !== '缺貨' ? shipTime(r, db) : null;
-    return t && { date: t.ship, arrive: t.arrive, pickBy: GB.ship.pickBy(t.arrive), askBy: t.askBy || '', ans: { 可以: 'yes', 不行: 'no' }[t.ans] || '', after: t.ans === '不行' ? t.extra : '', open: shipOpen(r, t) };
+    return t && { date: t.ship, arrive: t.arrive, pickBy: GB.ship.pickBy(t.arrive), askBy: t.askBy || '', ans: { 可以: 'yes', 不行: 'no' }[t.ans] || '', after: t.ans === '不行' ? t.extra : '', open: shipOpen(r, t), late: !!r[F.batch] && t.extra === '延後' };
   }
   function timeProblem(r, db) {
     const t = shipTime(r, db);
@@ -486,17 +486,11 @@
     if (ship > GB.ship.add(T, 120)) return err('BAD_REQUEST', '寄出日太遠了，最多選 120 天內');
     const arrive = req.arrive || GB.ship.arrive(ship);
     if (arrive <= ship || arrive > GB.ship.add(ship, 30)) return err('BAD_REQUEST', '到店日要在寄出後 1～30 天內');
-    const bs = req.batches || [];
-    if (req.rest !== true && !bs.length) return err('BAD_REQUEST', '請選哪些訂單要用這個日期');
-    if (req.rest === true) {
-      const old = db.plans[p];
-      db.plans[p] = Object.assign(GB.ship.dates(ship, arrive, T), { at: now(), by: email });
-      db.log.push([now(), email, '選寄出日', '', p + ' 寄出日', old ? old.ship + ' 寄・' + old.arrive + ' 到店' : '', ship + ' 寄・' + arrive + ' 到店']);
-    }
-    const rows = db.rows.filter((r) => r[F.product] === p && r[F.batch] && bs.includes(r[F.batch]) && r[F.shipStatus] !== '已出貨' && !(shipMark(r).ship === ship && shipMark(r).arrive === arrive));
-    rows.forEach((r) => { const was = r[F.shipAsk]; r[F.shipAsk] = [ship, arrive, '', '', ''].join('｜'); bump(r, email); db.log.push([now(), email, '這批改寄出日', r[F.orderId], LABELS.shipAsk, was, r[F.shipAsk]]); });
+    const old = db.plans[p];
+    db.plans[p] = Object.assign(GB.ship.dates(ship, arrive, T), { at: now(), by: email });
+    db.log.push([now(), email, '選寄出日', '', p + ' 寄出日', old ? old.ship + ' 寄・' + old.arrive + ' 到店' : '', ship + ' 寄・' + arrive + ' 到店']);
     save(db);
-    return { ok: true, plans: db.plans, rows };
+    return { ok: true, plans: db.plans, rows: [] };
   }
   function shipAnswer(db, req, isMine, who) {
     if (req.ok !== true && req.ok !== false) return err('BAD_REQUEST', '請選可以或不方便');
@@ -604,9 +598,59 @@
     };
   }
   const bump = (r, who) => { r[F.version]++; r[F.updatedAt] = now(); r[F.updatedBy] = who; };
+  // 每一批的期限（和 Code.gs 的 setBatchInfo_、shipNoEnd_ 一樣）
+  function setInfo(db, b, f) { const all = db.binfo = db.binfo || {}; const one = all[b] = all[b] || {}; Object.keys(f).forEach((k) => { if (f[k]) one[k] = f[k]; else delete one[k]; }); if (!Object.keys(one).length) delete all[b]; }
+  const noEnd = (db, b) => GB.ship.noEnd((db.binfo || {})[b]);
+  function leaveBatch(r) {
+    ['batch', 'seq', 'packedAt', 'labeledAt'].forEach((k) => { r[F[k]] = ''; });
+    if (r[F.shipStatus] !== '已匯入好賣+') return;
+    r[F.shipStatus] = '未匯入';
+    ['exportedAt', 'haomaiNo', 'hmStore', 'shipNo'].forEach((k) => { r[F[k]] = ''; });
+  }
+  function dissolveBatch(db, req, email) {
+    const b = String(req.batch || '');
+    const rs = db.rows.filter((r) => b && r[F.batch] === b);
+    if (!rs.length) return err('NOT_FOUND', '找不到第 ' + b + ' 批，請重新整理');
+    if (rs.some((r) => r[F.shipNo] || r[F.shipStatus] === '已出貨')) return err('STATE', '第 ' + b + ' 批已經拿到寄件編號，不能解散。寄不了的話，請按「晚幾天寄」');
+    if (req.cancelled !== true && rs.some((r) => r[F.shipStatus] === '已匯入好賣+')) return err('HM_CANCEL', '第 ' + b + ' 批已經匯出，請先到好賣+取消這幾筆訂單');
+    const m = rs.map(shipMark).find((x) => x.ship);
+    const gone = { at: now(), n: rs.length, packed: rs.filter((r) => r[F.packedAt]).length };
+    rs.forEach((r) => { db.log.push([now(), email, '解散批次', r[F.orderId], LABELS.batch, b + '-' + pad2(r[F.seq]), '']); leaveBatch(r); bump(r, email); });
+    const p = (db.plans || {})[b.charAt(0)];
+    if (p && m && p.ship === m.ship && p.arrive === m.arrive) delete db.plans[b.charAt(0)];
+    setInfo(db, b, { noAt: '', printedAt: '', gone });
+    save(db);
+    return { ok: true, plans: db.plans || {}, batchInfo: db.binfo, rows: rs };
+  }
+  function delayBatch(db, req, email) {
+    const b = String(req.batch || '');
+    const ship = String(req.ship || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(ship)) return err('BAD_REQUEST', '請選寄出日');
+    if (ship <= GB.ship.today()) return err('BAD_REQUEST', '請選明天以後的日子');
+    const rs = db.rows.filter((r) => r[F.batch] === b && r[F.shipStatus] !== '已出貨');
+    if (!rs.some((r) => r[F.shipNo])) return err('STATE', '還沒拿到寄件編號：要改日期請按「解散這批」，重新問大家');
+    if (ship > noEnd(db, b)) return err('BAD_REQUEST', '寄件編號 14 天內要寄，最晚 ' + GB.ship.md(noEnd(db, b)));
+    const arrive = req.arrive || GB.ship.arrive(ship);
+    rs.forEach((r) => {
+      const m = shipMark(r); const was = r[F.shipAsk];
+      r[F.shipAsk] = (!m.ship || m.ans === '可以' ? [ship, arrive, '可以', now(), '延後'] : [ship, arrive, '', '', '']).join('｜');
+      bump(r, email); db.log.push([now(), email, '晚幾天寄', r[F.orderId], LABELS.shipAsk, was, r[F.shipAsk]]);
+    });
+    save(db);
+    return { ok: true, rows: rs };
+  }
+  function holdShip(db, req, email) {
+    const r = db.rows.find((x) => x[F.orderId] === req.orderId);
+    if (!r || !r[F.batch] || !r[F.shipNo] || r[F.shipStatus] === '已出貨') return err('STATE', '這筆不能先不寄，請重新整理');
+    const m = shipMark(r); const was = r[F.shipAsk]; const T = GB.ship.today();
+    r[F.shipAsk] = [m.ship || T, m.arrive || GB.ship.arrive(T), '不行', now(), ''].join('｜');
+    bump(r, email); db.log.push([now(), email, '這包先不寄', r[F.orderId], LABELS.shipAsk, was, r[F.shipAsk]]);
+    save(db);
+    return { ok: true, rows: [r] };
+  }
   function staffApi(db, req, email, isAdmin) {
     if (req.action === 'shipList') {
-      return { ok: true, user: email, isAdmin, items: db.rows.filter((r) => String(r[F.batch] || '')).map(shipItem), products: PRODUCTS.map((p) => {
+      return { ok: true, user: email, isAdmin, items: db.rows.filter((r) => String(r[F.batch] || '')).map(shipItem), batchInfo: db.binfo || {}, products: PRODUCTS.map((p) => {
         const m = {};
         db.rows.forEach((r) => { if (r[F.product] === p.code) { const v = String(r[F.variant] || '').trim(); m[v] = (m[v] || 0) + 1; } });
         return { code: p.code, name: p.name, variants: Object.entries(m) };
@@ -628,6 +672,18 @@
         r[F[f]] = nv; bump(r, email); save(db);
       }
       return { ok: true, item: shipItem(r) };
+    }
+    if (req.action === 'labelPrint') {
+      const b = String(req.batch || '').toUpperCase();
+      const on = req.on === true;
+      const rs = db.rows.filter((r) => r[F.batch] === b && r[F.shipStatus] !== '已出貨');
+      if (!rs.length) return err('STATE', '第 ' + b + ' 批沒有還沒寄出的包裹，請重新整理');
+      if (on && !rs.some((r) => r[F.shipNo])) return err('STATE', '還沒有寄件編號，不能印標籤');
+      db.log.push([now(), email, on ? (req.again ? '重印標籤' : '標籤印好了') : '取消標籤倒數', '', '第 ' + b + ' 批', ((db.binfo || {})[b] || {}).printedAt || '', on ? now() : '']);
+      if (on && req.again) rs.forEach((r) => { if (r[F.labeledAt]) { r[F.labeledAt] = ''; bump(r, email); } });
+      setInfo(db, b, { printedAt: on ? now() : '' });
+      save(db);
+      return { ok: true, batchInfo: db.binfo, items: rs.map(shipItem) };
     }
     if (req.action === 'shipBatch') {
       const b = String(req.batch || '').trim().toUpperCase();
@@ -740,7 +796,7 @@
       const otherPhoneOrders = db.rows.filter((r) => phones.has(String(r[F.phone])) && normEmail(r[F.email]) !== ne && r[F.payStatus] !== '已取消' && r[F.payStatus] !== '已退款').length;
       return { ok: true, email, isAdmin, settings, orders: mineRows.map((r) => publicOrder(r, db)), otherPhoneOrders };
     }
-    if (['shipList', 'shipMark', 'shipBatch'].includes(req.action)) {
+    if (['shipList', 'shipMark', 'shipBatch', 'labelPrint'].includes(req.action)) {
       if (!isAdmin && !HELPERS.includes(email)) return err('FORBIDDEN', '此帳號沒有出貨權限');
       return staffApi(db, req, email, isAdmin);
     }
@@ -757,6 +813,7 @@
       if (want && !new RegExp('^' + product + '\\d{1,3}$').test(want)) return err('BAD_REQUEST', '批次編號不正確');
       let maxN = 0;
       db.rows.forEach((r) => { const m = String(r[F.batch] || '').match(/^([A-Z])(\d{1,3})$/); if (m && m[1] === product) maxN = Math.max(maxN, Number(m[2])); });
+      Object.keys(db.binfo || {}).forEach((b) => { if (b.charAt(0) === product && db.binfo[b].gone) maxN = Math.max(maxN, Number(b.slice(1))); });
       const inBatch = want ? db.rows.filter((r) => String(r[F.batch]) === want) : [];
       if (inBatch.some((r) => r[F.shipStatus] === '已出貨')) return err('STATE', '第 ' + want + ' 批已經寄出，不能再加');
       const id = want || product + (maxN + 1);
@@ -788,6 +845,9 @@
       return { ok: true, batch: id, rows, skipped };
     }
     if (req.action === 'setShipPlan') return setShipPlan(db, req, email);
+    if (req.action === 'dissolveBatch') return dissolveBatch(db, req, email);
+    if (req.action === 'delayBatch') return delayBatch(db, req, email);
+    if (req.action === 'holdShip') return holdShip(db, req, email);
     if (req.action === 'rejectHaomai') return rejectHaomai(db, req, email);
     if (req.action === 'unbatch') {
       const ids = Array.isArray(req.orderIds) ? req.orderIds.map(String) : [];
@@ -797,9 +857,15 @@
         const r = db.rows.find((x) => x[F.orderId] === oid);
         if (!r) { skipped.push({ orderId: oid, reason: '找不到這筆訂單' }); return; }
         if (!String(r[F.batch])) return;
-        if (r[F.shipStatus] !== '未匯入' && r[F.shipStatus] !== '缺貨') { skipped.push({ orderId: oid, reason: '已經匯出到好賣+，要先在好賣+取消，再把出貨狀態改回未匯入' }); return; }
-        db.log.push([now(), email, '移出出貨批次', oid, LABELS.batch, r[F.batch] + '-' + pad2(r[F.seq]), '']);
-        r[F.batch] = ''; r[F.seq] = ''; r[F.packedAt] = ''; r[F.labeledAt] = '';
+        const b = r[F.batch];
+        if (r[F.shipStatus] !== '未匯入' && r[F.shipStatus] !== '缺貨') {
+          const why = r[F.shipStatus] !== '已匯入好賣+' ? '出貨狀態是「' + r[F.shipStatus] + '」' : r[F.shipNo] && ((db.binfo || {})[b] || {}).noAt && noEnd(db, b) >= GB.ship.today() ? '已經拿到寄件編號，好賣+要等 ' + GB.ship.md(noEnd(db, b)) + ' 過期後才能取消' : req.cancelled !== true ? '已經匯出到好賣+，要先在好賣+取消那筆訂單' : '';
+          if (why) { skipped.push({ orderId: oid, reason: why }); return; }
+        }
+        db.log.push([now(), email, '移出出貨批次', oid, LABELS.batch, b + '-' + pad2(r[F.seq]), '', req.no ? '他這次不能取貨' : '']);
+        const m = shipMark(r);
+        if (req.no && m.ship) r[F.shipAsk] = [m.ship, m.arrive, '不行', now(), ''].join('｜');
+        leaveBatch(r);
         bump(r, email); rows.push(r);
       });
       save(db);
@@ -822,7 +888,7 @@
       return {
         ok: true, user: email, fields: FIELDS, labels: LABELS, rows: db.rows,
         products: PRODUCTS.map((p) => ({ code: p.code, name: p.name, enabled: true, adjust: ADJUST })), staff: STAFF,
-        payStatus: PAY, shipStatus: SHIP, lastSync: db.lastSync || null, settings, messages: allMsgs(db), plans: db.plans || {},
+        payStatus: PAY, shipStatus: SHIP, lastSync: db.lastSync || null, settings, messages: allMsgs(db), plans: db.plans || {}, batchInfo: db.binfo || {},
       };
     }
     if (req.action === 'reply') {
@@ -930,6 +996,7 @@
           storeName: String(x0.storeName || '').replace(/[\u0000-\u001F\u007F<>]/g, '').trim().slice(0, 30),
         };
         const r = /^[A-Z]-\d{1,6}$/.test(x.orderId) ? db.rows.find((y) => y[F.orderId] === x.orderId) : null;
+        if (r && x0.cancelled === true && (r[F.shipStatus] === '未匯入' || items.some((y) => y.orderId === x0.orderId && y.cancelled !== true))) { out.same++; return; }
         if (!r || !x.haomaiNo) { out.unknown.push(x.orderId || '（沒有編號）'); return; }
         const next = {};
         const hm = [x.storeCode, x.storeName].filter(String).join(' ');
@@ -945,10 +1012,12 @@
         if (!keys.length) { out.same++; return; }
         keys.forEach((k) => { db.log.push([now(), email, '匯入好賣+訂單檔', x.orderId, LABELS[k] || k, String(r[F[k]]), next[k]]); r[F[k]] = next[k]; });
         if (next.shipStatus === '已出貨') out.shipped++;
+        if (next.shipNo && r[F.batch] && !((db.binfo || {})[r[F.batch]] || {}).noAt) setInfo(db, r[F.batch], { noAt: now() });
         r[F.version]++; r[F.updatedAt] = now(); r[F.updatedBy] = email;
         out.rows.push(r); out.updated++;
       });
       save(db);
+      out.batchInfo = db.binfo || {};
       return out;
     }
     if (req.action === 'sync') {

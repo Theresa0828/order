@@ -1545,7 +1545,6 @@ test('出貨時間：選寄出日 → 本人確認才能分批；說不方便的
   // 日期不合理的不收；只有團主能選
   [gas.today_(), day(-1), day(121), '2027-02-30', '12/28', ''].forEach((ship) => assert.strictEqual(call(owner, 'setShipPlan', { product: 'D', ship, rest: true }).error, 'BAD_REQUEST', ship));
   assert.strictEqual(setPlan('D', 5, { arrive: day(5) }).error, 'BAD_REQUEST', '到店不能和寄出同一天');
-  assert.strictEqual(setPlan('D', 5, { rest: false }).error, 'BAD_REQUEST', '沒說哪些訂單');
   assert.strictEqual(call(mail, 'setShipPlan', { product: 'D', ship: day(5), rest: true }).error, 'FORBIDDEN');
 
   const plan = setPlan('D', 5).plans.D;
@@ -1600,34 +1599,109 @@ test('出貨時間：選寄出日 → 本人確認才能分批；說不方便的
   assert.match(batch([c]).message, /還沒確認取貨時間/, '移出後跟著下一次，要重新確認');
   assert.strictEqual(batch([c], { batch: b1.batch }).rows.length, 1, '按復原可以加回原本那一批');
   assert.match(batch([d], { batch: b1.batch }).message, /這一批的取貨時間/);
-  // 那一批延後：要重新確認，確認前不能匯出；說不方便的也不能匯出
-  const moved = call(owner, 'setShipPlan', { product: 'D', ship: day(7), batches: [b1.batch] });
-  assert.strictEqual(moved.rows.length, 3);
-  assert.strictEqual(moved.plans.D.ship, day(12), '只改那一批，下一次的日期不變');
-  const m = mine(a).ship;
-  assert.deepStrictEqual([m.date, m.ans, m.open], [day(7), '', true]);
-  assert.match(call(owner, 'exportHaomai', { orderIds: [a] }).skipped[0].reason, /還沒確認新的時間/);
-  assert.strictEqual(call(mail, 'shipAnswer', { ship: m.date, arrive: m.arrive, ok: true }).count, 2);
-  put(c, { shipAsk: '人工' });
+  // 解散：全部回到未分批。這一團已經選了下一次（day 12），就加入那一次，重新問
+  const full = (o) => byId(o);
+  const info = () => JSON.parse(E.props.get('BATCH_INFO') || '{}');
+  const at = (id, f) => { const t9 = gas.readOrders_(); Object.keys(f).forEach((k) => { t9.rows[t9.byId[id]][F[k]] = f[k]; }); gas.writeOrders_(t9, { [t9.byId[id]]: 1 }); gas.bumpDataVersion_(); };
+  assert.strictEqual(call(mail, 'dissolveBatch', { batch: b1.batch }).error, 'FORBIDDEN');
+  call(owner, 'shipMark', { orderId: a, what: 'packed', on: true });
+  const out1 = call(owner, 'dissolveBatch', { batch: b1.batch });
+  assert.strictEqual(out1.rows.length, 3, JSON.stringify(out1));
+  assert.strictEqual(out1.plans.D.ship, day(12), '下一次的日期留著');
+  assert.deepStrictEqual([out1.batchInfo[b1.batch].gone.n, out1.batchInfo[b1.batch].gone.packed], [3, 1]);
+  assert.deepStrictEqual([full(a)[F.batch], full(a)[F.seq], full(a)[F.packedAt]], ['', '', '']);
+  assert.deepStrictEqual([mine(a).ship.date, mine(a).ship.ans, mine(a).packing], [day(12), '', false], '用新的日期重新問');
+  assert.ok(call(owner, 'shipList').batchInfo[b1.batch].gone, '出貨幫手頁看得到這批解散了');
+  assert.strictEqual(call(owner, 'dissolveBatch', { batch: b1.batch }).error, 'NOT_FOUND', '重複按');
+  ['', 'D', 'D1x', '<b>', null, {}].forEach((x) => ['dissolveBatch', 'delayBatch', 'labelPrint'].forEach((act) => assert.ok(call(owner, act, { batch: x, on: true, ship: day(3) }).error, act + JSON.stringify(x))));
+
+  // 沒有選下一次：解散後日期清掉，回到第 1 步；消費者看到「等新日期」。未分批、說過可以的也一起重新問
+  const yes = (who, plan2) => call(who, 'shipAnswer', { ship: plan2.ship, arrive: plan2.arrive, ok: true });
+  const p6 = setPlan('D', 6).plans.D;
+  yes(mail, p6);
+  [c, d].forEach((id) => put(id, { shipAsk: '人工' }));
+  const b2 = batch([a, b, c]);
+  assert.notStrictEqual(b2.batch, b1.batch, '解散過的編號不再用');
+  const out2 = call(owner, 'dissolveBatch', { batch: b2.batch });
+  assert.strictEqual(out2.plans.D, undefined);
+  assert.deepStrictEqual([mine(a).ship, mine(a).shipAgain], [null, true]);
+  const p8 = setPlan('D', 8).plans.D;
+  assert.strictEqual(gas.shipTime_(byId(d)).ans, '', '沒分批的也要重新問');
+  assert.strictEqual(mine(a).shipAgain, false);
+
+  // 已經匯出：要先在好賣+取消，才能解散；解散後好賣+的資料清掉
+  yes(mail, p8);
+  [c, d].forEach((id) => put(id, { shipAsk: '人工' }));
+  const b3 = batch([a, b, c]).batch;
   assert.strictEqual(call(owner, 'exportHaomai', { orderIds: [a, b, c] }).rows.length, 3);
+  assert.strictEqual(call(owner, 'dissolveBatch', { batch: b3 }).error, 'HM_CANCEL');
+  assert.strictEqual(full(a)[F.batch], b3, '沒取消就不動');
+  at(a, { haomaiNo: 'L26OLD0001' });
+  assert.strictEqual(call(owner, 'dissolveBatch', { batch: b3, cancelled: true }).rows.length, 3);
+  assert.deepStrictEqual([full(a)[F.shipStatus], full(a)[F.exportedAt], full(a)[F.haomaiNo]], ['未匯入', '', '']);
+  // 之後匯入的檔案裡還有取消的舊訂單：不能又變成已匯出
+  const oldOne = { orderId: a, haomaiNo: 'L26OLD0001', storeCode: '022131', storeName: '樹林新柑園店', cancelled: true };
+  call(owner, 'importHaomai', { items: [oldOne] });
+  assert.strictEqual(full(a)[F.shipStatus], '未匯入');
+
+  // 拿到寄件編號後就鎖住
+  const p9 = setPlan('D', 9).plans.D;
+  yes(mail, p9);
+  [c, d].forEach((id) => put(id, { shipAsk: '人工' }));
+  const b4 = batch([a, b, c]).batch;
+  assert.strictEqual(call(owner, 'delayBatch', { batch: b4, ship: day(10) }).error, 'STATE', '還沒拿編號不能用「晚幾天寄」');
+  assert.strictEqual(call(owner, 'labelPrint', { batch: b4, on: true }).error, 'STATE', '還沒拿編號不能印標籤');
+  assert.strictEqual(call(owner, 'exportHaomai', { orderIds: [a, b, c] }).rows.length, 3);
+  assert.strictEqual(call(owner, 'holdShip', { orderId: a }).error, 'STATE');
+  const items = [a, b, c].map((id, n) => ({ orderId: id, haomaiNo: 'L26NEW000' + n, storeCode: '022131', storeName: '樹林新柑園店', shipNo: '8123000000' + n }));
+  const got = call(owner, 'importHaomai', { items: [items[0], oldOne, items[1], items[2]] });
+  assert.ok(got.batchInfo[b4].noAt, JSON.stringify(got.batchInfo));
+  assert.strictEqual(full(a)[F.haomaiNo], 'L26NEW0000', '同一個編號有取消和新的兩筆：用新的');
+  assert.strictEqual(call(owner, 'dissolveBatch', { batch: b4, cancelled: true }).error, 'STATE');
+  assert.match(call(owner, 'unbatch', { orderIds: [a], cancelled: true }).skipped[0].reason, /過期後才能取消/);
   assert.strictEqual(mine(a).ship.open, false);
-  // 匯出後又改日期：他沒說可以之前，這一包不會被標成已出貨，出貨幫手頁看得到原因；團主放行後才可以
-  const t3 = gas.readOrders_();
-  [a, b, c].forEach((id, n) => { t3.rows[t3.byId[id]][F.shipNo] = 'TESTNO' + n; });
-  gas.writeOrders_(t3, { [t3.byId[a]]: 1, [t3.byId[b]]: 1, [t3.byId[c]]: 1 });
-  call(owner, 'setShipPlan', { product: 'D', ship: day(9), batches: [b1.batch] });
-  const m2 = mine(a).ship;
-  assert.strictEqual(m2.open, true);
-  assert.strictEqual(call(mail, 'shipAnswer', { ship: m2.date, arrive: m2.arrive, ok: false }).count, 2);
+
+  // 標籤：印好開始倒數、貼好；重印要清掉貼好；按錯可以取消。一般消費者不能用
+  assert.strictEqual(call(mail, 'labelPrint', { batch: b4, on: true }).error, 'FORBIDDEN');
+  assert.ok(call(owner, 'labelPrint', { batch: b4, on: true }).batchInfo[b4].printedAt);
+  call(owner, 'shipMark', { orderId: a, what: 'labeled', on: true });
+  const re = call(owner, 'labelPrint', { batch: b4, on: true, again: true });
+  assert.strictEqual(re.items.find((x) => x.orderId === a).labeled, false);
+  assert.ok(re.batchInfo[b4].noAt, '編號的時間不能被洗掉');
+  assert.strictEqual(call(owner, 'labelPrint', { batch: b4, on: false }).batchInfo[b4].printedAt, undefined);
+
+  // 一個人臨時不能取貨：只有那包不寄；放行後才會寄
   const onShip = (id) => call(owner, 'shipList').items.find((x) => x.orderId === id);
-  assert.match(onShip(a).hold, /不方便/);
+  assert.ok(call(owner, 'holdShip', { orderId: c }).ok);
+  assert.match(onShip(c).hold, /不方便/);
+  assert.strictEqual(put(c, { shipStatus: '已出貨' }).reason, 'TIME_WAIT');
+  // 晚幾天寄：編號 14 天內。說過可以的照寄、但可以改說不方便；不方便的重新問
+  assert.strictEqual(call(owner, 'delayBatch', { batch: b4, ship: day(14) }).error, 'BAD_REQUEST', '超過 14 天');
+  assert.strictEqual(call(owner, 'delayBatch', { batch: b4, ship: day(0) }).error, 'BAD_REQUEST');
+  assert.strictEqual(call(owner, 'delayBatch', { batch: b4, ship: day(13) }).rows.length, 3);
+  const late = mine(a).ship;
+  assert.deepStrictEqual([late.date, late.ans, late.open, late.late], [day(13), 'yes', true, true]);
+  assert.strictEqual(onShip(a).hold, '');
   assert.match(onShip(c).hold, /還沒確認/);
-  const sent = call(owner, 'shipBatch', { batch: b1.batch });
-  assert.deepStrictEqual([sent.count, sent.skipped.length], [0, 3], JSON.stringify(sent));
-  assert.strictEqual(put(a, { shipStatus: '已出貨' }).reason, 'TIME_WAIT');
+  assert.strictEqual(call(mail, 'shipAnswer', { ship: late.date, arrive: late.arrive, ok: false }).count, 2);
+  assert.match(onShip(a).hold, /不方便/);
   assert.ok(put(c, { shipAsk: '人工' }).ok);
-  assert.strictEqual(onShip(c).hold, '');
-  assert.deepStrictEqual(call(owner, 'shipBatch', { batch: b1.batch }).items.map((x) => x.orderId), [c]);
+  const sent = call(owner, 'shipBatch', { batch: b4 });
+  assert.deepStrictEqual([sent.items.map((x) => x.orderId), sent.skipped.length], [[c], 2]);
+  // 編號過期後：好賣+取消好了才能移出，移出時標成不方便
+  const bi = info(); bi[b4].noAt = day(-14) + ' 10:00:00'; E.props.set('BATCH_INFO', JSON.stringify(bi));
+  assert.match(call(owner, 'unbatch', { orderIds: [a] }).skipped[0].reason, /要先在好賣\+取消/);
+  assert.strictEqual(call(owner, 'unbatch', { orderIds: [a, b], cancelled: true, no: true }).rows.length, 2);
+  assert.deepStrictEqual([full(a)[F.batch], full(a)[F.shipNo], full(a)[F.shipStatus], gas.readMark_(full(a)).ans], ['', '', '未匯入', '不行']);
+  // 每一批的資料太多：舊的清掉，還沒寄完的留著
+  const many = {}; for (let n = 1; n <= 120; n++) many['Z' + n] = { noAt: day(-60) + ' 10:00:00', printedAt: day(-60) + ' 10:00:00' };
+  many.Z200 = { gone: { at: day(-1) + ' 10:00:00', n: 1, packed: 0 } };
+  E.props.set('BATCH_INFO', JSON.stringify(many));
+  call(owner, 'adminList'); // 重新讀一次
+  gas.setBatchInfo_(gas.readOrders_(), 'Z300', { noAt: day(0) + ' 10:00:00' });
+  assert.deepStrictEqual(Object.keys(info()).sort(), ['Z200', 'Z300']);
+  E.props.set('BATCH_INFO', '{}');
+  setPlan('D', 12);
   // 奇怪的輸入：都要擋下，不能寫進試算表，也不能當掉
   ['<img src=x onerror=alert(1)>', '=HYPERLINK("x")', "' OR 1=1 --", '9'.repeat(20000), null, {}, [], 0].forEach((x) => {
     const bad = JSON.stringify(x).slice(0, 30);
@@ -1652,8 +1726,8 @@ test('權限表：消費者／團主／出貨幫手 每個操作能不能用（�
   const sh = E.master.getSheetByName('管理員');
   sh.appendRow([helper, '幫手', '是', '出貨幫手']);
   E.cache.clear();
-  const ADMIN_ONLY = ['sync', 'update', 'log', 'exportHaomai', 'importHaomai', 'makeBatch', 'setShipPlan', 'unbatch', 'rejectHaomai', 'previewAs', 'reply', 'msgStatus', 'messages', 'editOrder', 'addOrder'];
-  const SHIP = ['shipList', 'shipMark', 'shipBatch'];
+  const ADMIN_ONLY = ['sync', 'update', 'log', 'exportHaomai', 'importHaomai', 'makeBatch', 'setShipPlan', 'unbatch', 'dissolveBatch', 'delayBatch', 'holdShip', 'rejectHaomai', 'previewAs', 'reply', 'msgStatus', 'messages', 'editOrder', 'addOrder'];
+  const SHIP = ['shipList', 'shipMark', 'shipBatch', 'labelPrint'];
   const denied = (who, a) => ['FORBIDDEN', 'HELPER'].includes(call(who, a, { changes: [], orderIds: [], items: [] }).error);
   // 消費者（不在管理員名單）：後台、出貨幫手頁都不行
   ADMIN_ONLY.concat(SHIP, ['adminList']).forEach((a) => assert.ok(denied('someone.else@gmail.com', a), '消費者 ' + a));

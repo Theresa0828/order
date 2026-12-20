@@ -135,6 +135,22 @@
     },
     /** 寄出到到店中間有哪些國定假日 */
     holidays(a, b) { const out = []; for (let d = a; d <= b; d = ship.add(d, 1)) if (HOLIDAYS[d] && !out.includes(HOLIDAYS[d])) out.push(HOLIDAYS[d]); return out; },
+    NO_DAYS: 14, // 好賣+：寄件編號 14 天內要寄（拿到那天算第 1 天）
+    noEnd: (info) => ship.add(info && info.noAt ? info.noAt.slice(0, 10) : ship.today(), ship.NO_DAYS - 1),
+    /**
+     * 標籤倒數：全家機台印的常溫標籤 24 小時內要到櫃檯繳費，過期作廢；超過 12 小時先提醒。
+     * 回傳 null＝還沒印，或 { left 還剩幾分鐘, soon 剩不到 12 小時, over 過期了, until「明天 14:30」 }
+     */
+    LABEL_HOURS: 24,
+    label(info, now) {
+      if (!info || !info.printedAt) return null;
+      const end = Date.parse(info.printedAt.replace(' ', 'T') + '+08:00') + ship.LABEL_HOURS * 3600e3;
+      const left = Math.floor((end - (now || Date.now())) / 60000);
+      const at = new Date(end + 8 * 3600e3).toISOString();
+      const g = ship.gap(new Date((now || Date.now()) + 8 * 3600e3).toISOString().slice(0, 10), at.slice(0, 10));
+      return { left, over: left <= 0, soon: left > 0 && left <= 12 * 60, until: (g === 0 ? '今天 ' : g === 1 ? '明天 ' : g === -1 ? '昨天 ' : ship.md(at.slice(0, 10)) + ' ') + at.slice(11, 16),
+        rest: left >= 60 ? '還有 ' + Math.floor(left / 60) + ' 小時' : '剩 ' + Math.max(left, 0) + ' 分鐘' };
+    },
     mark: (o) => { const p = String(o.shipAsk || '').split('｜'); return { ship: p[0] || '', arrive: p[1] || '', ans: p[2] || '', at: p[3] || '', extra: p[4] || '' }; },
     /** 這筆預計哪天寄、他回答了沒；null＝還沒選寄出日，或選的那天過了 */
     time(o, plans, today) {
@@ -541,5 +557,12 @@
       h('button', { onclick: () => { GB.resetDemo(); } }, '重設')));
   }
 
-  window.GB = { CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, normPhone, phoneBad, phoneOk, ship, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, handleInAppBrowser, renderSignIn, getToken, signOut, api, mockBanner, decodeJwt };
+  /** 標籤倒數（團主後台和出貨幫手頁一樣）。lab＝ship.label() 的結果 */
+  function labelBar(lab, kids) {
+    return h('div', { class: 'lab-t' + (lab.over ? ' over' : lab.soon ? ' soon' : ''), role: 'status' },
+      h('b', null, lab.over ? '⚠ 標籤過期了' : (lab.soon ? '⏰ ' : '⏱ ') + '標籤' + lab.rest),
+      h('span', null, lab.over ? lab.until + ' 到期。到全家機台重印，再重新貼' : lab.until + ' 前要到全家櫃檯交寄，過期要重印'), kids);
+  }
+
+  window.GB = { labelBar, CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, normPhone, phoneBad, phoneOk, ship, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, handleInAppBrowser, renderSignIn, getToken, signOut, api, mockBanner, decodeJwt };
 })();
