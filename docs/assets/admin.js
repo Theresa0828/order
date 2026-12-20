@@ -41,6 +41,9 @@
   const inShip = (o) => !!o.batch || o.shipStatus !== '未匯入'; // 已經分批或匯出：門市填錯放在「要處理」，其他放在 ② 門市
   const phoneBad = (o) => (o.shipStatus === '已出貨' ? '' : GB.phoneBad(o.phone)); // 例：「少 1 碼」
   const noCheck = (o) => !!o.storeCode && !GB.storeCheck(o).state; // 門市還沒檢查完（正在查，或全家地圖連不上）
+  // 手機還沒核對：交給好賣+後就不能改收件手機，所以沒核對不能分批、不能匯出（後端還是舊版就不擋）
+  const TEL_WAIT = '手機還沒核對';
+  const telWait = (o) => S.fields.indexOf('phoneCheck') >= 0 && o.shipStatus === '未匯入' && !phoneBad(o) && !GB.phoneOk(o);
   // 好賣+退過的：備註裡有「【好賣+退件：原因】」，按「改好了」才能再排
   const HM_BACK = /【好賣\+退件：?([^】]*)】\s*/;
   const hmBack = (o) => { const m = String(o.noteInternal || '').match(HM_BACK); return m && o.shipStatus === '未匯入' ? m[1] || '沒寫原因' : ''; };
@@ -51,6 +54,7 @@
     if (storeBad(o)) return '門市填錯';
     if (phoneBad(o)) return '電話' + phoneBad(o);
     if (noCheck(o)) return '門市還沒檢查完';
+    if (telWait(o)) return TEL_WAIT;
     return String(o.name || '').trim() ? '' : '沒有姓名';
   }
   const STAGE = {
@@ -67,7 +71,7 @@
     if (o.payStatus === '未匯款') return ['沒填後五碼', 'gray'];
     if (o.payStatus === '待對帳') return ['待對帳', 'b'];
     if (o.batch && o.shipStatus !== '已出貨' && o.shipStatus !== '缺貨') return [seqLabel(o) + (o.shipStatus === '未匯入' ? ' 包貨中' : ' 待寄出'), 'o'];
-    if (o.shipStatus === '未匯入' && o.storeCode && held(o)) return [held(o), noCheck(o) && !phoneBad(o) ? 'b' : 'red'];
+    if (o.shipStatus === '未匯入' && o.storeCode && held(o)) return [held(o), held(o) === TEL_WAIT ? 'o' : noCheck(o) && !phoneBad(o) ? 'b' : 'red'];
     if (o.shipStatus === '未匯入') return o.storeCode ? ['待分批', 'b'] : ['等填門市', 'o'];
     return ({ '已匯入好賣+': ['已匯入好賣+', 'o'], 已出貨: ['已出貨', 'green'], 缺貨: ['缺貨', 'red'] })[o.shipStatus] || [o.shipStatus, 'gray'];
   }
@@ -184,7 +188,8 @@
       let err = null;
       try { res = await GB.api('update', { changes: payload }); } catch (e) { err = e; }
       if (!err && res.results.some((r) => !r.ok)) {
-        err = { message: res.results.some((r) => r.reason === 'NOT_PAID') ? '要先對帳成功，才能匯入好賣+／出貨' : '有人剛改過這筆' };
+        const why = (k) => res.results.some((r) => r.reason === k);
+        err = { message: why('NOT_PAID') ? '要先對帳成功，才能匯入好賣+／出貨' : why('PHONE_WAIT') ? '手機還沒核對，不能出貨' : '有人剛改過這筆' };
       }
       if (err) {
         queue.length = 0;
@@ -304,7 +309,18 @@
     render();
     toast(rows.length + ' 筆放行了，到 ③ 分批');
   }
-  const fixPhone = (o) => ['改電話', 'sm', () => openEdit(o.orderId, 'phone', '電話' + phoneBad(o) + '，問本人後更正')];
+  const fixPhone = (o) => ['改電話', 'sm', () => openEdit(o.orderId, 'phone', phoneBad(o) ? '電話' + phoneBad(o) + '，問本人後更正' : '本人說手機要改')];
+  // 放行：不會用查詢頁的人，團主自己問過就可以出貨。同一個人填同一支手機的一起放行
+  async function okPhone(o) {
+    const p = GB.normPhone(o.phone);
+    const rows = S.rows.filter((x) => x.orderId === o.orderId || (o.email && x.email === o.email && !closed(x) && telWait(x) && GB.normPhone(x.phone) === p));
+    if (!(await GB.ask('你跟本人確認過這支手機了嗎？\n' + (o.name || o.orderId) + '　' + p.slice(0, 4) + ' ' + p.slice(4, 7) + ' ' + p.slice(7) + (rows.length > 1 ? '\n（他的 ' + rows.length + ' 筆一起放行）' : '') + '\n\n交給好賣+後就不能改，錯了會收不到取貨簡訊。', '確認過了，放行'))) return;
+    const put = (v) => save(rows.map((x) => ({ orderId: x.orderId, version: get(x.orderId).version, fields: { phoneCheck: v } })));
+    if (!(await put('人工'))) return;
+    rows.forEach((x) => { const cur = get(x.orderId); if (cur.phoneCheck === '人工') cur.phoneCheck = p + '｜已放行｜團主'; }); // 存好前畫面先改
+    render();
+    toast((o.name || o.orderId) + ' 的手機放行了', false, { label: '復原', fn: async () => { if (await put('')) { render(); toast('已復原'); } } });
+  }
   window.addEventListener('beforeunload', (e) => { if (queue.length) { e.preventDefault(); e.returnValue = ''; } });
 
   /** 改一筆，畫面上提供「復原」 */
@@ -758,6 +774,16 @@
         h('button', { class: 'btn full', style: 'margin-top:8px', onclick: () => copyReminder(bad, true) }, '📋 複製提醒文字（' + bad.length + ' 筆），請他們改')));
       bad.forEach((o) => { const x = badStoreCard(o); body.appendChild(card(o, { key: 'name', flags: x.flags, actions: x.actions })); });
     }
+    // 手機還沒核對的：不能分批、不能匯出。已經排進批次的也列在這裡
+    const call = pick((o) => ok(o) && telWait(o));
+    if (call.length) {
+      const inB = call.filter((o) => o.batch).length;
+      body.appendChild(h('div', { class: 'card soft-o', id: 'phoneCheck' },
+        h('b', null, '📱 ' + call.length + ' 筆手機還沒核對，先不能出貨'),
+        h('div', { class: 'fine' }, '消費者到查詢頁再打一次手機就好，打錯的可以自己改。' + (inB ? '其中 ' + inB + ' 筆已經在批次裡，核對完才能匯出好賣+。' : '')),
+        h('button', { class: 'btn full', style: 'margin-top:8px', onclick: () => copyPhoneCheck(call) }, '📋 複製提醒文字（' + call.length + ' 筆），貼到群組')));
+      more('看這 ' + call.length + ' 筆', call, (o) => ({ key: 'name', showStore: true, flags: [h('span', { class: 'pill o' }, (o.batch ? seqLabel(o) + ' ' : '') + '手機沒核對')], actions: [['問過本人，放行', 'sm', () => okPhone(o)], fixPhone(o)] }));
+    }
     if (rows.length) {
       body.appendChild(h('div', { class: 'card soft-o' },
         h('div', { class: 'fine' }, '消費者到查詢頁自己填全家門市（店號＋店名），填好會自動移到 ③ 分批。'),
@@ -767,16 +793,24 @@
     more('還沒對帳、但已經先填好門市', pick((o) => STAGE.pay(o) && !!o.storeCode && !storeBad(o)), { key: 'name', dim: true, showStore: true });
   }
 
-  async function copyReminder(rows, wrong) {
-    // 群組裡只公布「名字第一個字＋手機末 3 碼」（例：陳 678），依末 3 碼排，好找又不露全名
+  // 群組裡只公布「名字第一個字＋手機末 3 碼」（例：陳 678），依末 3 碼排，好找又不露全名
+  function whoList(rows) {
     const tag = (o) => { const d = String(o.phone || '').replace(/\D/g, ''); const f = Array.from(String(o.name || '').trim())[0] || ''; return (f + ' ' + (d.length >= 3 ? d.slice(-3) : '')).trim(); };
-    const who = Array.from(new Set(rows.slice().sort((a, b) => String(a.phone || '').replace(/\D/g, '').slice(-3).localeCompare(String(b.phone || '').replace(/\D/g, '').slice(-3))).map(tag).filter(Boolean)));
+    return Array.from(new Set(rows.slice().sort((a, b) => String(a.phone || '').replace(/\D/g, '').slice(-3).localeCompare(String(b.phone || '').replace(/\D/g, '').slice(-3))).map(tag).filter(Boolean))).join('、');
+  }
+  async function copyPhoneCheck(rows) {
+    const text = '📱 出貨前請核對手機，沒核對不能寄出！\n包裹到全家會傳簡訊，手機錯一碼就收不到，而且寄出後不能改。\n\n打開訂單查詢頁 → 再打一次手機，10 秒就好：\n' + new URL(CONSUMER_URL, location.href).href + '\n\n還沒核對的人（名字第一個字＋你填的末 3 碼，不對也請進來改）：\n' + whoList(rows);
+    try { await navigator.clipboard.writeText(text); toast('已複製，貼到群組就好'); } catch (e) { GB.tell(text); }
+  }
+
+  async function copyReminder(rows, wrong) {
+    const who = whoList(rows);
     const url = new URL(CONSUMER_URL, location.href).href;
     const text = wrong === 'phone'
-      ? '⚠ 下面的朋友，你下單時填的手機號碼不對（少一碼，或不是 09 開頭的手機），請用 Gmail 登入訂單查詢頁改成正確的手機，不然沒辦法寄出喔！\n登入不了的話，請私訊團主。\n' + url + '\n\n要改手機的人（名字第一個字＋你填的末 3 碼）：\n' + who.join('、')
+      ? '⚠ 下面的朋友，你下單時填的手機號碼不對（少一碼，或不是 09 開頭的手機），請用 Gmail 登入訂單查詢頁改成正確的手機，不然沒辦法寄出喔！\n登入不了的話，請私訊團主。\n' + url + '\n\n要改手機的人（名字第一個字＋你填的末 3 碼）：\n' + who
       : wrong
-      ? '⚠ 下面的朋友，你填的全家店號和店名對不起來（不是同一間店），請到訂單查詢頁重新確認門市，不然沒辦法寄出喔！\n' + url + '\n\n要改門市的人（名字第一個字＋手機末 3 碼）：\n' + who.join('、')
-      : '📍 請還沒填取貨門市的朋友，到訂單查詢頁填全家門市（店號＋店名），團主才能幫你寄出喔！\n⚠ 團主開始把訂單交給好賣+寄送後，就不能再改門市，請填你確定會去取貨的店。\n' + url + '\n\n還沒填的人（名字第一個字＋手機末 3 碼）：\n' + who.join('、');
+      ? '⚠ 下面的朋友，你填的全家店號和店名對不起來（不是同一間店），請到訂單查詢頁重新確認門市，不然沒辦法寄出喔！\n' + url + '\n\n要改門市的人（名字第一個字＋手機末 3 碼）：\n' + who
+      : '📍 請還沒填取貨門市的朋友，到訂單查詢頁填全家門市（店號＋店名），團主才能幫你寄出喔！\n✍️ 地圖只能查店號，點了店不會自動填。查到後請回到查詢頁，自己把店號和店名打進去。\n⚠ 團主開始把訂單交給好賣+寄送後，就不能再改門市，請填你確定會去取貨的店。\n' + url + '\n\n還沒填的人（名字第一個字＋手機末 3 碼）：\n' + who;
     try { await navigator.clipboard.writeText(text); toast('已複製，貼到群組就好'); } catch (e) { GB.tell(text); }
   }
 
@@ -934,7 +968,8 @@
     let st, ic, title, sub, btn;
     if (i.waitExport.length) {
       st = 'st-hm'; ic = 'up'; title = '匯出' + name + '給好賣+';
-      sub = '下載檔案 → 到好賣+「大量匯單」上傳。出貨幫手可以同時包貨。';
+      const tw = i.waitExport.filter((o) => held(o) === TEL_WAIT).length;
+      sub = '下載檔案 → 到好賣+「大量匯單」上傳。出貨幫手可以同時包貨。' + (tw ? '⚠ ' + tw + ' 筆手機還沒核對，核對完才能匯出。' : '');
       btn = h('button', { class: 'btn big full st cue' + GB.once('cue-x-' + i.b), onclick: (e) => runExport(i.waitExport, e.currentTarget, i.b) }, '匯出好賣+匯單檔');
     } else if (i.packed === i.n && i.withNo < i.n) {
       st = 'st-hm'; ic = 'down'; title = '拿' + name + '的寄件編號';
@@ -1017,7 +1052,7 @@
         o.shipNo ? h('span', { class: 'pill b mono' }, '寄件編號 ' + o.shipNo) : null,
         o.labeledAt ? h('span', { class: 'pill st st-label' }, '貼好') : null].filter(Boolean),
       actions: o.shipStatus === '未匯入' || o.shipStatus === '缺貨'
-        ? [phoneBad(o) ? fixPhone(o) : null, storeBad(o) || (noCheck(o) && !SC.busy) ? ['門市沒問題', 'sm', () => okStore(o)] : null,
+        ? [phoneBad(o) ? fixPhone(o) : null, held(o) === TEL_WAIT ? ['問過本人，放行', 'sm', () => okPhone(o)] : null, storeBad(o) || (noCheck(o) && !SC.busy) ? ['門市沒問題', 'sm', () => okStore(o)] : null,
           ['移出這批', 'sm', () => unbatch([o.orderId], (o.name || o.orderId) + ' 移出第 ' + b + ' 批，回到 ③ 分批', b)]].filter(Boolean) : [],
     })));
     const allIds = live.map((o) => o.orderId);
@@ -1078,7 +1113,7 @@
     const bad = all.filter((o) => held(o));
     const badText = bad.slice(0, 5).map((o) => seqLabel(o) + ' ' + (o.name || '') + '（' + held(o) + '）').join('、') + (bad.length > 5 ? '…' : '');
     if (!rows.length) { toast('還不能匯出：' + badText, true); return; }
-    if (!(await GB.ask('匯出第 ' + batch + ' 批 ' + rows.length + ' 筆的好賣+匯單檔？\n匯出後消費者就不能再改門市。' + (bad.length ? '\n\n⚠ 另外 ' + bad.length + ' 筆先不匯出：' + badText : ''), '匯出'))) return;
+    if (!(await GB.ask('匯出第 ' + batch + ' 批 ' + rows.length + ' 筆的好賣+匯單檔？\n匯出後消費者就不能再改門市和手機。' + (bad.length ? '\n\n⚠ 另外 ' + bad.length + ' 筆先不匯出：' + badText : ''), '匯出'))) return;
     btn.disabled = true;
     try {
       const X = await loadXlsx();
@@ -1767,7 +1802,7 @@
       o.expected !== '' && o.expected !== undefined ? ['應匯', money(o.expected)] : null,
       ['後五碼', o.payLast5 || '沒填'], o.haomaiNo ? ['好賣+訂單編號', o.haomaiNo] : null, o.hmStore ? ['好賣+取件門市', o.hmStore] : null, o.payAmount !== '' ? ['他填匯款', money(o.payAmount) + (String(o.amountCheck).indexOf('不符') === 0 ? '　' + o.amountCheck : '')] : null,
       o.payRaw ? ['原文', o.payRaw] : null, o.payTime ? ['匯款時間', o.payTime] : null,
-      ['姓名', o.name], ['電話', o.phone], o.social ? ['脆／LINE', o.social + (o.notify ? '（' + o.notify + ' 通知）' : '')] : null,
+      ['姓名', o.name], ['電話', (o.phone || '沒填') + (GB.phoneOk(o) ? (/｜團主$/.test(o.phoneCheck) ? '　✓ 團主放行' : '　✓ 本人核對過 ' + GB.phoneOk(o).slice(5, 16)) : telWait(o) && !closed(o) ? '　⚠ 還沒核對，不能出貨' : '')], o.social ? ['脆／LINE', o.social + (o.notify ? '（' + o.notify + ' 通知）' : '')] : null,
       ['取貨門市', (storeLabel(o) || '還沒填') + ({ ok: '　✓ 對過了', manual: '　✓ 你按過沒問題', bad: '　⚠ 店號和店名對不起來' }[GB.storeCheck(o).state] || '')],
       GB.storeCheck(o).state === 'ok' && GB.storeCheck(o).official ? ['門市地址', GB.storeCheck(o).official.addr] : null, o.batch ? ['出貨批次', seqLabel(o) + (o.packedAt ? '・包好了' : '') + (o.labeledAt ? '・貼好了' : '')] : null, o.store ? ['表單上寫的門市', o.store] : null, o.buyerNote ? ['他的備註', o.buyerNote] : null,
       ['表單 Email', o.origin === '補單' ? '（後台補單，沒有填表單）' : o.rawEmail], [o.origin === '補單' ? '補單時間' : '下單時間', o.formTime], ['編號', o.orderId]].filter(Boolean);

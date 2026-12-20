@@ -3,7 +3,7 @@
   'use strict';
   if (window.APP_CONFIG && window.APP_CONFIG.API_URL) return;
 
-  const KEY = 'gb_mock_v20';
+  const KEY = 'gb_mock_v23';
   const STAFF = [{ email: 'sys@demo.tw', name: '小系', role: '系統管理者' }, { email: 'admin@demo.tw', name: '小主', role: '團主' }, { email: 'helper@demo.tw', name: '小幫', role: '出貨幫手' }];
   const ADMINS = ['sys@demo.tw', 'admin@demo.tw']; // 系統管理者和團主權限一樣
   const HELPERS = ['helper@demo.tw']; // 出貨幫手：只能用出貨幫手頁
@@ -11,7 +11,7 @@
   const FIELDS = ['orderId', 'product', 'productName', 'sourceRow', 'formTime', 'rawEmail', 'email', 'name', 'phone', 'variant', 'qty', 'amount',
     'payLast5', 'payAmount', 'payTime', 'expected', 'payRaw', 'social', 'notify', 'store', 'buyerNote', 'payStatus', 'shipStatus', 'noteCustomer', 'noteInternal',
     'amountCheck', 'changed', 'sourceMissing', 'importedAt', 'updatedAt', 'updatedBy', 'version', 'haomaiNo', 'haomaiAt',
-    'storeCode', 'storeName', 'storeAt', 'exportedAt', 'hmStore', 'shipNo', 'batch', 'seq', 'packedAt', 'labeledAt', 'storeCheck', 'origin', 'edited'];
+    'storeCode', 'storeName', 'storeAt', 'exportedAt', 'hmStore', 'shipNo', 'batch', 'seq', 'packedAt', 'labeledAt', 'storeCheck', 'origin', 'edited', 'phoneCheck'];
   const LABELS = {
     payStatus: '對帳狀態', shipStatus: '好賣+出貨狀態', batch: '出貨批次', seq: '批次序號', packedAt: '包好時間', labeledAt: '貼單時間', storeCheck: '門市檢查', haomaiNo: '好賣+訂單編號', storeCode: '全家店號', storeName: '全家店名', shipNo: '寄件編號', hmStore: '好賣+取件門市', noteCustomer: '給消費者備註', noteInternal: '內部備註', email: '查詢Email', changed: '內容已變動',
   };
@@ -145,10 +145,12 @@
       r[F.payStatus] = '下單成功';
       if (i % 3) fillStore(r, i);
     });
-    // 電話填錯：A-0027 少一碼（排不進批次）、示範消費者的 C-0012 少一碼（他自己可以改）、E-0003 填市話
+    // 電話填錯：A-0027 少一碼（排不進批次）、E-0003 填市話
     set('A-0027', { phone: '091234567' });
-    set('C-0012', { phone: '095764132' });
     set('E-0003', { phone: '0223456789' });
+    // 手機核對：大部分的人核對過了。還沒核對的：示範消費者、A1 裡一筆（不能匯出）、等分批的 A-0028、E-0002
+    const wait = ['A-0004', 'A-0028', 'E-0002'];
+    rows.forEach((r) => { if (r[F.phone] !== demo.phone && !wait.includes(r[F.orderId]) && !GB.phoneBad(r[F.phone])) r[F.phoneCheck] = r[F.phone] + '｜' + now(); });
     // 改過單、補單各一筆，更動紀錄裡看得到
     const ed = rows.find((r) => r[F.orderId] === 'A-0025');
     const was = { name: ed[F.name], qty: 1, amount: 450, expected: 434 };
@@ -168,6 +170,14 @@
       msgs: [
         ['2026-12-14 21:03:00', 'B-0006', '消費者', '消費者（demo.buyer@gmail.com）', '請問飄帶可以換成藍色嗎？'],
         ['2026-12-15 09:12:00', 'B-0006', '團主', 'admin@demo.tw', '可以喔，已經幫你改成藍色了！'],
+        // 來回很多則、字很多的對話（示範資料）：看訂單名稱有沒有固定在最上面
+        ['2026-12-16 20:11:00', 'A-0020', '消費者', '消費者（demo.buyer@gmail.com）', '您好，想確認我的匯款有沒有收到'],
+        ['2026-12-16 21:02:00', 'A-0020', '團主', 'admin@demo.tw', '您好，這兩天匯款的人比較多，我們照順序對帳，會再花一點時間'],
+        ['2026-12-17 08:40:00', 'A-0020', '消費者', '消費者（demo.buyer@gmail.com）', '好的謝謝。另外我當時好像是用家人的帳戶轉的，末五碼會不會對不上？'],
+        ['2026-12-17 09:15:00', 'A-0020', '團主', 'admin@demo.tw', '有可能喔！麻煩您補充：\n\n1. 轉出帳戶的末五碼\n2. 轉帳的日期和大概時間\n3. 實際轉出的金額（含包材、扣掉賣場折抵後應該是 434）\n\n有轉帳完成的截圖也可以附上來，會更快找到'],
+        ['2026-12-17 12:30:00', 'A-0020', '消費者', '消費者（demo.buyer@gmail.com）', '末五碼是 24680，12 月 10 日晚上九點多轉的，金額 434'],
+        ['2026-12-17 12:31:00', 'A-0020', '消費者', '消費者（demo.buyer@gmail.com）', '截圖我要回家翻一下手機，晚點補'],
+        ['2026-12-17 21:48:00', 'A-0020', '團主', 'admin@demo.tw', '好的，先不用重新匯款，我們查清楚再跟您說。查到後這裡會更新，您也不用一直重新整理'],
         ['2026-12-15 10:20:00', 'A-0007', '消費者', '消費者（電話 0912-***-007）', '我匯款時末五碼好像填錯了，應該是 55123'],
         ['2026-12-15 11:45:00', 'C-0003', '消費者', '消費者（電話 0912-***-003）', '收件人想改成我媽媽，可以嗎？'],
         ['2026-12-14 12:30:00', 'A-0012', '消費者', '消費者（電話 0912-***-012）', '我補匯款了，附上轉帳截圖', 'demo-transfer'],
@@ -193,7 +203,7 @@
       storeCode: String(r[F.storeCode] || ''), storeName: String(r[F.storeName] || ''),
       storeHint: r[F.storeCode] ? null : (() => { const x = storeHint(r[F.store]); return x.code || x.name ? x : null; })(),
       storeBad: storeState(r).state === 'bad' && !storeLocked(r) ? { official: storeState(r).official, byName: storeState(r).byName } : null,
-      storeLocked: !!storeLocked(r), phoneBad: phoneAsk(r), hmStore: String(r[F.hmStore] || ''), shipNo: String(r[F.shipNo] || ''), packing: !!String(r[F.batch] || ''),
+      storeLocked: !!storeLocked(r), phoneBad: phoneAsk(r), phoneOk: !!phoneChecked(r), hmStore: String(r[F.hmStore] || ''), shipNo: String(r[F.shipNo] || ''), packing: !!String(r[F.batch] || ''),
       noteCustomer: r[F.noteCustomer], haomaiNo: r[F.haomaiNo] || '', name: maskName(r[F.name]), phone: maskPhone(r[F.phone]), updatedAt: r[F.updatedAt],
       msgs: (db.msgs || []).filter((m) => m[1] === r[F.orderId] && (m[2] === '消費者' || m[2] === '團主')).map((m) => Object.assign({ t: m[0], me: m[2] === '消費者', x: m[4] }, m[5] ? { img: m[5] } : {})),
     };
@@ -358,7 +368,7 @@
     if (n.length < 2 || n.length > 20) return [err('BAD_REQUEST', '請填全家的店名，例如「六張黎店」')];
     return [null, c, n];
   }
-  // ---------- 門市檢查（和 Code.gs 一樣的規則；試用版只認得這幾間）----------
+  // ---------- 門市檢查（和 Code.gs 一樣的規則）。試用版連不到全家地圖，只認得這幾間；其他間一律當作對的，正式版才會真的查----------
   const STORE_MAP = [['022130', '六張黎店', '台北市信義區和平東路三段387號'], ['022131', '樹林新柑園店', '新北市樹林區柑園街一段302號1樓'], ['022132', '八德新市店', '桃園市八德區興豐路485號'],
     ['019399', '台北１０１店', '台北市信義區市府路45號B1'], ['018527', '台大醫院店', '台北市中正區中山南路7號B1樓'], ['026048', '竹崎中山店', '嘉義縣竹崎鄉中山路282號']]
     .map(([code, name, addr]) => ({ code, name, addr }));
@@ -375,6 +385,7 @@
     let like = hits.length ? hits : STORE_MAP.filter((s) => nearName(storeKey(s.name), key));
     if (like.length > 1) like = like.filter((s) => nearCode(s.code, code));
     if (like.length === 1) c.byName = like[0];
+    if (!off && !(c.byName && nearName(storeKey(c.byName.name), key))) return Object.assign(c, { state: 'ok', byName: null, official: { code, name, addr: '試用版不查地址，正式版會顯示這間的地址' } });
     return c;
   }
   function nearCode(a, b) {
@@ -430,28 +441,59 @@
     if (state === 'bad') return '店號和店名對不起來，要先改好門市';
     if (!state) return '門市還沒檢查完';
     if (GB.phoneBad(r[F.phone])) return '電話' + GB.phoneBad(r[F.phone]) + '，好賣+只收 09 開頭的 10 碼手機';
+    if (!phoneChecked(r)) return '手機還沒核對，請他到查詢頁再打一次手機';
     if (!String(r[F.name]).trim()) return '沒有姓名';
     return '';
   }
   // ---------- 消費者更正電話、好賣+退件 ----------
   const phoneAsk = (r) => (storeLocked(r) ? '' : GB.phoneBad(r[F.phone]));
+  const phoneChecked = (r) => GB.phoneOk({ phone: r[F.phone], phoneCheck: r[F.phoneCheck] });
+  const phoneKeep = (r) => (storeLocked(r) ? '團主已經交給好賣+寄送，要改手機請留言給團主' : r[F.batch] ? '團主已經開始包貨，要改手機請留言給團主' : '');
+  const PHONE_TAKEN = '這支手機有用別的 Email 下過單，為了保護資料不能直接改，請在「訂單問題聯絡」留言給團主';
+  const phoneTaken = (db, phone, isMine) => db.rows.some((x) => GB.normPhone(x[F.phone]) === phone && !isMine(x));
+  // 本人再打一次手機，和訂單比對（規則同 Code.gs 的 apiCheckPhone_）。email 空白＝用電話＋末五碼查的人
+  function checkPhone(db, req, email) {
+    const phone = GB.normPhone(req.phone);
+    if (GB.phoneBad(phone)) return err('BAD_REQUEST', '手機要 09 開頭、剛好 10 個數字');
+    const isMine = (r) => (email ? normEmail(r[F.email]) === normEmail(email) : GB.normPhone(r[F.phone]) === phone);
+    if (email) {
+      const r = db.rows.find((x) => x[F.orderId] === req.orderId);
+      if (!r || !isMine(r)) return err('FORBIDDEN', '這筆不是你的訂單');
+      if (storeLocked(r)) return err('STATE', '這筆已經不用核對手機了，請重新整理');
+      const was = GB.normPhone(r[F.phone]);
+      if (was !== phone) {
+        const diff = was.length === phone.length ? Array.from(phone).map((c, i) => (c === was[i] ? -1 : i)).filter((i) => i >= 0) : [];
+        return { ok: true, same: false, diff, why: phoneKeep(r) || (phoneTaken(db, phone, isMine) ? PHONE_TAKEN : '') };
+      }
+    }
+    const who = email ? '消費者（' + email + '）' : '消費者（電話 ' + maskPhone(phone) + '）';
+    const hits = db.rows.filter((x) => isMine(x) && GB.normPhone(x[F.phone]) === phone && !storeLocked(x) && !phoneChecked(x));
+    hits.forEach((x) => {
+      db.log.push([now(), who, '消費者核對手機', x[F.orderId], LABELS.phone, '', email ? '本人再打一次，和訂單一樣' : '用這支手機查詢，和訂單一樣']);
+      x[F.phoneCheck] = phone + '｜' + now();
+    });
+    save(db);
+    return { ok: true, same: true, count: hits.length, orders: hits.map((x) => publicOrder(x, db)) };
+  }
   function setPhone(db, req, email) {
     const isMine = (r) => normEmail(r[F.email]) === normEmail(email);
     const r = db.rows.find((x) => x[F.orderId] === req.orderId);
     const phone = GB.normPhone(req.phone);
     if (GB.phoneBad(phone)) return err('BAD_REQUEST', '手機要 09 開頭、剛好 10 個數字');
     if (!r || !isMine(r)) return err('FORBIDDEN', '這筆不是你的訂單');
-    if (!phoneAsk(r)) return err('STATE', '這筆的電話現在不能在這裡改，要換電話請在「訂單問題聯絡」留言給團主');
-    if (db.rows.some((x) => GB.normPhone(x[F.phone]) === phone && !isMine(x))) return err('STATE', '這支手機有用別的 Email 下過單，為了保護資料不能直接改，請在「訂單問題聯絡」留言給團主');
+    const canFix = (x) => !!phoneAsk(x) || (req.confirmed === true && !phoneKeep(x));
+    if (!canFix(r)) return err('STATE', (req.confirmed === true && phoneKeep(r)) || '這筆的電話現在不能在這裡改，要換電話請在「訂單問題聯絡」留言給團主');
+    if (phoneTaken(db, phone, isMine)) return err('STATE', PHONE_TAKEN);
     const wrong = GB.normPhone(r[F.phone]);
     const who = '消費者（' + email + '）';
-    const targets = db.rows.filter((x) => x === r || (isMine(x) && GB.normPhone(x[F.phone]) === wrong && phoneAsk(x)));
+    const targets = db.rows.filter((x) => x === r || (isMine(x) && GB.normPhone(x[F.phone]) === wrong && canFix(x)));
     targets.forEach((x) => {
       const base = JSON.parse(x[F.edited] || '{}');
       if (!('phone' in base)) base.phone = String(x[F.phone]);
       x[F.edited] = JSON.stringify(base);
       db.log.push([now(), who, '消費者更正電話', x[F.orderId], LABELS.phone, String(x[F.phone]), phone]);
       x[F.phone] = phone;
+      x[F.phoneCheck] = phone + '｜' + now();
       bump(x, who);
     });
     save(db);
@@ -579,6 +621,12 @@
       if (!mine.some((r) => String(r[F.payLast5]).split('/').includes(l))) return err('NOT_FOUND', '電話或末五碼對不上');
       return getImg(db, req.id, (id) => mine.some((r) => r[F.orderId] === id));
     }
+    if (req.action === 'checkPhone' && !req.token) {
+      const db = load();
+      const mine = db.rows.filter((r) => GB.normPhone(r[F.phone]) === GB.normPhone(req.phone));
+      if (!mine.some((r) => String(r[F.payLast5]).split('/').includes(String(req.last5 || '')))) return err('NOT_FOUND', '電話或末五碼對不上');
+      return checkPhone(db, req, '');
+    }
     if (req.action === 'checkStore') return checkStore(req);
     if (req.action === 'setStore' && !req.token) {
       const p = String(req.phone || '').replace(/\D/g, '');
@@ -605,6 +653,7 @@
       return getImg(db, req.id, (id) => isAdmin || db.rows.some((r) => r[F.orderId] === id && normEmail(r[F.email]) === normEmail(email)));
     }
     if (req.action === 'setPhone') return setPhone(db, req, email);
+    if (req.action === 'checkPhone') return checkPhone(db, req, email);
     if (req.action === 'myOrders') {
       const ne = normEmail(email);
       const mineRows = db.rows.filter((r) => normEmail(r[F.email]) === ne);
@@ -740,9 +789,13 @@
         if ('shipStatus' in c.fields && c.fields.shipStatus !== '未匯入' && payAfter !== '下單成功' && c.fields.shipStatus !== r[F.shipStatus]) {
           results.push({ orderId: c.orderId, ok: false, reason: 'NOT_PAID' }); return;
         }
+        if (['已匯入好賣+', '已出貨'].includes(c.fields.shipStatus) && !phoneChecked(r) && (r[F.shipStatus] === '未匯入' || (r[F.shipStatus] === '缺貨' && !r[F.exportedAt]))) {
+          results.push({ orderId: c.orderId, ok: false, reason: 'PHONE_WAIT' }); return;
+        }
         let any = false;
         Object.keys(c.fields).forEach((k) => {
-          const v = k === 'storeCheck' && c.fields[k] ? ['✓人工', r[F.storeCode], r[F.storeName]].join('｜') : String(c.fields[k]).trim();
+          const v = k === 'storeCheck' && c.fields[k] ? ['✓人工', r[F.storeCode], r[F.storeName]].join('｜')
+            : k === 'phoneCheck' && c.fields[k] ? (phoneChecked(r) ? r[F.phoneCheck] : GB.normPhone(r[F.phone]) + '｜' + now() + '｜團主') : String(c.fields[k]).trim();
           if (String(r[F[k]]) !== v) { db.log.push([now(), email, '後台修改', c.orderId, LABELS[k] || k, String(r[F[k]]), v]); r[F[k]] = v; any = true; }
         });
         if (any) { r[F.version]++; r[F.updatedAt] = now(); r[F.updatedBy] = email; changed.push(r); }

@@ -89,6 +89,11 @@
     if (d.startsWith('886') && d.length === 12) d = '0' + d.slice(3);
     return d.length === 9 && d[0] === '9' ? '0' + d : d;
   }
+  /** 「手機核對」欄（格式見 Code.gs 的 phoneOk_）：回傳核對時間；沒核對過、或之後電話改過＝空字串 */
+  function phoneOk(o) {
+    const p = String(o.phoneCheck || '').split('｜');
+    return p[0] && p[0] === normPhone(o.phone) ? p[1] || '已核對' : '';
+  }
   function phoneBad(v) {
     const p = normPhone(v);
     if (/^09\d{8}$/.test(p)) return '';
@@ -490,5 +495,5 @@
       h('button', { onclick: () => { GB.resetDemo(); } }, '重設')));
   }
 
-  window.GB = { CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, normPhone, phoneBad, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, handleInAppBrowser, renderSignIn, getToken, signOut, api, mockBanner, decodeJwt };
+  window.GB = { CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, normPhone, phoneBad, phoneOk, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, handleInAppBrowser, renderSignIn, getToken, signOut, api, mockBanner, decodeJwt };
 })();

@@ -219,6 +219,9 @@ test('補單填了門市：可以照一般流程分批；公式文字原樣存',
   assert.strictEqual(byId(id)[F.buyerNote], '=1+1');
   assert.match(call(SYS, 'makeBatch', { product: 'A', orderIds: [id] }).message, /門市還沒檢查完/);
   call(SYS, 'checkStores');
+  // 補單的手機一樣要核對：本人用 Gmail 登入再打一次
+  assert.match(call(SYS, 'makeBatch', { product: 'A', orderIds: [id] }).message, /手機還沒核對/);
+  assert.ok(call('suborder@gmail.com', 'checkPhone', { orderId: id, phone: GOOD.phone }).same);
   const b = call(SYS, 'makeBatch', { product: 'A', orderIds: [id] });
   assert.ok(b.ok && b.rows.length === 1, JSON.stringify(b));
   assert.ok(call('suborder@gmail.com', 'myOrders').orders.some((o) => o.orderId === id), '客人登入 Gmail 查得到');

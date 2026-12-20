@@ -99,9 +99,10 @@ var ORDER_FIELDS = [
   ['storeCheck', '門市檢查'],     // 店號和店名有沒有對上全家門市地圖（格式見 storeCheckOf_）；改了門市就自動失效、重新檢查
   ['origin', '訂單來源'],         // 空白＝表單；「補單」＝後台手動補的（沒有來源列號，同步不會碰）
   ['edited', '人工修改'],         // 後台改過的欄位，和表單上原本的值（JSON）。同步時靠它保留人工改的內容
+  ['phoneCheck', '手機核對'],     // 本人再打一次、和訂單一樣（格式見 phoneOk_）；電話之後有改就自動失效、重新核對
 ];
 var ADDED_FIELDS = { haomaiNo: 1, haomaiAt: 1, storeCode: 1, storeName: 1, storeAt: 1, exportedAt: 1, hmStore: 1, shipNo: 1,
-  batch: 1, seq: 1, packedAt: 1, labeledAt: 1, storeCheck: 1, origin: 1, edited: 1 };
+  batch: 1, seq: 1, packedAt: 1, labeledAt: 1, storeCheck: 1, origin: 1, edited: 1, phoneCheck: 1 };
 var BATCH_MAX = 50; // 一批最多幾筆（好賣+一次取得寄件編號、出貨幫手一次包得完）
 // 好賣+匯單：商品金額＋運費＝消費者取貨時付的錢（設定可改）
 var HM_ITEM_DEFAULT = 21;
@@ -149,7 +150,7 @@ var OPTIONAL_MAP = { payTime: 1, social: 1, notify: 1, store: 1, buyerNote: 1 };
 // 後台可以修改的欄位
 var EDITABLE = {
   payStatus: 1, shipStatus: 1, noteCustomer: 1, noteInternal: 1, email: 1, changed: 1, haomaiNo: 1,
-  storeCode: 1, storeName: 1, shipNo: 1, storeCheck: 1,
+  storeCode: 1, storeName: 1, shipNo: 1, storeCheck: 1, phoneCheck: 1,
 };
 
 // 「改單」可以改的欄位（訂單內容）。一定要寫原因，每個欄位的舊值、新值都記在「修改紀錄」
@@ -196,6 +197,7 @@ function route_(req) {
   if (action === 'lookup') return apiLookup_(req.phone, req.last5); // 沒有 Gmail 的消費者
   if (action === 'setStore' && !req.token) return apiSetStore_({ phone: req.phone, last5: req.last5 }, req);
   if (action === 'checkStore' && !req.token) return apiCheckStore_({ phone: req.phone, last5: req.last5 }, req);
+  if (action === 'checkPhone' && !req.token) return apiCheckPhone_({ phone: req.phone, last5: req.last5 }, req);
   if (action === 'ask' && !req.token) return apiAsk_({ phone: req.phone, last5: req.last5 }, req.orderId, req.text, req.image);
   if (action === 'getImage' && !req.token) return apiGetImage_({ phone: req.phone, last5: req.last5 }, req.id);
   var email = verifyIdToken_(req.token);
@@ -204,6 +206,7 @@ function route_(req) {
   if (action === 'setStore') return apiSetStore_({ email: email }, req);
   if (action === 'checkStore') return apiCheckStore_({ email: email }, req);
   if (action === 'setPhone') return apiSetPhone_(email, req);
+  if (action === 'checkPhone') return apiCheckPhone_({ email: email }, req);
   if (action === 'ask') return apiAsk_({ email: email }, req.orderId, req.text, req.image);
   if (action === 'getImage') return apiGetImage_(isAdmin_(email) ? null : { email: email }, req.id); // 團主每張都能看，其他人只能看自己訂單的
 
@@ -356,7 +359,7 @@ function apiMyOrders_(email) {
 function myOrdersData_(email) {
   var ne = normEmail_(email);
   var cache = CacheService.getScriptCache();
-  var key = 'q5_' + getDataVersion_() + '_' + keyedHash_(ne).slice(0, 32);
+  var key = 'q6_' + getDataVersion_() + '_' + keyedHash_(ne).slice(0, 32);
   var hit = cache.get(key);
   if (hit) return JSON.parse(hit);
   var t = readOrders_();
@@ -390,7 +393,7 @@ function apiLookup_(phone, last5) {
   if (fails >= 5) throw userErr_('LIMIT', '這支電話試太多次了，請 1 小時後再試，或私訊團主');
   if (gfails >= LOOKUP_FAIL_CAP) throw userErr_('LIMIT', '查詢的人太多，請 10 分鐘後再試，或改用 Gmail 登入');
 
-  var key = 'p5_' + getDataVersion_() + '_' + keyedHash_(p).slice(0, 32);
+  var key = 'p6_' + getDataVersion_() + '_' + keyedHash_(p).slice(0, 32);
   var hit = cache.get(key);
   var orders;
   if (hit) {
@@ -517,7 +520,9 @@ function apiSetStore_(who, req) {
 }
 
 /**
- * 消費者更正電話：只有電話格式不對（少一碼、填市話…）才能自己改，格式對的要換請留言給團主。
+ * 消費者更正電話。兩種情況可以自己改，其他要換請留言給團主：
+ *   1. 電話格式不對（少一碼、填市話…）
+ *   2. 核對手機時發現和下單時填的不一樣，本人確認剛打的才對（req.confirmed），而且還沒開始包貨
  * 只給 Gmail 登入的人用：電話不對的訂單，本來就沒辦法用「電話＋末五碼」查到。
  * 同一個人填錯成一樣的其他訂單一起改；和後台改單一樣記住表單原本的值，同步時不會被蓋回去。
  */
@@ -537,18 +542,17 @@ function apiSetPhone_(email, req) {
     if (i === undefined) throw userErr_('NOT_FOUND', '找不到這筆訂單');
     var isMine = function (r) { return normEmail_(r[F.email]) === ne; };
     if (!isMine(t.rows[i])) throw userErr_('FORBIDDEN', '這筆不是你的訂單');
-    if (!phoneAskText_(t.rows[i])) throw userErr_('STATE', '這筆的電話現在不能在這裡改，要換電話請在「訂單問題聯絡」留言給團主');
+    var canFix = function (r) { return !!phoneAskText_(r) || (req.confirmed === true && !phoneKeepText_(r)); };
+    if (!canFix(t.rows[i])) throw userErr_('STATE', (req.confirmed === true && phoneKeepText_(t.rows[i])) || '這筆的電話現在不能在這裡改，要換電話請在「訂單問題聯絡」留言給團主');
     // 別人（其他 Email）已經在用的號碼不能直接改過去：改了就能用那支電話查到別人的訂單
-    if (t.rows.some(function (r) { return r[F.orderId] && normPhone_(r[F.phone]) === phone && !isMine(r); })) {
-      throw userErr_('STATE', '這支手機有用別的 Email 下過單，為了保護資料不能直接改，請在「訂單問題聯絡」留言給團主');
-    }
+    if (phoneTaken_(t, phone, isMine)) throw userErr_('STATE', PHONE_TAKEN_TEXT);
     var wrong = normPhone_(t.rows[i][F.phone]);
     var now = nowStr_();
     var label = '消費者（' + ne + '）';
     var touched = {};
     var logs = [];
     t.rows.forEach(function (r, k) {
-      if (k !== i && !(r[F.orderId] && isMine(r) && normPhone_(r[F.phone]) === wrong && phoneAskText_(r))) return;
+      if (k !== i && !(r[F.orderId] && isMine(r) && normPhone_(r[F.phone]) === wrong && canFix(r))) return;
       var old = String(r[F.phone]);
       if (r[F.sourceRow] !== '') {
         var base = editedOf_(r);
@@ -557,6 +561,7 @@ function apiSetPhone_(email, req) {
         r[F.edited] = Object.keys(base).length ? JSON.stringify(base) : '';
       }
       r[F.phone] = phone;
+      r[F.phoneCheck] = phoneMark_(phone, now); // 剛剛本人打的，不用再核對一次
       bumpRow_(r, now, label);
       touched[k] = 1;
       logs.push([now, label, '消費者更正電話', r[F.orderId], FIELD_LABEL.phone, old, phone]);
@@ -565,6 +570,82 @@ function apiSetPhone_(email, req) {
     bumpDataVersion_();
     return { ok: true, orders: attachMsgs_(Object.keys(touched).map(function (k) { return publicOrder_(t.rows[Number(k)]); })), count: logs.length };
   });
+}
+
+/**
+ * 本人核對手機：不給他看下單時填的號碼，請他自己再打一次，系統比對。
+ * 一樣 → 記在「手機核對」欄（同一個人、填同一支手機的其他訂單一起算）。
+ * 不一樣 → 什麼都不改，只回傳第幾碼不同（不回傳下單時填的號碼），以及能不能自己改（why 空字串＝可以）。
+ * 用「電話＋末五碼」查詢的人，查得到就代表他打的和訂單一樣，網頁會直接記下來，不用再打一次。
+ */
+function apiCheckPhone_(who, req) {
+  var byPhone = who.email === undefined;
+  var phone = normPhone_(byPhone ? who.phone : req.phone);
+  if (phoneBadText_(phone)) throw userErr_('BAD_REQUEST', '手機要 09 開頭、剛好 10 個數字');
+  if (byPhone) {
+    apiLookup_(who.phone, who.last5); // 電話＋末五碼要對，錯了一樣算失敗次數
+  } else {
+    var cache = CacheService.getScriptCache();
+    var rk = 'phc_' + keyedHash_(normEmail_(who.email)).slice(0, 24);
+    var tries = Number(cache.get(rk) || 0);
+    if (tries >= 10) throw userErr_('LIMIT', '核對太多次了，請 1 小時後再試，或在「訂單問題聯絡」留言給團主');
+    cache.put(rk, String(tries + 1), 3600);
+  }
+  return withLock_(function () {
+    var t = readOrders_();
+    var isMine = function (r) {
+      return byPhone ? normPhone_(r[F.phone]) === phone : normEmail_(r[F.email]) === normEmail_(who.email);
+    };
+    if (!byPhone) {
+      var i = t.byId[String(req.orderId || '')];
+      if (i === undefined) throw userErr_('NOT_FOUND', '找不到這筆訂單');
+      var row = t.rows[i];
+      if (!isMine(row)) throw userErr_('FORBIDDEN', '這筆不是你的訂單');
+      if (storeLocked_(row)) throw userErr_('STATE', '這筆已經不用核對手機了，請重新整理');
+      var was = normPhone_(row[F.phone]);
+      if (was !== phone) {
+        var diff = [];
+        if (was.length === phone.length) for (var d = 0; d < phone.length; d++) if (was[d] !== phone[d]) diff.push(d);
+        return { ok: true, same: false, diff: diff, why: phoneKeepText_(row) || (phoneTaken_(t, phone, isMine) ? PHONE_TAKEN_TEXT : '') };
+      }
+    }
+    var now = nowStr_();
+    var label = byPhone ? '消費者（電話 ' + maskPhone_(phone) + '）' : '消費者（' + normEmail_(who.email) + '）';
+    var hits = [];
+    t.rows.forEach(function (r, k) {
+      if (r[F.orderId] && isMine(r) && normPhone_(r[F.phone]) === phone && !storeLocked_(r) && !phoneOk_(r)) hits.push(k);
+    });
+    if (hits.length) {
+      appendLog_(hits.map(function (k) { return [now, label, '消費者核對手機', t.rows[k][F.orderId], FIELD_LABEL.phone, '', byPhone ? '用這支手機查詢，和訂單一樣' : '本人再打一次，和訂單一樣']; }));
+      // 只寫「手機核對」這一格，不動版本：團主正在改同一筆時不會被打斷
+      hits.forEach(function (k) {
+        t.rows[k][F.phoneCheck] = phoneMark_(phone, now);
+        t.sh.getRange(k + 2, F.phoneCheck + 1, 1, 1).setValues([[safeCell_(t.rows[k][F.phoneCheck])]]);
+      });
+      bumpDataVersion_();
+    }
+    return { ok: true, same: true, count: hits.length, orders: attachMsgs_(hits.map(function (k) { return publicOrder_(t.rows[k]); })) };
+  });
+}
+
+var PHONE_WAIT_TEXT = '手機還沒核對，請他到查詢頁再打一次手機';
+/** 「手機核對」欄：「手機｜時間」，團主放行的是「手機｜時間｜團主」。記著核對時的號碼，電話之後有改就不算數 */
+function phoneMark_(phone, now) { return phone + '｜' + now; }
+function phoneOk_(r) {
+  var p = String(r[F.phoneCheck] || '').split('｜')[0];
+  return !!p && p === normPhone_(r[F.phone]);
+}
+
+/** 核對後發現電話不對，為什麼不能自己改（空字串＝可以改）。開始包貨後，包裹上已經寫了手機末 3 碼，要團主一起改 */
+function phoneKeepText_(r) {
+  if (storeLocked_(r)) return '團主已經交給好賣+寄送，要改手機請留言給團主';
+  return r[F.batch] ? '團主已經開始包貨，要改手機請留言給團主' : '';
+}
+
+// 別人（其他 Email）已經在用的號碼不能直接改過去：改了就能用那支電話查到別人的訂單
+var PHONE_TAKEN_TEXT = '這支手機有用別的 Email 下過單，為了保護資料不能直接改，請在「訂單問題聯絡」留言給團主';
+function phoneTaken_(t, phone, isMine) {
+  return t.rows.some(function (r) { return r[F.orderId] && normPhone_(r[F.phone]) === phone && !isMine(r); });
 }
 
 /** 要請消費者更正電話的原因（空字串＝不用）：電話格式不對，而且還沒交給好賣+、沒有取消 */
@@ -1060,6 +1141,7 @@ function publicOrder_(r) {
     storeLocked: !!storeLocked_(r),
     storeBad: sc.state === 'bad' && !storeLocked_(r) ? { official: sc.official, byName: sc.byName } : null, // 店號和店名對不起來，請他改
     phoneBad: phoneAskText_(r), // 電話哪裡不對（例：少 1 碼），請他更正；空字串＝沒問題
+    phoneOk: phoneOk_(r), // 本人核對過手機了
     hmStore: String(r[F.hmStore] || ''), // 好賣+上的取件門市（匯入好賣+訂單檔後才有）
     shipNo: String(r[F.shipNo] || ''),
     packing: !!String(r[F.batch] || ''), // 排進出貨批次＝包貨理貨中（不給消費者看批次和序號）
@@ -1153,10 +1235,17 @@ function apiUpdate_(user, changes) {
         results.push({ orderId: c.orderId, ok: false, reason: 'NOT_PAID' });
         return;
       }
+      // 手機沒核對就不能出貨：在詳細資料直接改出貨狀態也一樣擋（已經交給好賣+過的不擋，例：缺貨後到貨）
+      if ((c.fields.shipStatus === '已匯入好賣+' || c.fields.shipStatus === '已出貨') && !phoneOk_(row) &&
+          (row[F.shipStatus] === '未匯入' || (row[F.shipStatus] === '缺貨' && !String(row[F.exportedAt])))) {
+        results.push({ orderId: c.orderId, ok: false, reason: 'PHONE_WAIT' });
+        return;
+      }
       var any = false;
       Object.keys(c.fields).forEach(function (k) {
         var nv = c.fields[k];
         if (k === 'storeCheck' && nv) nv = ['✓人工', row[F.storeCode], row[F.storeName]].join('｜');
+        if (k === 'phoneCheck' && nv) nv = phoneOk_(row) ? String(row[F[k]]) : phoneMark_(normPhone_(row[F.phone]), now) + '｜團主';
         var old = String(row[F[k]]);
         if (old !== nv) {
           row[F[k]] = nv;
@@ -1235,6 +1324,9 @@ function sanitizeField_(k, v) {
       return v === '' ? '' : cleanStoreName_(v);
     case 'storeCheck': // 只能由團主按「沒問題」，或清掉重新檢查
       if (v !== '' && v !== '人工') throw userErr_('BAD_REQUEST', '門市檢查只能按「沒問題」');
+      return v;
+    case 'phoneCheck': // 只能由團主按「放行」，或按復原清掉
+      if (v !== '' && v !== '人工') throw userErr_('BAD_REQUEST', '手機核對只能按「放行」');
       return v;
     case 'shipNo':
       if (v !== '' && !/^[A-Za-z0-9_-]{4,40}$/.test(v)) throw userErr_('BAD_REQUEST', '寄件編號只能有英文和數字');
@@ -1581,6 +1673,7 @@ function dataProblem_(r) {
   if (!state) return '門市還沒檢查完';
   var bad = phoneBadText_(r[F.phone]);
   if (bad) return '電話' + bad + '，好賣+只收 09 開頭的 10 碼手機';
+  if (!phoneOk_(r)) return PHONE_WAIT_TEXT; // 交給好賣+後就不能改收件手機，所以一定要先核對
   if (!String(r[F.name]).trim()) return '沒有姓名';
   return '';
 }

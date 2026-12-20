@@ -314,7 +314,12 @@ details.more[open] > summary { margin-bottom: 12px; }
 .ctabs button { display: inline-flex; align-items: center; gap: 6px; }
 .ctabs .cnt { font-size: 12px; background: rgba(0,0,0,.08); border-radius: 99px; padding: 0 7px; line-height: 20px; }
 .ctabs button.on .cnt { background: rgba(255,255,255,.2); }
-.co { padding: 0; overflow: hidden; }
+.co { padding: 0; }
+/* 展開後往下看，訂單名稱固定在最上面，才知道在看哪一筆 */
+.co > summary { border-radius: 13px; background: #fff; }
+.co[open] > summary { position: sticky; top: 0; z-index: 4; border-radius: 13px 13px 0 0; box-shadow: 0 2px 0 #E3D9CC; }
+.co[open] > summary .msg-flag { display: none; } /* 展開後下面就有對話，置頂的地方矮一點 */
+.co[open] > summary .sub { -webkit-line-clamp: 1; }
 .co summary { list-style: none; display: flex; align-items: center; gap: 12px; padding: 14px; cursor: pointer; }
 .co summary::-webkit-details-marker { display: none; }
 .co .thumb {
@@ -323,13 +328,13 @@ details.more[open] > summary { margin-bottom: 12px; }
 }
 .co .pn { font-weight: 900; font-size: 17px; line-height: 1.3; }
 .co .sub { font-size: 13px; color: var(--muted); margin-top: 2px; font-family: ui-monospace, Consolas, monospace;
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; } /* 款式很長時收合只顯示 2 行，展開後看完整 */
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; } /* 款式很長時只顯示 2 行，展開後下面有完整的 */
 .co .side { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: none; }
 .co .amt { font-size: 18px; font-weight: 900; white-space: nowrap; }
 .co .chev { flex: none; width: 10px; height: 10px; border-right: 2.5px solid var(--ink); border-bottom: 2.5px solid var(--ink); transform: rotate(45deg); margin: 0 4px 6px 0; transition: transform .15s; }
 .co[open] .chev { transform: rotate(-135deg); margin: 6px 4px 0 0; }
 .co.todo { border-color: var(--o); box-shadow: 3px 3px 0 var(--o); }
-.co-body { border-top: 2px dashed #E3D9CC; padding: 4px 14px 14px; }
+.co-body { padding: 4px 14px 14px; }
 .co .line { display: flex; justify-content: space-between; margin-top: 14px; font-weight: 700; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .chip { border: 2px solid #DCD2C5; border-radius: 99px; padding: 4px 12px; font-size: 14px; color: var(--muted); background: #fff; }
@@ -373,8 +378,14 @@ details.more[open] > summary { margin-bottom: 12px; }
 /* 填取貨門市 */
 .store-form { display: grid; gap: 10px; margin-top: 12px; padding: 14px; border: 2.5px solid var(--ink); border-radius: 14px; background: #fff; }
 .store-form .st-t { font-weight: 900; font-size: 17px; }
-.st-steps { margin: 0; padding-left: 22px; font-size: 15px; font-weight: 700; color: var(--muted); }
-.st-steps li { margin: 2px 0; }
+.st-step { display: flex; align-items: flex-start; gap: 10px; line-height: 1.35; }
+.st-step b { font-size: 18px; font-weight: 900; }
+.st-noauto { margin: 0; font-size: 16px; font-weight: 900; }
+.st-type { margin-top: 4px; padding-top: 12px; border-top: 2px dashed var(--ink); }
+.st-back { display: none; }
+.store-form.back .st-back { display: block; color: var(--ink); font-weight: 800; font-size: 15px; }
+.store-form.back .st-two input { background: #FFF4CC; animation: st-back .5s ease 2; }
+@keyframes st-back { 50% { box-shadow: 0 0 0 5px #FFD966; } }
 .st-hint { display: flex; align-items: center; gap: 8px; background: var(--b-soft); border: 2px dashed var(--ink); border-radius: 12px; padding: 8px 10px; font-size: 15px; }
 .st-hint .btn { min-height: 44px; }
 .st-two { display: grid; grid-template-columns: 1fr 1.3fr; gap: 8px; }
@@ -397,12 +408,17 @@ details.more[open] > summary { margin-bottom: 12px; }
 .st-card .ad { font-size: 15px; font-weight: 700; margin-top: 4px; }
 .oc:has(.sc-info) .acts { flex-wrap: wrap; }
 .sc-info { display: grid; gap: 2px; width: 100%; font-size: 14px; }
-/* 最上面的填門市：不用點進訂單就看得到 */
-.store-top { margin-bottom: 12px; display: grid; gap: 10px; }
-.store-top.urgent { background: var(--o-soft, #FFE7D1); box-shadow: 3px 3px 0 var(--ink); }
-.store-top .st-big { font-size: 20px; font-weight: 900; line-height: 1.3; }
-.store-top .st-list { margin: 0; padding: 0 0 0 1.2em; display: grid; gap: 2px; font-size: 15px; }
-.store-top .store-form.top { margin-top: 0; }
+/* 進來先做兩件事：手機 → 門市（一頁一件，只有主要按鈕有顏色） */
+.gate .track { grid-template-columns: repeat(3, 1fr); margin: 4px 0 18px; }
+.gate .track .st { font-size: 15px; }
+.gate .card h2 { font-size: 24px; margin: 0; }
+.gate .pc { background: #fff; }
+.gate-sub { margin: 2px 0 0; font-size: 16px; font-weight: 700; }
+.gate .store-form { border: 0; padding: 0; margin-top: 16px; }
+.gate .store-form .st-t { display: none; } /* 上面已經有大標題 */
+.gate .st-hint { background: #fff; }
+.gate-for { margin: 14px 0 0; }
+.gate-foot { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin: 18px 0; }
 .hm-prev { overflow: auto; max-height: 50vh; border: 2px solid var(--ink); border-radius: 12px; background: #fff; margin-top: 8px; }
 .hm-prev table { border-collapse: collapse; font-size: 13px; white-space: nowrap; }
 .hm-prev th, .hm-prev td { padding: 6px 8px; border-bottom: 1px solid #E8E0D5; text-align: left; }
@@ -430,9 +446,8 @@ details.more[open] > summary { margin-bottom: 12px; }
 .ask-form .row { display: flex; gap: 8px; justify-content: flex-end; }
 .ask-form .row .btn { flex: 1; min-height: 46px; }
 .msg-flag { margin-top: 4px; font-size: 13px; font-weight: 800; color: var(--muted); }
-.msg-flag.new { color: var(--ink); background: var(--b-soft); display: inline-block; padding: 1px 8px; border-radius: 999px; border: 2px solid var(--ink); }
+.msg-flag.new { color: #fff; background: var(--red); display: inline-block; border-radius: 999px; }
 /* 同手機還有其他訂單 */
-.phone-hint { background: var(--b); }
 .phone-hint .ph-t { font-weight: 800; font-size: 16px; margin-bottom: 10px; }
 .phone-hint .phone-form { display: grid; gap: 8px; }
 
@@ -896,3 +911,92 @@ body:has(.sheet.pinned) .toast-wrap { bottom: auto; top: 14px; } /* 不要蓋住
 .store-form > label > input[type="tel"]:focus-visible { outline: 3px solid var(--b); outline-offset: 2px; }
 .ph-big { font-size: 26px; font-weight: 900; text-align: center; margin: 10px 0; }
 .hm-hit { margin: 12px 0; }
+
+/* ---------- 消費者：核對手機（245 驗證碼輸入、151 錯誤震動、296 訊息彈出、140 打勾完成）---------- */
+.pc { display: grid; gap: 14px; background: var(--o-soft); }
+.pc h2 { margin: 0; font-size: 22px; line-height: 1.3; }
+.pc p { margin: 0; }
+.pc-head { display: flex; align-items: center; gap: 14px; }
+.pc-head p { margin-top: 4px; font-weight: 700; font-size: 15px; }
+.pc-art { position: relative; flex: none; width: 74px; height: 78px; }
+.pc-ph { position: absolute; left: 2px; top: 0; width: 46px; height: 78px; border: 3px solid var(--ink); border-radius: 10px; background: #fff; }
+.pc-ph::after { content: ''; position: absolute; left: 50%; bottom: 5px; width: 14px; height: 3px; margin-left: -7px; border-radius: 3px; background: var(--ink); }
+.pc-sms { position: absolute; left: 14px; top: 16px; padding: 4px 7px; border: 2px solid var(--ink); border-radius: 10px 10px 10px 2px; background: var(--b); font-size: 12px; font-weight: 900; line-height: 1.25; width: 58px; transform-origin: 0 100%; }
+.pc-sms.play { animation: pc-sms .45s cubic-bezier(.3, 1.5, .6, 1) .5s both; }
+@keyframes pc-sms { from { transform: scale(0); } to { transform: none; } }
+.pc form { display: grid; gap: 12px; }
+.pc-row { position: relative; }
+.pc-slots { display: flex; gap: 3px; }
+.pc-s { flex: 1 1 0; min-width: 0; height: 50px; display: grid; place-items: center; border: 2.5px solid var(--ink); border-radius: 8px; background: #fff; font-size: 23px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.pc-s.gap { margin-left: 7px; }
+.pc-s.ghost { color: #B9AEA2; }
+.pc-in { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; border: 0; padding: 0; cursor: text; }
+.pc-in:focus ~ .pc-slots .cur, .pc-row:focus-within .cur { outline: 3px solid var(--drop2); outline-offset: 0; }
+.pc-s.diff { background: #FFD966; border-color: var(--red); box-shadow: 0 0 0 2px var(--red); z-index: 1; }
+.pc-row.ok .pc-s { background: var(--green-soft); border-color: var(--green); color: var(--green); animation: pc-hop .4s ease both; }
+@keyframes pc-hop { 0%, 100% { transform: none; } 40% { transform: translateY(-9px); } }
+.pc-row.shake { animation: pc-shake .45s cubic-bezier(.36, .07, .19, .97); }
+@keyframes pc-shake { 10%, 90% { transform: translateX(-1px); } 20%, 80% { transform: translateX(2px); } 30%, 50%, 70% { transform: translateX(-5px); } 40%, 60% { transform: translateX(5px); } }
+.pc-say:empty { display: none; }
+.pc-err { color: var(--red); font-weight: 800; }
+.pc-no { font-size: 18px; font-weight: 900; }
+.pc .fine { color: #5B554F; font-size: 14px; }
+.pc-why { margin-top: 8px !important; padding: 8px 12px; border-radius: 10px; background: #fff; font-size: 15px; font-weight: 700; }
+.pc-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.pc-two .btn { font-size: 16px; padding: 12px 8px; }
+.pc-try { flex-wrap: wrap; }
+
+/* ---------- 消費者：對話（143 底部抽屜）。上面固定訂單名稱、中間捲動、下面打字 ---------- */
+.msg-prev { display: grid; gap: 2px; width: 100%; text-align: left; cursor: pointer; border: 2px solid var(--ink); border-radius: 14px; background: var(--cream); padding: 10px 12px; }
+.msg-prev.new { background: #fff; border: 3px solid var(--red); }
+.msg-prev .mp-new { margin-right: auto; padding: 0 10px; border-radius: 99px; background: var(--red); color: #fff; font-weight: 900; white-space: nowrap; }
+/* 團主有新訊息：整頁最顯眼的一條，看過就消失 */
+.new-bar { display: flex; align-items: center; gap: 12px; width: 100%; margin-bottom: 14px; padding: 12px 14px; font: inherit; text-align: left; cursor: pointer; color: #fff; background: var(--red); border: 2.5px solid var(--ink); border-radius: 16px; box-shadow: 3px 3px 0 var(--ink); }
+.new-bar .grow { min-width: 0; }
+.new-bar b { display: block; font-size: 19px; font-weight: 900; line-height: 1.3; }
+.new-bar .nb-x { display: block; font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.new-bar .nb-n { flex: none; min-width: 38px; height: 38px; padding: 0 8px; display: grid; place-items: center; border-radius: 19px; background: #fff; color: var(--red); font-size: 20px; font-weight: 900; }
+.new-bar .nb-go { flex: none; font-size: 17px; font-weight: 900; }
+.new-bar.play { animation: pc-sms .4s cubic-bezier(.3, 1.4, .6, 1) both; transform-origin: 20px 100%; }
+.new-bar.play .nb-n { animation: nb-hop .5s ease .6s 2; }
+@keyframes nb-hop { 40% { transform: translateY(-7px); } }
+.todo-bar.quiet { background: #fff; }
+.cv-new { align-self: stretch; display: flex; align-items: center; gap: 10px; margin: 8px 0 2px; color: var(--red); font-size: 14px; font-weight: 900; }
+.cv-new::before, .cv-new::after { content: ''; flex: 1; border-top: 2px solid var(--red); }
+.msg-prev .mp-h { display: flex; justify-content: space-between; gap: 8px; font-size: 15px; }
+.msg-prev .mp-n { font-weight: 800; white-space: nowrap; }
+.msg-prev .mp-x { font-size: 15px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.ask .msg-prev .fine { text-align: left; margin: 0; }
+button.msg-flag { font-family: inherit; line-height: 1.5; border: 0; background: none; padding: 6px 0; text-align: left; cursor: pointer; }
+button.msg-flag.new { padding: 6px 12px; margin-top: 6px; font-size: 14px; background: var(--red); }
+body.cv-on { overflow: hidden; }
+.cv-bg { position: fixed; left: 0; right: 0; top: 0; height: 100dvh; z-index: 50; background: rgba(47, 44, 42, .5); display: flex; justify-content: center; animation: cv-fade .2s ease; }
+.cv { display: flex; flex-direction: column; width: 100%; max-width: 640px; height: 100%; background: #fff; outline: none; animation: cv-up .35s cubic-bezier(.2, 1, .3, 1); }
+@keyframes cv-fade { from { background: rgba(47, 44, 42, 0); } }
+@keyframes cv-up { from { transform: translateY(60px); } }
+.cv-head { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: var(--bw) solid var(--ink); background: #fff; }
+.cv-head .btn.icon { flex: none; width: 44px; height: 44px; font-size: 26px; line-height: 1; }
+.cv-head .thumb { flex: none; width: 40px; height: 40px; border-radius: 10px; border: 2px solid var(--ink); display: grid; place-items: center; color: #fff; font-size: 18px; font-weight: 900; }
+.cv-head .pn { font-weight: 900; font-size: 17px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.cv-head .sub { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cv-head .pill { flex: none; }
+.cv-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 14px; outline: none; }
+.cv-body .tx { font-size: 16px; }
+.cv-body .wait-t { text-align: right; }
+.cv-day { align-self: center; font-size: 13px; font-weight: 800; color: var(--muted); background: #F4EEE5; border-radius: 99px; padding: 2px 12px; margin: 6px 0 2px; }
+.cv-empty { text-align: center; color: var(--muted); font-weight: 700; margin: 40px 10px; line-height: 1.8; }
+.bubble.sending { transform-origin: 100% 100%; animation: pc-sms .3s cubic-bezier(.3, 1.4, .6, 1); }
+.cv-foot { flex: none; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; padding: 8px 12px calc(10px + env(safe-area-inset-bottom)); border-top: 2px solid var(--line); background: #fff; }
+.cv-pic.has { flex: 1 1 100%; } /* 選好圖片後，預覽自己一列 */
+.cv-pic .img-btn { flex-direction: column; gap: 0; padding: 3px 6px; min-height: 48px; font-size: 12px; }
+.cv-foot textarea { flex: 1; min-width: 0; font-size: 16px; line-height: 1.5; min-height: 48px; padding: 9px 12px; border: var(--bw) solid var(--ink); border-radius: 14px; background: #fff; resize: none; }
+.cv-foot textarea:focus-visible { outline: 3px solid var(--b); outline-offset: 1px; }
+.cv-foot > .btn { flex: none; min-height: 48px; }
+body.cv-on .toast-wrap { bottom: auto; top: 76px; } /* 不要蓋住打字的地方 */
+@media (min-width: 760px) {
+  .cv-bg { align-items: center; padding: 24px; }
+  .cv { max-height: 760px; border: var(--bw) solid var(--ink); border-radius: 22px; overflow: hidden; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .store-form.back .st-two input, .cv-bg, .cv, .pc-row.shake, .pc-row.ok .pc-s, .bubble.sending { animation: none; }
+}
