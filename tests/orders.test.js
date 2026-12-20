@@ -222,6 +222,10 @@ test('補單填了門市：可以照一般流程分批；公式文字原樣存',
   // 補單的手機一樣要核對：本人用 Gmail 登入再打一次
   assert.match(call(SYS, 'makeBatch', { product: 'A', orderIds: [id] }).message, /手機還沒核對/);
   assert.ok(call('suborder@gmail.com', 'checkPhone', { orderId: id, phone: GOOD.phone }).same);
+  // 再選寄出日，本人確認可以取貨
+  assert.match(call(SYS, 'makeBatch', { product: 'A', orderIds: [id] }).message, /還沒選寄出日/);
+  const p = call(SYS, 'setShipPlan', { product: 'A', ship: gas.addDays_(gas.today_(), 5), rest: true }).plans.A;
+  assert.ok(call('suborder@gmail.com', 'shipAnswer', { ship: p.ship, arrive: p.arrive, ok: true }).ok);
   const b = call(SYS, 'makeBatch', { product: 'A', orderIds: [id] });
   assert.ok(b.ok && b.rows.length === 1, JSON.stringify(b));
   assert.ok(call('suborder@gmail.com', 'myOrders').orders.some((o) => o.orderId === id), '客人登入 Gmail 查得到');

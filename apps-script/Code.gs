@@ -100,9 +100,10 @@ var ORDER_FIELDS = [
   ['origin', '訂單來源'],         // 空白＝表單；「補單」＝後台手動補的（沒有來源列號，同步不會碰）
   ['edited', '人工修改'],         // 後台改過的欄位，和表單上原本的值（JSON）。同步時靠它保留人工改的內容
   ['phoneCheck', '手機核對'],     // 本人再打一次、和訂單一樣（格式見 phoneOk_）；電話之後有改就自動失效、重新核對
+  ['shipAsk', '取貨時間確認'],    // 本人說這次寄出能不能取貨（格式見 shipMark_）；寄出日改了就自動失效、重新確認
 ];
 var ADDED_FIELDS = { haomaiNo: 1, haomaiAt: 1, storeCode: 1, storeName: 1, storeAt: 1, exportedAt: 1, hmStore: 1, shipNo: 1,
-  batch: 1, seq: 1, packedAt: 1, labeledAt: 1, storeCheck: 1, origin: 1, edited: 1, phoneCheck: 1 };
+  batch: 1, seq: 1, packedAt: 1, labeledAt: 1, storeCheck: 1, origin: 1, edited: 1, phoneCheck: 1, shipAsk: 1 };
 var BATCH_MAX = 50; // 一批最多幾筆（好賣+一次取得寄件編號、出貨幫手一次包得完）
 // 好賣+匯單：商品金額＋運費＝消費者取貨時付的錢（設定可改）
 var HM_ITEM_DEFAULT = 21;
@@ -150,7 +151,7 @@ var OPTIONAL_MAP = { payTime: 1, social: 1, notify: 1, store: 1, buyerNote: 1 };
 // 後台可以修改的欄位
 var EDITABLE = {
   payStatus: 1, shipStatus: 1, noteCustomer: 1, noteInternal: 1, email: 1, changed: 1, haomaiNo: 1,
-  storeCode: 1, storeName: 1, shipNo: 1, storeCheck: 1, phoneCheck: 1,
+  storeCode: 1, storeName: 1, shipNo: 1, storeCheck: 1, phoneCheck: 1, shipAsk: 1,
 };
 
 // 「改單」可以改的欄位（訂單內容）。一定要寫原因，每個欄位的舊值、新值都記在「修改紀錄」
@@ -193,11 +194,13 @@ function doPost(e) {
 }
 
 function route_(req) {
+  PLANS_ = null;
   var action = String(req.action || '');
   if (action === 'lookup') return apiLookup_(req.phone, req.last5); // 沒有 Gmail 的消費者
   if (action === 'setStore' && !req.token) return apiSetStore_({ phone: req.phone, last5: req.last5 }, req);
   if (action === 'checkStore' && !req.token) return apiCheckStore_({ phone: req.phone, last5: req.last5 }, req);
   if (action === 'checkPhone' && !req.token) return apiCheckPhone_({ phone: req.phone, last5: req.last5 }, req);
+  if (action === 'shipAnswer' && !req.token) return apiShipAnswer_({ phone: req.phone, last5: req.last5 }, req);
   if (action === 'ask' && !req.token) return apiAsk_({ phone: req.phone, last5: req.last5 }, req.orderId, req.text, req.image);
   if (action === 'getImage' && !req.token) return apiGetImage_({ phone: req.phone, last5: req.last5 }, req.id);
   var email = verifyIdToken_(req.token);
@@ -207,6 +210,7 @@ function route_(req) {
   if (action === 'checkStore') return apiCheckStore_({ email: email }, req);
   if (action === 'setPhone') return apiSetPhone_(email, req);
   if (action === 'checkPhone') return apiCheckPhone_({ email: email }, req);
+  if (action === 'shipAnswer') return apiShipAnswer_({ email: email }, req);
   if (action === 'ask') return apiAsk_({ email: email }, req.orderId, req.text, req.image);
   if (action === 'getImage') return apiGetImage_(isAdmin_(email) ? null : { email: email }, req.id); // 團主每張都能看，其他人只能看自己訂單的
 
@@ -231,6 +235,7 @@ function route_(req) {
     case 'exportHaomai': return apiExportHaomai_(email, req.orderIds);
     case 'importHaomai': return apiImportHaomai_(email, req.items);
     case 'makeBatch': return apiMakeBatch_(email, req.product, req.orderIds, req.batch, req.seqs);
+    case 'setShipPlan': return apiSetShipPlan_(email, req);
     case 'unbatch': return apiUnbatch_(email, req.orderIds);
     case 'rejectHaomai': return apiRejectHaomai_(email, req);
     case 'checkStores': return apiCheckStores_(email);
@@ -359,7 +364,7 @@ function apiMyOrders_(email) {
 function myOrdersData_(email) {
   var ne = normEmail_(email);
   var cache = CacheService.getScriptCache();
-  var key = 'q6_' + getDataVersion_() + '_' + keyedHash_(ne).slice(0, 32);
+  var key = 'q7_' + getDataVersion_() + '_' + keyedHash_(ne).slice(0, 32);
   var hit = cache.get(key);
   if (hit) return JSON.parse(hit);
   var t = readOrders_();
@@ -393,7 +398,7 @@ function apiLookup_(phone, last5) {
   if (fails >= 5) throw userErr_('LIMIT', '這支電話試太多次了，請 1 小時後再試，或私訊團主');
   if (gfails >= LOOKUP_FAIL_CAP) throw userErr_('LIMIT', '查詢的人太多，請 10 分鐘後再試，或改用 Gmail 登入');
 
-  var key = 'p6_' + getDataVersion_() + '_' + keyedHash_(p).slice(0, 32);
+  var key = 'p7_' + getDataVersion_() + '_' + keyedHash_(p).slice(0, 32);
   var hit = cache.get(key);
   var orders;
   if (hit) {
@@ -660,6 +665,188 @@ function phoneBadText_(phone) {
   if (!p) return '沒有填電話';
   if (p.indexOf('09') !== 0) return '不是 09 開頭的手機';
   return p.length < 10 ? '少 ' + (10 - p.length) + ' 碼' : '多 ' + (p.length - 10) + ' 碼';
+}
+
+// ============================================================
+// 出貨時間：團主選寄出日 → 自動算到店日 → 消費者確認能不能取貨 → 才能分批
+// ============================================================
+
+// 國定假日（行政院人事行政總處 115、116 年辦公日曆表；只放紀念日、節日和補假，一般週末不算，週末照常配送）。
+// 每年 5、6 月公布隔年的，要在這裡和網頁 common.js 的 HOLIDAYS 一起補上（tests 會檢查兩邊一樣）
+var HOLIDAYS = {
+  '2026-12-25': '行憲紀念日', '2027-01-01': '元旦',
+  '2027-02-04': '春節', '2027-02-05': '春節', '2027-02-06': '春節', '2027-02-07': '春節', '2027-02-08': '春節', '2027-02-09': '春節', '2027-02-10': '春節',
+  '2027-02-28': '和平紀念日', '2027-03-01': '和平紀念日', '2027-04-04': '兒童節', '2027-04-05': '清明節', '2027-04-06': '清明節',
+  '2027-04-30': '勞動節', '2027-05-01': '勞動節', '2027-06-09': '端午節', '2027-09-15': '中秋節', '2027-09-28': '教師節',
+  '2027-10-10': '國慶日', '2027-10-11': '國慶日', '2027-10-25': '光復節', '2027-12-24': '行憲紀念日', '2027-12-25': '行憲紀念日',
+  '2027-12-31': '元旦', '2028-01-01': '元旦',
+};
+var SHIP_DAYS = 2; // 全家店到店：今天寄，後天到店（國定假日不配送，往後順延）
+var PICK_DAYS = 7; // 到店後 7 天內要取貨（到店那天算第 1 天）
+var PLAN_MAX_DAYS = 120;
+
+function isDay_(d) { return /^\d{4}-\d{2}-\d{2}$/.test(String(d)) && addDays_(d, 0) === d; }
+function addDays_(d, n) {
+  var t = Date.parse(d + 'T00:00:00Z');
+  return isNaN(t) ? '' : new Date(t + n * 864e5).toISOString().slice(0, 10);
+}
+function today_() { return nowStr_().slice(0, 10); }
+function dayText_(d) { return Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10)); }
+/** 哪天會到店：寄出後第 2 個配送日 */
+function arriveOf_(ship) {
+  var d = ship;
+  while (HOLIDAYS[d]) d = addDays_(d, 1); // 假日交寄，等上班才收走
+  for (var n = 0; n < SHIP_DAYS;) { d = addDays_(d, 1); if (!HOLIDAYS[d]) n++; }
+  return d;
+}
+/** 從寄出日往回推：分批日＝寄出前 2 天，回覆截止＝分批前 1 天（來不及就用今天） */
+function planDates_(ship, arrive, today) {
+  var batchOn = addDays_(ship, -2);
+  if (batchOn < today) batchOn = today;
+  var askBy = addDays_(batchOn, -1);
+  if (askBy < today) askBy = today;
+  return { ship: ship, arrive: arrive, askBy: askBy, batchOn: batchOn };
+}
+
+/** 每一團目前選的寄出日：{ A: { ship, arrive, askBy, batchOn, at, by } }。之前選過的在「修改紀錄」 */
+var PLANS_ = null; // 同一次請求只讀一次
+function plans_() {
+  if (!PLANS_) PLANS_ = JSON.parse(PropertiesService.getScriptProperties().getProperty('SHIP_PLANS') || '{}');
+  return PLANS_;
+}
+
+/** 「取貨時間確認」欄：「寄出日｜到店日｜可以或不行｜時間｜補充」。補充＝團主放行，或他說幾號以後可以 */
+function shipMark_(ship, arrive, ans, at, extra) { return [ship, arrive, ans || '', at || '', extra || ''].join('｜'); }
+function readMark_(r) {
+  var p = String(r[F.shipAsk] || '').split('｜');
+  return { ship: p[0] || '', arrive: p[1] || '', ans: p[2] || '', at: p[3] || '', extra: p[4] || '' };
+}
+/**
+ * 這筆預計哪天寄、他回答了沒。null＝還沒選寄出日（或選的那天已經過了）。
+ * 已經分批的看它自己記的日期；還沒分批的看這一團目前選的日期，日期不一樣的舊回答不算數。
+ */
+function shipTime_(r) {
+  var m = readMark_(r);
+  if (String(r[F.batch])) return m.ship ? m : null;
+  var p = plans_()[r[F.product]];
+  if (!p || p.ship < today_()) return null;
+  if (m.ship !== p.ship || m.arrive !== p.arrive) m = { ship: p.ship, arrive: p.arrive, ans: '', at: '', extra: '' };
+  m.askBy = p.askBy;
+  return m;
+}
+/** 現在能不能回答（下單成功、還沒寄出；分批後就固定了，除非團主又改了那一批的日期） */
+function shipOpen_(r, t) {
+  if (!t || r[F.payStatus] !== '下單成功') return false;
+  if (r[F.shipStatus] !== '未匯入' && r[F.shipStatus] !== '已匯入好賣+') return false;
+  return String(r[F.batch]) ? t.ans === '' && t.ship >= today_() : r[F.shipStatus] === '未匯入';
+}
+/** 取貨時間為什麼還不能分批（空字串＝可以） */
+function timeProblem_(r) {
+  var t = shipTime_(r);
+  if (!t) return '還沒選寄出日，要先選好日期讓消費者確認';
+  if (t.ans === '不行') return '他說這次不方便取貨，等下一次寄出';
+  return t.ans === '可以' ? '' : '還沒確認取貨時間（' + dayText_(t.arrive) + ' 到店）';
+}
+
+/**
+ * 團主選寄出日。rest＝還沒分批的；batches＝已經分批、還沒寄出的哪幾批也改成這天。
+ * 日期一改，之前的回答就不算數，消費者要重新確認。clear＝取消這次的寄出日。
+ */
+function apiSetShipPlan_(user, req) {
+  var product = String(req.product || '').trim().toUpperCase();
+  if (!/^[A-Z0-9]{1,6}$/.test(product)) throw userErr_('BAD_REQUEST', '請先選一團');
+  var today = today_();
+  var ship = String(req.ship || '');
+  var arrive = String(req.arrive || '');
+  var batches = Array.isArray(req.batches) ? req.batches.map(String) : [];
+  if (req.clear !== true) {
+    if (!isDay_(ship)) throw userErr_('BAD_REQUEST', '請選寄出日');
+    if (ship <= today) throw userErr_('BAD_REQUEST', '寄出日最快選明天，要留時間讓消費者確認');
+    if (ship > addDays_(today, PLAN_MAX_DAYS)) throw userErr_('BAD_REQUEST', '寄出日太遠了，最多選 ' + PLAN_MAX_DAYS + ' 天內');
+    if (!arrive) arrive = arriveOf_(ship);
+    if (!isDay_(arrive) || arrive <= ship || arrive > addDays_(ship, 30)) throw userErr_('BAD_REQUEST', '到店日要在寄出後 1～30 天內');
+    if (req.rest !== true && !batches.length) throw userErr_('BAD_REQUEST', '請選哪些訂單要用這個日期');
+  }
+  return withLock_(function () {
+    var t = readOrders_();
+    if (!t.rows.some(function (r) { return r[F.product] === product; })) throw userErr_('NOT_FOUND', '找不到這一團的訂單');
+    PLANS_ = null;
+    var plans = plans_();
+    var now = nowStr_();
+    var old = plans[product] ? plans[product].ship + ' 寄・' + plans[product].arrive + ' 到店' : '';
+    var logs = [];
+    var touched = {};
+    if (req.clear === true) {
+      delete plans[product];
+      logs.push([now, user, '取消寄出日', '', product + ' 寄出日', old, '']);
+    } else {
+      var d = planDates_(ship, arrive, today);
+      if (req.rest === true) {
+        d.at = now;
+        d.by = user;
+        plans[product] = d;
+        logs.push([now, user, '選寄出日', '', product + ' 寄出日', old, ship + ' 寄・' + arrive + ' 到店']);
+      }
+      t.rows.forEach(function (r, i) {
+        if (r[F.product] !== product || !String(r[F.batch]) || batches.indexOf(String(r[F.batch])) < 0 || r[F.shipStatus] === '已出貨') return;
+        var m = readMark_(r);
+        if (m.ship === ship && m.arrive === arrive) return;
+        var was = String(r[F.shipAsk]);
+        r[F.shipAsk] = shipMark_(ship, arrive);
+        bumpRow_(r, now, user);
+        touched[i] = 1;
+        logs.push([now, user, '這批改寄出日', r[F.orderId], FIELD_LABEL.shipAsk, was, r[F.shipAsk]]);
+      });
+    }
+    writeLogged_(t, touched, logs);
+    PropertiesService.getScriptProperties().setProperty('SHIP_PLANS', JSON.stringify(plans));
+    bumpDataVersion_();
+    return { ok: true, plans: plans, rows: Object.keys(touched).map(function (i) { return t.rows[Number(i)]; }) };
+  });
+}
+
+/**
+ * 消費者回答這段時間能不能取貨。同一天寄的、他自己的訂單一起回答。
+ * ok=true 可以；ok=false 這次不方便（after＝幾號以後可以，可不填），等團主選下一個寄出日再問。
+ */
+function apiShipAnswer_(who, req) {
+  var phone = '';
+  if (who.email === undefined) {
+    apiLookup_(who.phone, who.last5); // 電話＋末五碼要對，錯了一樣算失敗次數
+    phone = normPhone_(who.phone);
+  }
+  if (req.ok !== true && req.ok !== false) throw userErr_('BAD_REQUEST', '請選可以或不方便');
+  var after = req.ok ? '' : String(req.after || '');
+  if (after && (!isDay_(after) || after < today_() || after > addDays_(today_(), 365))) throw userErr_('BAD_REQUEST', '日期不正確，請重新選');
+  var cache = CacheService.getScriptCache();
+  var rk = 'sha_' + keyedHash_(phone || normEmail_(who.email)).slice(0, 24);
+  var tries = Number(cache.get(rk) || 0);
+  if (tries >= 20) throw userErr_('LIMIT', '改太多次了，請 1 小時後再試，或在「訂單問題聯絡」留言給團主');
+  cache.put(rk, String(tries + 1), 3600);
+  return withLock_(function () {
+    PLANS_ = null; // 等鎖的時候，團主可能剛改過日期
+    var t = readOrders_();
+    var now = nowStr_();
+    var label = phone ? '消費者（電話 ' + maskPhone_(phone) + '）' : '消費者（' + normEmail_(who.email) + '）';
+    var ans = req.ok ? '可以' : '不行';
+    var hits = [];
+    t.rows.forEach(function (r, k) {
+      if (!r[F.orderId] || !(phone ? normPhone_(r[F.phone]) === phone : normEmail_(r[F.email]) === normEmail_(who.email))) return;
+      var s = shipTime_(r);
+      if (shipOpen_(r, s) && s.ship === req.ship && s.arrive === req.arrive) hits.push(k);
+    });
+    if (!hits.length) throw userErr_('STATE', '團主改了寄出時間，或已經開始包貨，請重新整理看最新的');
+    appendLog_(hits.map(function (k) {
+      return [now, label, '消費者確認取貨時間', t.rows[k][F.orderId], FIELD_LABEL.shipAsk, readMark_(t.rows[k]).ans, ans + '（' + req.ship + ' 寄・' + req.arrive + ' 到店）' + (after ? '，' + after + ' 以後可以' : '')];
+    }));
+    // 只寫這一格，不動版本：團主正在改同一筆時不會被打斷
+    hits.forEach(function (k) {
+      t.rows[k][F.shipAsk] = shipMark_(req.ship, req.arrive, ans, now, after);
+      t.sh.getRange(k + 2, F.shipAsk + 1, 1, 1).setValues([[safeCell_(t.rows[k][F.shipAsk])]]);
+    });
+    bumpDataVersion_();
+    return { ok: true, count: hits.length, orders: attachMsgs_(hits.map(function (k) { return publicOrder_(t.rows[k]); })) };
+  });
 }
 
 /** 為什麼這筆不能改門市（空字串＝可以改） */
@@ -1120,6 +1307,12 @@ function apiMsgStatus_(user, orderId, status) {
   return { ok: true, orderId: id, messages: all.filter(function (m) { return m.id === id; }) };
 }
 
+function publicShip_(r) {
+  var t = r[F.payStatus] === '下單成功' && r[F.shipStatus] !== '缺貨' ? shipTime_(r) : null;
+  if (!t) return null;
+  return { date: t.ship, arrive: t.arrive, pickBy: addDays_(t.arrive, PICK_DAYS - 1), askBy: t.askBy || '', ans: t.ans === '可以' ? 'yes' : t.ans === '不行' ? 'no' : '', after: t.ans === '不行' ? t.extra : '', open: shipOpen_(r, t) };
+}
+
 function publicOrder_(r) {
   var sc = storeCheckOf_(r);
   var hint = r[F.storeCode] ? null : storeHint_(r[F.store]);
@@ -1142,6 +1335,7 @@ function publicOrder_(r) {
     storeBad: sc.state === 'bad' && !storeLocked_(r) ? { official: sc.official, byName: sc.byName } : null, // 店號和店名對不起來，請他改
     phoneBad: phoneAskText_(r), // 電話哪裡不對（例：少 1 碼），請他更正；空字串＝沒問題
     phoneOk: phoneOk_(r), // 本人核對過手機了
+    ship: publicShip_(r), // 預計哪天寄、哪天到店、他回答了沒；null＝團主還沒選寄出日
     hmStore: String(r[F.hmStore] || ''), // 好賣+上的取件門市（匯入好賣+訂單檔後才有）
     shipNo: String(r[F.shipNo] || ''),
     packing: !!String(r[F.batch] || ''), // 排進出貨批次＝包貨理貨中（不給消費者看批次和序號）
@@ -1193,6 +1387,7 @@ function apiAdminList_(email) {
     lastSync: last ? JSON.parse(last) : null,
     settings: publicSettings_(),
     messages: readMessages_(),
+    plans: plans_(),
   };
 }
 
@@ -1241,11 +1436,21 @@ function apiUpdate_(user, changes) {
         results.push({ orderId: c.orderId, ok: false, reason: 'PHONE_WAIT' });
         return;
       }
+      // 取貨時間也一樣：沒說可以的不能直接改（這個功能上線前就排好的批次沒有日期，不擋）
+      var mk = readMark_(row);
+      if ((c.fields.shipStatus === '已匯入好賣+' || c.fields.shipStatus === '已出貨') && mk.ans !== '可以' && !(String(row[F.batch]) && !mk.ship) &&
+          (row[F.shipStatus] === '未匯入' || (row[F.shipStatus] === '缺貨' && !String(row[F.exportedAt])))) {
+        results.push({ orderId: c.orderId, ok: false, reason: 'TIME_WAIT' });
+        return;
+      }
+      var st = c.fields.shipAsk !== undefined ? shipTime_(row) : null;
+      if (c.fields.shipAsk && !st) { results.push({ orderId: c.orderId, ok: false, reason: 'NO_PLAN' }); return; }
       var any = false;
       Object.keys(c.fields).forEach(function (k) {
         var nv = c.fields[k];
         if (k === 'storeCheck' && nv) nv = ['✓人工', row[F.storeCode], row[F.storeName]].join('｜');
         if (k === 'phoneCheck' && nv) nv = phoneOk_(row) ? String(row[F[k]]) : phoneMark_(normPhone_(row[F.phone]), now) + '｜團主';
+        if (k === 'shipAsk') nv = !st ? '' : nv ? shipMark_(st.ship, st.arrive, '可以', now, '團主') : shipMark_(st.ship, st.arrive);
         var old = String(row[F[k]]);
         if (old !== nv) {
           row[F[k]] = nv;
@@ -1327,6 +1532,9 @@ function sanitizeField_(k, v) {
       return v;
     case 'phoneCheck': // 只能由團主按「放行」，或按復原清掉
       if (v !== '' && v !== '人工') throw userErr_('BAD_REQUEST', '手機核對只能按「放行」');
+      return v;
+    case 'shipAsk': // 一樣：團主問過本人按「放行」，或按復原清掉
+      if (v !== '' && v !== '人工') throw userErr_('BAD_REQUEST', '取貨時間只能按「放行」');
       return v;
     case 'shipNo':
       if (v !== '' && !/^[A-Za-z0-9_-]{4,40}$/.test(v)) throw userErr_('BAD_REQUEST', '寄件編號只能有英文和數字');
@@ -1613,6 +1821,8 @@ function exportProblem_(r) {
   var why = dataProblem_(r);
   if (why) return why;
   if (!String(r[F.batch])) return '還沒排進出貨批次';
+  var m = readMark_(r);
+  if (m.ship && m.ans !== '可以') return m.ans === '不行' ? '他說新的時間不方便取貨，請移出這批' : '寄出日改過，他還沒確認新的時間';
   return '';
 }
 
@@ -1751,11 +1961,16 @@ function apiImportHaomai_(user, items) {
 // ============================================================
 
 /** 這筆為什麼不能排進出貨批次（空字串＝可以） */
-function batchProblem_(r) {
+function batchProblem_(r, into) {
   if (r[F.payStatus] !== '下單成功') return '還沒對帳成功';
   if (String(r[F.batch])) return '已經在第 ' + r[F.batch] + ' 批';
   if (r[F.shipStatus] !== '未匯入') return '出貨狀態是「' + r[F.shipStatus] + '」';
-  return dataProblem_(r);
+  var why = dataProblem_(r);
+  if (why || !into) return why || timeProblem_(r);
+  // 加回原本那一批：要確認過那一批的時間（這個功能上線前排的批次沒有日期，不用比）
+  var b = into.map(readMark_).filter(function (m) { return m.ship; })[0];
+  var mine = readMark_(r);
+  return !b || (mine.ship === b.ship && mine.arrive === b.arrive && mine.ans === '可以') ? '' : '還沒確認這一批的取貨時間（' + dayText_(b.ship) + ' 寄）';
 }
 
 /**
@@ -1798,7 +2013,7 @@ function apiMakeBatch_(user, product, orderIds, batch, seqs) {
       var i = t.byId[oid];
       if (i === undefined) { skipped.push({ orderId: oid, reason: '找不到這筆訂單' }); return; }
       var r = t.rows[i];
-      var why = r[F.product] !== product ? '不是這一團的訂單' : batchProblem_(r);
+      var why = r[F.product] !== product ? '不是這一團的訂單' : batchProblem_(r, batch ? inBatch : null);
       if (!why && room <= 0) why = '這一批已經滿 ' + BATCH_MAX + ' 筆';
       if (why) { skipped.push({ orderId: oid, reason: why }); return; }
       room--;
@@ -1879,6 +2094,7 @@ function shipItem_(r) {
     packed: !!String(r[F.packedAt] || ''),
     labeled: !!String(r[F.labeledAt] || ''),
     shipStatus: r[F.shipStatus],
+    shipOn: readMark_(r).ship, // 預計哪天寄
     cancelled: r[F.payStatus] !== '下單成功', // 排進批次後才取消的：要拿出來，不要寄
     updatedAt: r[F.updatedAt],
   };

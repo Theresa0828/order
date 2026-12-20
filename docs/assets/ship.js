@@ -208,6 +208,14 @@
       h('button', { class: 'btn big full st cue' + GB.once('cue-hero-' + g.b + t), onclick: () => go(g.b, t, true) }, (t === 'send' ? '去交寄' : '繼續' + NAME[t]) + ' ›'));
   }
 
+  // 預計哪天寄（團主選的）：今天要寄、過期的寫清楚
+  function shipOn(g) {
+    const d = g.live.map((x) => x.shipOn).find(Boolean);
+    if (!d || g.done) return '';
+    const n = GB.ship.gap(GB.ship.today(), d);
+    return '📅 ' + GB.ship.text(d) + (n === 0 ? '今天要寄出' : n === 1 ? '明天要寄出' : n < 0 ? '要寄，晚了 ' + -n + ' 天' : '寄出');
+  }
+
   function batchButton(g) {
     const t = nextTab(g);
     const pill = g.done ? h('span', { class: 'pill st st-send' }, '✓ 已寄出')
@@ -216,7 +224,7 @@
     return h('button', { class: 'card sp-batch' + (g.done ? ' dim' : ''), type: 'button', onclick: () => go(g.b, t, true) },
       h('div', { class: 'row' },
         h('div', { class: 'b-id' }, g.b),
-        h('div', { class: 'grow' }, h('b', null, pname(g.b.charAt(0))), h('div', { class: 'fine' }, '第 ' + g.b.slice(1) + ' 批・' + g.n + ' 個包裹')),
+        h('div', { class: 'grow' }, h('b', null, pname(g.b.charAt(0))), h('div', { class: 'fine' }, '第 ' + g.b.slice(1) + ' 批・' + g.n + ' 個包裹'), shipOn(g) ? h('div', { class: 'b' }, shipOn(g)) : null),
         pill),
       g.gone.length ? h('div', { class: 'warn-box' }, '⚠ ' + g.gone.length + ' 筆取消了，不要寄') : null,
       bar(g.n, g.packed, '包好', 'st-pack'),
@@ -231,7 +239,7 @@
       S.isAdmin ? h('a', { class: 'btn sm', href: ADMIN_URL }, '回團主後台') : null));
     root.appendChild(h('div', { class: 'sp-head' },
       h('div', { class: 'b-id big' }, g.b),
-      h('div', { class: 'grow' }, h('h1', { class: 'sp-h1' }, pname(g.b.charAt(0))), h('div', { class: 'fine' }, '第 ' + g.b.slice(1) + ' 批・' + g.n + ' 個包裹'))));
+      h('div', { class: 'grow' }, h('h1', { class: 'sp-h1' }, pname(g.b.charAt(0))), h('div', { class: 'fine' }, '第 ' + g.b.slice(1) + ' 批・' + g.n + ' 個包裹'), shipOn(g) ? h('div', { class: 'b' }, shipOn(g)) : null)));
     if (g.gone.length) {
       root.appendChild(h('div', { class: 'warn-box big' }, '⚠ 這幾筆取消了，包裹拿出來，不要寄：',
         h('div', null, g.gone.map((x) => h('b', { class: 'mono' }, seqLabel(x) + ' ' + writeText(x) + '　')))));

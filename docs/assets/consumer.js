@@ -109,15 +109,18 @@
     }
     if (p === '待對帳') return { at: 0, store, pill: ['對帳中', 'b'], tab: 'pay', msg: ['wait', '⏳ 團主對帳中', hasStore ? '取貨門市已填好，對帳需要時間，謝謝耐心等待' : '對帳需要時間，可以先在下方填好取貨門市'] };
     if (s === '缺貨') return { at: 3, bad: true, pill: ['缺貨', 'red'], tab: 'ok', msg: ['bad', '部分商品缺貨', '請看下方團主的話'] };
-    if (s === '已出貨') return { at: 5, pill: ['已出貨', 'green'], tab: 'shipped', msg: ['ok', '📦 已出貨', '包裹到店時全家會傳簡訊，收到後 7 天內到店取貨' + pickupPay()] };
+    if (s === '已出貨') return { at: 5, pill: ['已出貨', 'green'], tab: 'shipped', msg: ['ok', '📦 已出貨', (o.ship ? '預計 ' + GB.ship.text(o.ship.arrive) + '到店。' : '') + '包裹到店時全家會傳簡訊，收到後 7 天內到店取貨' + pickupPay()] };
     if (needPhone([o]).length) { // 沒核對手機，團主不能寄出（交給好賣+後就不能改）
       return { at: o.packing ? 3 : 2, todo: true, store, pill: ['請核對手機', 'o'], tab: 'ok', msg: ['act', '👉 請核對手機' + (hasStore ? '' : '、填取貨門市'), '沒核對，團主不能寄出'] };
     }
     if (noCheck(o)) return Object.assign({ at: o.packing ? 3 : 2, tab: 'ok' }, asking);
+    if (hasStore && askTime(o)) return { at: 3, todo: true, store, pill: ['請確認時間', 'o'], tab: 'ok', msg: ['act', '👉 請確認能不能取貨', '沒確認，團主不能寄出'] };
     if (o.packing || s === '已匯入好賣+' || s === '已在好賣+下單') {
-      return { at: 3, store, pill: ['包貨理貨中', 'green'], tab: 'ok', msg: ['ok', '📦 包貨理貨中', '團主正在包貨，寄出後這裡會更新' + pickupPay()] };
+      return { at: 3, store, pill: ['包貨理貨中', 'green'], tab: 'ok', msg: ['ok', '📦 包貨理貨中', (o.ship ? '預計 ' + GB.ship.text(o.ship.date) + '寄出' : '團主正在包貨，寄出後這裡會更新') + pickupPay()] };
     }
     if (!hasStore) return { at: 2, todo: true, store, pill: ['請填門市', 'o'], tab: 'ok', msg: ['act', '👉 請填取貨門市', '團主會照你填的全家門市寄出'] };
+    if (o.ship && o.ship.ans === 'no') return { at: 3, store, pill: ['等下次寄出', 'b'], tab: 'ok', msg: ['wait', '⏳ 這次先不寄', '下次要寄之前，會再請你確認時間'] };
+    if (o.ship) return { at: 3, store, pill: ['等包貨', 'green'], tab: 'ok', msg: ['ok', '✓ 都確認好了', '預計 ' + GB.ship.text(o.ship.date) + '寄出' + pickupPay()] };
     return { at: 3, store, pill: ['等包貨', 'green'], tab: 'ok', msg: ['ok', '✓ 下單成功，門市已填好', '團主開始包貨時，這裡會更新'] };
   }
   // 取貨時要付的錢（好賣+取貨付款：商品金額＋運費）
@@ -362,6 +365,73 @@
       h('p', { class: 'fine pc-for' }, groups.size > 1 ? '你的訂單填了 ' + groups.size + ' 支手機，先核對這支：' : '核對的訂單：', names.join('、')),
       GB.MOCK && !GB.PREVIEW_AS ? h('div', { class: 'row pc-try' }, [['試試：打對', '0957641327'], ['試試：打錯一碼', '0957641328']].map(([t, v]) => h('button', { class: 'btn sm', type: 'button', onclick: () => { pc.val = v; pc.res = null; input.value = v; draw(); } }, t))) : null);
   }
+  // ---------- 確認取貨時間 ----------
+  // 團主選好寄出日，就問他那幾天能不能去取。同一天寄的一起問；團主改日期會再問一次
+  const tc = { again: '', no: false, after: '' }; // again＝他自己按「改」的那個日期；no＝正在填「這次不方便」
+  const shipKey = (o) => (o.ship ? o.ship.date + '|' + o.ship.arrive : '');
+  const askTime = (o) => !!o.ship && o.ship.open && !o.ship.ans;
+  const needTime = (orders) => { // 一次問一個日期，早寄的先問
+    const list = (orders || []).filter((o) => askTime(o) || (tc.again && o.ship && o.ship.open && shipKey(o) === tc.again)).sort((a, b) => shipKey(a).localeCompare(shipKey(b)));
+    const k = tc.again || (list[0] && shipKey(list[0]));
+    return list.filter((o) => shipKey(o) === k);
+  };
+  const againTime = (o) => { tc.again = shipKey(o); tc.no = false; tc.after = ''; render(); window.scrollTo(0, 0); };
+
+  async function answerTime(o, ok, btn) {
+    if (GB.PREVIEW_AS) { GB.toast('這是預覽畫面，不能代替消費者確認', true); return; }
+    btn.disabled = true;
+    try {
+      const res = await storeApi('shipAnswer', { ship: o.ship.date, arrive: o.ship.arrive, ok, after: ok ? '' : tc.after });
+      putOrders(res.orders);
+      tc.again = ''; tc.no = false; tc.after = '';
+      render();
+      window.scrollTo(0, 0);
+      GB.toast(ok ? '收到！' + GB.ship.text(o.ship.date) + '寄出，到店會傳簡訊' : '知道了，這次先不寄，下次寄出前再問你');
+    } catch (e) {
+      btn.disabled = false;
+      GB.toast(e.message, true);
+      if (e.code === 'STATE') load(true); // 團主剛改日期：換成最新的
+    }
+  }
+
+  function timeCard(list) {
+    const o = list[0];
+    const p = o.ship;
+    const days = Array.from({ length: 7 }, (_, i) => GB.ship.add(p.arrive, i));
+    const box = h('div', { class: 'tc' });
+    const main = () => [
+      h('div', { class: 'tc-big' }, h('div', null, h('span', null, '大約到店'), h('b', null, GB.ship.text(p.arrive))), h('i', { 'aria-hidden': 'true' }, '→'), h('div', null, h('span', null, '最晚取貨'), h('b', null, GB.ship.text(p.pickBy)))),
+      h('div', { class: 'tc-week' + GB.once('tc-week'), 'aria-hidden': 'true' }, days.map((d, i) => h('span', { style: '--i:' + i }, h('small', null, GB.ship.week(d)), Number(d.slice(8))))),
+      h('p', { class: 'tc-say' }, '這 7 天找一天去取就可以，沒取會退回。'),
+      h('button', { class: 'btn go big full', type: 'button', onclick: (e) => answerTime(o, true, e.currentTarget) }, '✓ 可以取貨'),
+      h('button', { class: 'btn big full', type: 'button', onclick: () => { tc.no = true; render(); } }, '這次不方便'),
+      h('p', { class: 'fine' }, GB.ship.text(p.date) + '寄出，' + (GB.ship.holidays(p.date, p.arrive).length ? '遇到假日可能差一兩天，' : '') + '實際到店以簡訊為準。' + (p.askBy ? (p.askBy > GB.ship.today() ? '請在 ' + GB.ship.text(p.askBy) + '前回覆。' : '請今天回覆。') : '')),
+    ];
+    const no = () => {
+      const min = GB.ship.add(GB.ship.today(), 1);
+      const input = h('input', { type: 'date', min, max: GB.ship.add(min, 180), value: tc.after, 'aria-label': '幾號以後可以取貨', oninput: () => { tc.after = input.value; } });
+      return [
+        h('p', { class: 'tc-say b' }, '沒關係，這次先不寄，等下一次。'),
+        h('label', { class: 'tc-after' }, '幾號以後可以取貨？（不確定可以不填）', input),
+        h('button', { class: 'btn go big full', type: 'button', onclick: (e) => { if (tc.after && tc.after < min) { GB.toast('請選明天以後的日子', true); return; } answerTime(o, false, e.currentTarget); } }, '等下一次寄'),
+        h('button', { class: 'btn big full', type: 'button', onclick: () => { tc.no = false; render(); } }, '‹ 回上一步'),
+        o.storeLocked || o.packing ? null : h('p', { class: 'fine' }, '只是人在外地？可以先按「可以取貨」，再到訂單裡把門市改成那邊的全家。'),
+      ];
+    };
+    box.append(...(tc.no ? no() : main()).filter(Boolean));
+    return box;
+  }
+
+  // 訂單裡：寄出、到店的日子，和他回答過什麼
+  function timeRow(o) {
+    const p = o.ship;
+    if (!p || o.shipStatus === '已出貨') return null;
+    return h('div', { class: 'store-now' },
+      h('div', { class: 'grow' }, h('div', { class: 'fine' }, '📅 ' + GB.ship.text(p.date) + '寄出'),
+        p.ans === 'no' ? h('b', null, '這次不方便' + (p.after ? '，' + GB.ship.text(p.after) + '以後可以' : '')) : h('b', null, GB.ship.text(p.arrive) + '到店，' + GB.ship.md(p.pickBy) + ' 前取貨')),
+      p.open ? h('button', { class: 'btn sm', type: 'button', onclick: () => againTime(o) }, p.ans ? '修改' : '確認') : null);
+  }
+
   // 和這筆填錯成一樣的其他訂單：改一次，一起改
   const sameWrong = (o) => (o.storeBad ? last.orders.filter((x) => x.orderId !== o.orderId && x.storeBad && !x.storeLocked && x.storeCode === o.storeCode && x.storeName === o.storeName) : []);
 
@@ -707,7 +777,7 @@
     return box;
   }
 
-  // ---------- 進來先做兩件事：手機 → 門市 ----------
+  // ---------- 進來先做：手機 → 門市 →（團主選好寄出日的話）取貨時間 ----------
   // 一頁只放一件事；都好了才看得到訂單。回傳現在要做的那一件（null＝都好了）
   function gateOf(orders) {
     const bad = viaPhone() ? [] : orders.filter((o) => o.phoneBad && alive(o) && (pc.again || !askedLeader(o)));
@@ -718,6 +788,8 @@
     if (wrong.length) return { at: 1, orders: [wrong[0]], title: '門市要再確認一次', sub: '店號和店名不是同一間', body: () => storeBox(wrong[0], progress(wrong[0])) };
     const need = needStore(orders);
     if (need.length) return { at: 1, orders: need, title: '填取貨門市', sub: '包裹會寄到這間全家', body: () => storeForm(need[0], progress(need[0]), true) };
+    const time = needTime(orders);
+    if (time.length) return { at: 2, orders: time, title: tc.no ? '這次不方便取貨' : '這幾天能去取貨嗎？', sub: '包裹會寄到 ' + Array.from(new Set(time.map((o) => storeLabel(o.storeCode, o.storeName).replace(/（.*$/, '')))).join('、'), body: () => timeCard(time) };
     return null;
   }
 
@@ -728,7 +800,7 @@
     const body = g.body();
     const isCard = body.classList.contains('card'); // 核對手機自己就是一張卡
     return h('div', { class: 'gate' },
-      h('div', { class: 'track', role: 'group', 'aria-label': '完成手機和門市，就能看訂單' }, ['手機', '門市', '看訂單'].map(step)),
+      h('div', { class: 'track', role: 'group', 'aria-label': '都完成就能看訂單' }, (needTime(last.orders).length ? ['手機', '門市', '取貨時間', '看訂單'] : ['手機', '門市', '看訂單']).map(step)),
       isCard ? body : h('section', { class: 'card' },
         g.title ? h('h2', null, g.title) : null,
         g.title ? h('p', { class: 'gate-sub' }, g.sub) : null,
@@ -737,7 +809,7 @@
         g.at === 1 && g.orders.length > 1 ? h('p', { class: 'fine' }, '想寄到不同門市？先填一間，進去後可以分開改') : null),
       h('div', { class: 'gate-foot' },
         last.preview ? h('button', { class: 'btn', type: 'button', onclick: () => { pvSkip = true; render(); } }, '跳過，看他的訂單 ›')
-          : pc.again ? h('button', { class: 'btn', type: 'button', onclick: () => { pc.again = false; render(); } }, '先看訂單') : null,
+          : pc.again || tc.again ? h('button', { class: 'btn', type: 'button', onclick: () => { pc.again = false; tc.again = ''; tc.no = false; render(); } }, '先看訂單') : null,
         last.preview ? null : h('button', { class: 'btn ghost', type: 'button', onclick: () => openChat(g.orders[0].orderId, true) }, '填不了？問團主')));
   }
 
@@ -768,6 +840,7 @@
         pr.store ? storeBox(o, pr) : (o.storeCode ? h('div', { class: 'store-now' },
           h('div', { class: 'grow' }, h('div', { class: 'fine' }, '📍 取貨門市'), h('b', null, storeLabel(o.storeCode, o.storeName)),
             o.storeLocked && !pr.closed ? h('div', { class: 'fine' }, '🔒 已交給好賣+寄送，不能再改。有問題請在下方「訂單問題聯絡」留言') : null)) : null),
+        pr.closed ? null : timeRow(o),
         o.noteCustomer ? h('div', { class: 'note' }, '團主：' + o.noteCustomer) : null,
         h('div', { class: 'line' }, h('span', null, itemText(o) || o.productName), h('b', null, money(o.amount))),
         h('div', { class: 'chips' },

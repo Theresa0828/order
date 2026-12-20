@@ -102,6 +102,52 @@
     return p.length < 10 ? '少 ' + (10 - p.length) + ' 碼' : '多 ' + (p.length - 10) + ' 碼';
   }
 
+  // ---------- 出貨時間：寄出日 → 到店日（和 Code.gs 的 HOLIDAYS、arriveOf_、shipTime_ 一樣，tests/ship.test.js 會比對）----------
+  const HOLIDAYS = {
+    '2026-12-25': '行憲紀念日', '2027-01-01': '元旦',
+    '2027-02-04': '春節', '2027-02-05': '春節', '2027-02-06': '春節', '2027-02-07': '春節', '2027-02-08': '春節', '2027-02-09': '春節', '2027-02-10': '春節',
+    '2027-02-28': '和平紀念日', '2027-03-01': '和平紀念日', '2027-04-04': '兒童節', '2027-04-05': '清明節', '2027-04-06': '清明節',
+    '2027-04-30': '勞動節', '2027-05-01': '勞動節', '2027-06-09': '端午節', '2027-09-15': '中秋節', '2027-09-28': '教師節',
+    '2027-10-10': '國慶日', '2027-10-11': '國慶日', '2027-10-25': '光復節', '2027-12-24': '行憲紀念日', '2027-12-25': '行憲紀念日',
+    '2027-12-31': '元旦', '2028-01-01': '元旦',
+  };
+  const isDay = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d));
+  const ship = {
+    HOLIDAYS,
+    KNOWN_TO: '2027-12-31', // 這天以後的國定假日還沒放進來
+    today: () => new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10), // 一律用台灣時間
+    add: (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10),
+    gap: (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5), // 從 a 到 b 差幾天
+    week: (d) => '日一二三四五六'[new Date(d + 'T00:00:00Z').getUTCDay()],
+    md: (d) => Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10)),
+    text: (d) => (isDay(d) ? ship.md(d) + '（' + ship.week(d) + '）' : ''),
+    arrive(day) {
+      let d = day;
+      while (HOLIDAYS[d]) d = ship.add(d, 1);
+      for (let n = 0; n < 2;) { d = ship.add(d, 1); if (!HOLIDAYS[d]) n++; }
+      return d;
+    },
+    pickBy: (arrive) => ship.add(arrive, 6), // 到店那天算第 1 天，7 天內要取
+    dates(day, arrive, today) {
+      let batchOn = ship.add(day, -2); if (batchOn < today) batchOn = today;
+      let askBy = ship.add(batchOn, -1); if (askBy < today) askBy = today;
+      return { ship: day, arrive, askBy, batchOn };
+    },
+    /** 寄出到到店中間有哪些國定假日 */
+    holidays(a, b) { const out = []; for (let d = a; d <= b; d = ship.add(d, 1)) if (HOLIDAYS[d] && !out.includes(HOLIDAYS[d])) out.push(HOLIDAYS[d]); return out; },
+    mark: (o) => { const p = String(o.shipAsk || '').split('｜'); return { ship: p[0] || '', arrive: p[1] || '', ans: p[2] || '', at: p[3] || '', extra: p[4] || '' }; },
+    /** 這筆預計哪天寄、他回答了沒；null＝還沒選寄出日，或選的那天過了 */
+    time(o, plans, today) {
+      let m = ship.mark(o);
+      if (o.batch) return m.ship ? m : null;
+      const p = (plans || {})[o.product];
+      if (!p || p.ship < (today || ship.today())) return null;
+      if (m.ship !== p.ship || m.arrive !== p.arrive) m = { ship: p.ship, arrive: p.arrive, ans: '', at: '', extra: '' };
+      m.askBy = p.askBy;
+      return m;
+    },
+  };
+
   // ---------- 出貨各步驟的圖示（同一套線條、同粗細）----------
   // 顏色：分批＝藍、好賣+＝灰、包貨＝牛皮紙棕、貼單＝紫、交寄＝綠；紅色只用在錯誤和警告
   const ICONS = {
@@ -495,5 +541,5 @@
       h('button', { onclick: () => { GB.resetDemo(); } }, '重設')));
   }
 
-  window.GB = { CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, normPhone, phoneBad, phoneOk, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, handleInAppBrowser, renderSignIn, getToken, signOut, api, mockBanner, decodeJwt };
+  window.GB = { CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, normPhone, phoneBad, phoneOk, ship, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, handleInAppBrowser, renderSignIn, getToken, signOut, api, mockBanner, decodeJwt };
 })();
