@@ -18,6 +18,7 @@
     logKind: 'manual', logWho: '', // 📜 更動紀錄：只看改單補單、只看誰
     msgTab: '', thread: '', // 💬 訊息：目前的分頁、打開的對話（訂單編號）
     plans: null, early: {}, // 每一團選的寄出日；early＝不等還沒回的，先分批
+    bopen: undefined, bstep: {}, blist: '', bmore: '', // ③ 分批：展開哪一團（''＝都收起來）、上次看到它在第幾步、打開「看名單」「其他」的是哪一團
     bpick: {}, // 建批次：每一團選的分法（'max'＝條數最多的先，或某一堆）
   };
   const EDIT_KEYS = ['payStatus', 'shipStatus', 'noteCustomer', 'noteInternal', 'email', 'changed', 'haomaiNo', 'storeCode', 'storeName', 'shipNo'];
@@ -416,7 +417,7 @@
         h('span', null, '⚠ ' + todoN + ' 筆要處理'), '›'));
     }
 
-    const due = dueItems();
+    const due = dueItems().filter((x) => !(x.batch && S.view === 'batch'));
     if (due.length) {
       root.appendChild(h('section', { class: 'card due', 'aria-label': '出貨提醒' }, h('b', { class: 'due-t' }, '📅 出貨提醒'),
         due.map((x) => h('button', { class: 'due-i' + (x.late ? ' late' : ''), type: 'button', onclick: x.go },
@@ -442,21 +443,23 @@
     doneBox = S.view === 'pay' ? h('div', { class: 'done-box' }) : null;
     if (doneBox) root.appendChild(doneBox);
     const closedN = all.filter(closed).length;
-    root.appendChild(h('div', { class: 'findall' },
+    const tools = h('div', { class: 'findall' },
       h('button', { class: 'btn' + (S.view === 'all' ? ' on' : ''), onclick: () => go('all') }, '👤 找人・看他的全部訂單'),
       h('button', { class: 'btn filter-btn' + (S.view === 'filter' ? ' on' : ''), onclick: () => go('filter') }, '🔎 備註・多匯・少匯'),
       h('button', { class: 'btn closed-btn' + (S.view === 'closed' ? ' on' : ''), onclick: () => go('closed') }, '🚫 已取消（' + closedN + '）'),
       h('button', { class: 'btn add-btn', onclick: () => openAdd() }, '➕ 補單'),
-      h('button', { class: 'btn log-btn', onclick: () => { LOG.key = null; go('log'); } }, '📜 更動紀錄')));
+      h('button', { class: 'btn log-btn', onclick: () => { LOG.key = null; go('log'); } }, '📜 更動紀錄'));
+    if (S.view !== 'batch') root.appendChild(tools); // ③ 分批：要做的事先看到，工具放下面
 
     const view = S.view;
     filterBar = view === 'filter' ? h('div', { class: 'prod-tabs filter-tabs', role: 'tablist', 'aria-label': '篩選條件' }) : null;
     if (filterBar) root.appendChild(filterBar);
     dateUI = view === 'pay' || view === 'filter' ? dateBox() : null;
     if (dateUI) root.appendChild(dateUI.el);
-    if (view !== 'todo') root.appendChild(searchBox(view));
+    if (view !== 'todo' && view !== 'batch') root.appendChild(searchBox(view));
     body = h('div');
     root.appendChild(body);
+    if (view === 'batch') root.appendChild(tools);
     renderBody();
   }
 
@@ -851,42 +854,42 @@
   function applyRows(arrs) {
     arrs.map(toObj).forEach((o) => { const i = S.byId.get(o.orderId); if (i !== undefined) S.rows[i] = o; });
   }
+  /**
+   * ③ 分批：一團一張卡，每張卡固定三步「選寄出日 → 大家確認 → 分批」，只給這一步的按鈕。
+   * 要你動手的排前面，只是在等回覆的排後面；一次只展開一張（206 手風琴）
+   */
   function viewBatch() {
-    const rows = pick(STAGE.batch);
+    const rows = mine().filter((o) => !closed(o) && STAGE.batch(o)).sort(byTime);
+    const all = new Map();
+    rows.slice().sort((a, b) => String(a.product).localeCompare(String(b.product))).forEach((o) => { if (!all.has(o.product)) all.set(o.product, []); all.get(o.product).push(o); });
+    const jobs = Array.from(all, ([code, os]) => batchJob(code, os));
+    const now = jobs.filter((j) => j.step !== 1).sort((a, b) => b.step - a.step); // 可以分批的先，再來是要選日期的
+    const wait = jobs.filter((j) => j.step === 1).sort((a, b) => a.p.batchOn.localeCompare(b.p.batchOn));
+    const first = (now[0] || wait[0] || {}).code;
+    const open = S.bopen === '' || all.has(S.bopen) ? S.bopen : first;
+    const part = (title, js) => {
+      if (!js.length) return;
+      body.appendChild(h('h2', { class: 'bp-sec' }, title));
+      js.forEach((j) => body.appendChild(jobCard(j, j.code === open)));
+    };
+    part(now.length > 1 ? '現在要做・' + now.length + ' 團' : '現在要做', now);
+    part(now.length ? '等大家回覆・先不用做' : '現在不用做，等大家回覆', wait);
+    if (!jobs.length) body.appendChild(h('p', { class: 'card' }, '沒有等分批的訂單'));
+
     // 先不排的：一筆錯，好賣+會整個檔案退回，所以有問題的不會排進來
     const why = new Map();
     mine().filter((o) => ok(o) && o.shipStatus === '未匯入' && !o.batch && held(o)).forEach((o) => {
       const k = held(o).replace(/^電話.*/, '電話不對');
       why.set(k, (why.get(k) || 0) + 1);
     });
-    const all = new Map();
-    rows.slice().sort((a, b) => String(a.product).localeCompare(String(b.product))).forEach((o) => { if (!all.has(o.product)) all.set(o.product, []); all.get(o.product).push(o); });
-    // 可以分批的：說可以取貨、而且到了分批日（或大家都回了、或團主說不等了）
-    const groups = new Map();
-    all.forEach((os, code) => {
-      const yes = os.filter((o) => timeState(o) === 'yes');
-      if (yes.length && (!S.plans || S.early[code] || GB.ship.today() >= S.plans[code].batchOn || !os.some((o) => timeState(o) === 'wait'))) groups.set(code, yes);
-    });
-    if (groups.size) {
-      body.appendChild(h('div', { class: 'now-hero st-batch' }, GB.icon('batch', GB.once('hero-batch').trim()),
-        h('div', { class: 'now-k' }, '現在要做'),
-        h('div', { class: 'now-t' }, '建立出貨批次'),
-        h('div', { class: 'now-s' }, '一批最多 ' + BATCH_MAX + ' 筆。同款式、同數量的會排在一起變成「一堆」，出貨幫手一堆一堆包，貼單時同一堆隨便拿一個貼。'),
-        h('div', { style: 'grid-column:1/-1' },
-          Array.from(groups.entries()).map(([code, os], i) => batchNew(code, os, i))),
-        S.q.batch ? h('div', { class: 'now-s fine' }, '只會排搜尋到的這幾筆') : null));
+    if (why.size) {
+      body.appendChild(h('details', { class: 'more bp-why' },
+        h('summary', null, '資料還沒好的 ' + Array.from(why.values()).reduce((a, b) => a + b, 0) + ' 筆，先不排'),
+        h('p', null, Array.from(why, ([k, n]) => k + ' ' + n + ' 筆').join('、') + '。處理好會自動出現在上面。'),
+        h('div', { class: 'acts' },
+          Array.from(why.keys()).some((k) => k !== '好賣+退件') ? h('button', { class: 'btn sm', type: 'button', onclick: () => go('store') }, '到 ② 門市處理 ›') : null,
+          why.has('好賣+退件') ? h('button', { class: 'btn sm', type: 'button', onclick: () => go('todo') }, '到「要處理」›') : null)));
     }
-    if (S.plans) all.forEach((os, code) => body.appendChild(planCard(code, os, groups.has(code))));
-    if (why.size && !S.q.batch) {
-      body.appendChild(h('div', { class: 'card soft-o' },
-        h('b', null, '先不排的 ' + Array.from(why.values()).reduce((a, b) => a + b, 0) + ' 筆'),
-        h('div', { class: 'fine' }, Array.from(why, ([k, n]) => k + ' ' + n + ' 筆').join('、') + '。處理好會自動出現在這裡。'),
-        h('div', { class: 'acts', style: 'margin-top:8px' },
-          Array.from(why.keys()).some((k) => k !== '好賣+退件') ? h('button', { class: 'btn sm', onclick: () => go('store') }, '到 ② 門市處理 ›') : null,
-          why.has('好賣+退件') ? h('button', { class: 'btn sm', onclick: () => go('todo') }, '到「要處理」›') : null)));
-    }
-    if (S.plans && rows.length) return; // 名單已經分在每一團的卡片裡
-    list(rows, { key: 'name', showStore: true }, S.q.batch ? '找不到「' + S.q.batch + '」' : '沒有等分批的訂單');
   }
 
   // ---------- 寄出日：選日期 → 消費者確認 → 分批 → 寄出 ----------
@@ -899,42 +902,108 @@
   const calUrl = (title, d) => 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + encodeURIComponent(title) + '&dates=' + d.replace(/-/g, '') + '/' + GB.ship.add(d, 1).replace(/-/g, '');
   const calBtn = (label, title, d) => h('a', { class: 'btn sm', href: calUrl(title, d), target: '_blank', rel: 'noopener noreferrer' }, label);
 
-  function planCard(code, os, ready) {
+  const BSTEPS = ['選寄出日', '大家確認', '分批'];
+  /** 這一團現在在第幾步：0 選寄出日、1 等大家確認、2 可以分批（後端還是舊版：沒有前兩步） */
+  function batchJob(code, os) {
     const T = GB.ship.today();
-    const p = S.plans[code];
-    const name = pname(code);
-    if (!p || p.ship < T) {
-      return h('section', { class: 'card plan' },
-        h('div', { class: 'row' }, h('h2', { class: 'grow' }, name), h('span', { class: 'pill ' + (p ? 'red' : 'gray') }, p ? GB.ship.md(p.ship) + ' 已經過了' : '還沒選寄出日')),
-        h('p', null, os.length + ' 筆資料都好了。', p ? '選下一次的寄出日，讓他們再確認一次。' : '商品拿到手後選寄出日，讓大家確認能不能取貨，才能分批。'),
-        h('button', { class: 'btn go big full', type: 'button', onclick: () => planSheet(code) }, '📅 選寄出日'));
-    }
-    const by = { yes: [], wait: [], no: [] };
+    const p = S.plans ? S.plans[code] : null;
+    const by = { yes: [], wait: [], no: [], none: [] };
     os.forEach((o) => by[timeState(o)].push(o));
-    const num = (n, t, c) => h('div', { class: c + (n ? '' : ' zero') }, h('b', null, n), t);
-    const say = ready ? (by.wait.length ? '可以分批了（在上面）。還沒回的 ' + by.wait.length + ' 筆不會排進去。' : '都回覆了，可以分批（在上面）。')
-      : T >= p.batchOn ? '今天要分批，但還沒有人確認。先提醒他們，或問過本人後放行。'
-        : by.wait.length ? '等大家回覆，' + GB.ship.text(p.batchOn) + '再分批。' : '都說不方便，選下一次的寄出日。';
-    const c = h('section', { class: 'card plan' },
-      h('div', { class: 'row' }, h('h2', { class: 'grow' }, name), h('button', { class: 'btn sm', type: 'button', onclick: () => planSheet(code) }, '改寄出日')),
-      planLine(p, T),
-      h('div', { class: 'pl-num' }, num(by.yes.length, '可以取貨', 'yes'), num(by.wait.length, '還沒回', 'wait'), num(by.no.length, '不方便', 'no')),
-      h('p', { class: 'b' }, say),
-      by.wait.length ? h('button', { class: 'btn full', type: 'button', onclick: () => copyPlan(code, p, by.wait) }, '📋 複製提醒文字（還沒回 ' + by.wait.length + ' 筆）') : null,
-      !ready && by.yes.length ? h('button', { class: 'btn ghost', type: 'button', onclick: () => { S.early[code] = true; render(); window.scrollTo(0, 0); } }, '不等了，先排說可以的 ' + by.yes.length + ' 筆') : null);
-    const fold = (title, rows, opt) => {
-      if (!rows.length) return;
-      const d = h('details', { class: 'more', open: !!S.q.batch }, h('summary', null, title + '（' + rows.length + '）'));
-      rows.forEach((o) => d.appendChild(card(o, opt(o))));
-      c.appendChild(d);
-    };
+    const j = { code, os, p, by, T, step: 1 };
+    if (!S.plans) j.step = 2;
+    else if (!p || p.ship < T || by.no.length === os.length) j.step = 0;
+    else if (by.yes.length && (S.early[code] || T >= p.batchOn || !by.wait.length)) j.step = 2;
+    return j;
+  }
+
+  /** 三步進度（309 步驟進度條）：剛往前一步時，線會延伸過去、上一步打勾 */
+  function batchTrack(j) {
+    const was = S.bstep[j.code];
+    S.bstep[j.code] = j.step;
+    const moved = was !== undefined && was < j.step;
+    const ol = h('ol', { class: 'bp-tr' + (moved ? ' play' : ''), style: '--p:' + (moved ? was : j.step) / 2 }, BSTEPS.map((t, i) => h('li', {
+      class: i < j.step ? 'done' + (moved && i >= was ? ' pop' : '') : i === j.step ? 'now' : '', 'aria-current': i === j.step ? 'step' : null,
+    }, h('i', { 'aria-hidden': 'true' }, i < j.step ? '✓' : i + 1), h('span', null, t))));
+    if (moved) setTimeout(() => ol.style.setProperty('--p', j.step / 2), 60);
+    return ol;
+  }
+
+  function jobCard(j, open) {
+    const { code, os, p, by, step } = j;
+    const n = os.length;
+    const brief = step === 2 ? (by.yes.length === n ? '都可以分批了' : by.yes.length + ' 筆可以分批') : step === 0 ? (!p ? '要選寄出日' : p.ship < j.T ? GB.ship.md(p.ship) + ' 已過，要重選寄出日' : '都不方便，要重選寄出日')
+      : j.T >= p.batchOn ? '今天要分批，還沒有人說可以' : '還有 ' + by.wait.length + ' 筆沒回・' + GB.ship.md(p.batchOn) + ' 分批';
+    const inner = h('div', { class: 'bp-in' }, S.plans ? batchTrack(j) : null, [batchPick, batchWait, batchMake][step](j), step && p ? h('div', { class: 'bp-day' },
+      h('span', { class: 'grow' }, h('b', null, GB.ship.text(p.ship) + '寄'), ' → ' + GB.ship.text(p.arrive) + '到'),
+      h('button', { class: 'btn sm', type: 'button', onclick: () => planSheet(code) }, '改日期')) : null,
+    step ? batchMore(j) : null);
+    const fold = h('div', { class: 'bp-b' }, inner);
+    fold.inert = !open;
+    const head = h('button', { class: 'bp-h', type: 'button', 'aria-expanded': String(open), onclick: () => {
+      const to = !box.classList.contains('open');
+      S.bopen = to ? code : '';
+      body.querySelectorAll('.bp').forEach((x) => { // 一次只開一張
+        const on = to && x === box;
+        x.classList.toggle('open', on);
+        x.querySelector('.bp-h').setAttribute('aria-expanded', String(on));
+        x.querySelector('.bp-b').inert = !on;
+      });
+    } }, h('span', { class: 'grow' }, h('b', null, pname(code)), h('small', null, n + ' 筆・' + brief)), h('span', { class: 'bp-x', 'aria-hidden': 'true' }));
+    const box = h('section', { class: 'bp' + (open ? ' open' : '') }, head, fold);
+    return box;
+  }
+
+  // 第 1 步
+  function batchPick(j) {
+    const again = !!j.p;
+    return [h('h3', null, again ? '選下一次的寄出日' : '先選哪天寄出'),
+      h('p', null, again ? '上次的日期不能用了，選好後請大家再確認一次。' : '商品到手了再選。選好後請大家確認能不能取貨，才能分批。'),
+      h('button', { class: 'btn go big full cue' + GB.once('cue-plan-' + j.code), type: 'button', onclick: () => planSheet(j.code) }, '📅 選寄出日')];
+  }
+  // 第 2 步
+  function batchWait(j) {
+    const { by, p, os } = j;
+    const got = os.length - by.wait.length;
+    const late = j.T >= p.batchOn;
+    return [h('h3', null, late ? '今天要分批，但還沒有人說可以' : '等大家確認能不能取貨'),
+      h('div', { class: 'bp-bar', role: 'img', 'aria-label': os.length + ' 筆裡 ' + got + ' 筆回覆了' }, h('i', { style: 'width:' + got / os.length * 100 + '%' })),
+      h('p', null, h('b', null, got + ' / ' + os.length + ' 筆回覆了'), late ? '。提醒他們，或問過本人後在名單裡放行。' : '。' + GB.ship.text(p.batchOn) + '再來分批就好。'),
+      h('button', { class: 'btn big full' + (late ? ' go' : ''), type: 'button', onclick: () => copyPlan(j.code, p, by.wait) }, '📋 提醒還沒回的 ' + by.wait.length + ' 筆')];
+  }
+  // 第 3 步
+  function batchMake(j) {
+    const { code, by } = j;
+    const t = batchTake(code, by.yes);
+    const id = nextBatch(code);
+    const left = [by.wait.length ? '還沒回 ' + by.wait.length + ' 筆' : '', by.no.length ? '不方便 ' + by.no.length + ' 筆' : ''].filter(Boolean);
+    return [h('h3', null, '可以分批了'),
+      h('p', null, (S.plans ? '說可以取貨的 ' : '') + t.take.length + ' 筆，排成第 ' + id + ' 批。' + (left.length ? left.join('、') + '，這次不排。' : '') + (t.take.length < by.yes.length ? '其他 ' + (by.yes.length - t.take.length) + ' 筆留到下一批。' : '')),
+      h('button', { class: 'btn go big full cue' + GB.once('cue-batch-' + code), type: 'button', onclick: (e) => makeBatch(code, t.take, id, e.currentTarget) }, '建立第 ' + id + ' 批（' + t.take.length + ' 筆）')];
+  }
+
+  // 不是每次都要用的：名單、日期、行事曆，都收起來
+  function batchMore(j) {
+    const { code, by, p, step } = j;
+    const name = pname(code);
     const let1 = (o) => [['問過本人，放行', 'sm', () => okTime(o)]];
-    fold('還沒回', by.wait, (o) => ({ key: 'name', showStore: true, actions: let1(o) }));
-    fold('不方便，等下次寄', by.no, (o) => ({ key: 'name', showStore: true, flags: [h('span', { class: 'pill gray' }, timeOf(o).extra ? GB.ship.text(timeOf(o).extra) + '以後可以' : '沒說哪天可以')], actions: let1(o) }));
-    fold('可以取貨', by.yes, () => ({ key: 'name', showStore: true }));
-    c.appendChild(h('div', { class: 'acts pl-cal' }, h('span', { class: 'fine' }, '讓手機提醒我：'),
-      calBtn('分批日加到行事曆', '分批：' + name, p.batchOn), calBtn('寄出日加到行事曆', '寄出：' + name, p.ship)));
-    return c;
+    const keep = (k) => (e) => { if (e.target.open) S[k] = code; else if (S[k] === code && e.target.isConnected) S[k] = ''; }; // 重新整理後還是打開的
+    const part = (title, rows, opt) => (rows.length ? [h('h4', null, title + '・' + rows.length + ' 筆'), rows.map((o) => card(o, Object.assign({ key: 'name', showStore: true }, opt(o))))] : null);
+    const people = h('details', { class: 'bp-d', open: S.blist === code, ontoggle: keep('blist') }, h('summary', null, '看名單'),
+      part('還沒回', by.wait, (o) => ({ actions: let1(o) })),
+      part('這次不方便，等下次寄', by.no, (o) => ({ flags: [h('span', { class: 'pill gray' }, timeOf(o).extra ? GB.ship.text(timeOf(o).extra) + '以後可以' : '沒說哪天可以')], actions: let1(o) })),
+      part('可以取貨', by.yes, () => ({})));
+    const t = step === 2 ? batchTake(code, by.yes) : null;
+    const opts = [
+      step === 2 && by.wait.length ? [h('h4', null, '還沒回的 ' + by.wait.length + ' 筆'),
+        h('button', { class: 'btn', type: 'button', onclick: () => copyPlan(code, p, by.wait) }, '📋 再提醒一次')] : null,
+      step === 1 && by.yes.length ? [h('h4', null, '不想等了'), h('p', null, '先排說可以的 ' + by.yes.length + ' 筆，還沒回的這次不排。'),
+        h('button', { class: 'btn', type: 'button', onclick: () => { S.early[code] = true; S.bopen = code; render(); } }, '現在就分批')] : null,
+      t && t.piles.length > 1 ? [h('h4', null, '這批要排哪些款式'),
+        h('div', { class: 'chips' }, t.chip('max', '全部（條數多的先）'), t.piles.map((x) => t.chip(x.key, '只排 ' + x.name, x.items.length)))] : null,
+      p ? [h('h4', null, '全部日期'), planLine(p, j.T),
+        h('div', { class: 'acts' }, calBtn('分批日加到行事曆', '分批：' + name, p.batchOn), calBtn('寄出日加到行事曆', '寄出：' + name, p.ship))] : null,
+    ].filter(Boolean);
+    return h('div', { class: 'bp-more' }, people, opts.length ? h('details', { class: 'bp-d', open: S.bmore === code, ontoggle: keep('bmore') }, h('summary', null, '其他'), opts) : null);
   }
 
   function planText(code, d, rows, moved) {
@@ -1002,6 +1071,7 @@
         const res = await GB.api('setShipPlan', { product: code, ship: d.ship, arrive: d.arrive, rest: restBox.checked, batches: bs.map((x) => x.b) });
         S.plans = res.plans;
         delete S.early[code];
+        S.bopen = code;
         applyRows(res.rows);
         sheet.close();
         render();
@@ -1029,9 +1099,9 @@
       if (!p) return;
       const n = (s) => os.filter((o) => timeState(o) === s).length;
       const on = '・' + GB.ship.md(p.ship) + ' 寄';
-      if (p.ship < T) out.push({ d: p.ship, late: true, when: '過期了', text: pname(code) + ' 還有 ' + os.length + ' 筆沒寄，選下一次寄出日', go: () => planSheet(code) });
-      else if (T >= p.batchOn && n('yes')) out.push({ d: p.batchOn, late: T > p.batchOn, when: T > p.batchOn ? '該分批了' : '今天分批', text: pname(code) + ' ' + n('yes') + ' 筆' + on, go: to('batch', code) });
-      else if (T >= p.askBy && n('wait')) out.push({ d: p.askBy, when: '回覆截止', text: pname(code) + ' 還有 ' + n('wait') + ' 筆沒回' + on, go: to('batch', code) });
+      if (p.ship < T) out.push({ d: p.ship, batch: true, late: true, when: '過期了', text: pname(code) + ' 還有 ' + os.length + ' 筆沒寄，選下一次寄出日', go: () => planSheet(code) });
+      else if (T >= p.batchOn && n('yes')) out.push({ d: p.batchOn, batch: true, late: T > p.batchOn, when: T > p.batchOn ? '該分批了' : '今天分批', text: pname(code) + ' ' + n('yes') + ' 筆' + on, go: to('batch', code) });
+      else if (T >= p.askBy && n('wait')) out.push({ d: p.askBy, batch: true, when: '回覆截止', text: pname(code) + ' 還有 ' + n('wait') + ' 筆沒回' + on, go: to('batch', code) });
     });
     batches((x) => !isDone(x) && liveOf(x.os).length > 0).forEach((x) => {
       const m = batchDay(liveOf(x.os));
@@ -1045,29 +1115,19 @@
     return out.sort((a, b) => a.d.localeCompare(b.d));
   }
 
-  // 一團一列：選分法（條數最多的先／只排某一堆）→ 建立批次
-  function batchNew(code, os, i) {
+  // 這一批排哪些：條數最多的先，或只排某一堆
+  function batchTake(code, os) {
     const piles = GB.pile.group(os);
     let pick = S.bpick[code];
     if (pick !== 'max' && !piles.some((p) => p.key === pick)) pick = 'max';
     const take = pick === 'max'
       ? os.slice().sort((a, b) => GB.pile.cmp(a, b) || byTime(a, b)).slice(0, BATCH_MAX)
       : piles.find((p) => p.key === pick).items.slice().sort(byTime).slice(0, BATCH_MAX);
-    const inTake = GB.pile.group(take);
-    const id = nextBatch(code);
     const chip = (key, label, n) => h('button', {
       class: 'chip' + (pick === key ? ' on' : ''), type: 'button', 'aria-pressed': String(pick === key),
       onclick: () => { S.bpick[code] = key; render(); },
     }, label, n !== undefined ? h('span', { class: 'n' }, n + ' 筆') : null);
-    return h('div', { class: 'batch-new col' },
-      h('div', { class: 'grow' }, h('b', null, pname(code)), h('div', { class: 'fine' }, os.length + ' 筆等分批')),
-      h('div', { class: 'fine b' }, '怎麼排這一批'),
-      h('div', { class: 'chips' },
-        chip('max', '條數最多的先'),
-        piles.length > 1 ? piles.map((p) => chip(p.key, '只排 ' + p.name, p.items.length)) : null),
-      h('div', { class: 'fine' }, '這批會有 ' + inTake.length + ' 堆：' + inTake.map((p) => p.name + '（' + p.items.length + '）').join('、')
-        + (take.length < os.length ? '・其他 ' + (os.length - take.length) + ' 筆留到下一批' : '')),
-      h('button', { class: 'btn st' + (i === 0 ? ' cue' + GB.once('cue-batch') : ''), onclick: (e) => makeBatch(code, take, id, e.currentTarget) }, '建立第 ' + id + ' 批（' + take.length + ' 筆・' + inTake.length + ' 堆）'));
+    return { piles, pick, take, chip };
   }
 
   async function makeBatch(code, rows, id, btn) {
@@ -1279,6 +1339,8 @@
     const noNo = c((o) => !o.shipNo);
     const bd = batchDay(live);
     if (bd && bd.ship > GB.ship.today()) lines.push('⚠ 跟消費者說的是 ' + GB.ship.text(bd.ship) + '寄，今天還沒到');
+    const hold = c((o) => o.shipStatus !== '已出貨' && timeHeld(o));
+    if (hold) lines.push('⚠ ' + hold + ' 筆還沒說新的日期可以取貨，先不要寄，不會改成已出貨');
     if (noNo) lines.push('⚠ ' + noNo + ' 筆還沒有寄件編號，不會改成已出貨');
     if (c((o) => !!o.shipNo && !o.labeledAt)) lines.push('⚠ 有包裹還沒勾「貼好」，確定都貼了再按');
     lines.push('按了之後，消費者會看到「已出貨，等全家簡訊取貨」。');
@@ -1288,9 +1350,9 @@
       applyRows(res.rows);
       render();
       const ids = res.rows.map((r) => toObj(r).orderId);
-      toast('第 ' + b + ' 批 ' + res.count + ' 筆已出貨' + (res.skipped.length ? '；' + res.skipped.length + ' 筆沒改：' + res.skipped[0].reason : ''), !!res.skipped.length, {
+      toast('第 ' + b + ' 批 ' + res.count + ' 筆已出貨' + (res.skipped.length ? '；' + res.skipped.length + ' 筆沒改：' + res.skipped[0].reason : ''), !!res.skipped.length, res.count ? {
         label: '復原', fn: () => unship(b, ids),
-      });
+      } : null);
     } catch (e) { toast(e.message, true); }
   }
   async function unship(b, ids) {
@@ -2325,6 +2387,13 @@
     });
     return out;
   }
+  // 試算表裡「日期｜日期｜可以…」這種格式，換成看得懂的話
+  function markText(label, v) {
+    const p = String(v || '').split('｜');
+    if (p.length < 2) return v;
+    if (label === '取貨時間確認') return GB.ship.md(p[0]) + ' 寄・' + GB.ship.md(p[1]) + ' 到店，' + (p[2] === '可以' ? '可以取貨' : p[2] === '不行' ? '不方便' : '等他確認') + (p[4] === '團主' ? '（團主放行）' : p[4] ? '，' + GB.ship.md(p[4]) + ' 以後可以' : '');
+    return label === '手機核對' ? (p[2] === '團主' ? '團主放行' : '本人核對過') : v;
+  }
   function logCard(g, inOrder) {
     const e = g[0];
     const why = Array.from(new Set(g.map((x) => x[7]).filter(Boolean)));
@@ -2333,7 +2402,7 @@
     return h('div', { class: 'lg' + (manual ? ' manual' : '') + (e[2] === '寫入失敗' ? ' bad' : '') },
       h('div', { class: 'lg-top' }, h('b', { class: 'mono' }, e[0].slice(0, 16)), h('span', { class: 'pill ' + (e[2] === '寫入失敗' ? 'red' : manual ? 'o' : 'gray') }, e[2]),
         e[3] && !inOrder ? (o ? h('button', { class: 'lg-id', type: 'button', onclick: () => openDetail(e[3]) }, e[3] + ' ' + (o.name || '') + ' ›') : h('span', null, e[3])) : null),
-      g.slice().reverse().map((x) => h('div', { class: 'lg-f' }, x[4]
+      g.slice().reverse().map((x0) => (/｜/.test(x0[5] + x0[6]) ? x0.map((v, i) => (i === 5 || i === 6 ? markText(x0[4], v) : v)) : x0)).map((x) => h('div', { class: 'lg-f' }, x[4]
         ? [(x[4] === '應付金額' ? '訂購金額' : x[4]) + '：', x[5] ? [h('s', null, x[5]), ' → '] : manual && e[2] === '手動補單' ? '' : '空白 → ', h('b', null, x[6] || '空白')] : x[6])),
       why.length ? h('div', { class: 'lg-why' }, '原因：' + why.join('；')) : null,
       h('div', { class: 'fine' }, whoText(e[1], e[8])));

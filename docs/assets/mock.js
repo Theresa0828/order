@@ -461,6 +461,7 @@
   // ---------- 出貨時間（和 Code.gs 一樣的規則）----------
   const shipTime = (r, db) => GB.ship.time({ product: r[F.product], batch: r[F.batch], shipAsk: r[F.shipAsk] }, db.plans);
   const shipMark = (r) => GB.ship.mark({ shipAsk: r[F.shipAsk] });
+  const shipHold = (r) => { const m = shipMark(r); return !r[F.batch] || !m.ship || m.ans === '可以' || r[F.shipStatus] === '已出貨' ? '' : m.ans === '不行' ? '他說這天不方便取貨' : '寄出日改過，他還沒確認'; };
   const shipOpen = (r, t) => !!t && r[F.payStatus] === '下單成功' && (r[F.batch] ? ['未匯入', '已匯入好賣+'].includes(r[F.shipStatus]) && !t.ans && t.ship >= GB.ship.today() : r[F.shipStatus] === '未匯入');
   function publicShip(r, db) {
     const t = r[F.payStatus] === '下單成功' && r[F.shipStatus] !== '缺貨' ? shipTime(r, db) : null;
@@ -597,7 +598,7 @@
       orderId: r[F.orderId], product: r[F.product], productName: r[F.productName], variant: r[F.variant], qty: r[F.qty], name: String(r[F.name] || ''),
       last3: d.length >= 3 ? d.slice(-3) : '', storeCode: String(r[F.storeCode] || ''), storeName: String(r[F.storeName] || ''), hmStore: String(r[F.hmStore] || ''),
       haomaiNo: String(r[F.haomaiNo] || ''), shipNo: String(r[F.shipNo] || ''), batch: String(r[F.batch] || ''), seq: Number(r[F.seq]) || 0,
-      packed: !!String(r[F.packedAt] || ''), labeled: !!String(r[F.labeledAt] || ''), shipStatus: r[F.shipStatus], shipOn: shipMark(r).ship, cancelled: r[F.payStatus] !== '下單成功', updatedAt: r[F.updatedAt],
+      packed: !!String(r[F.packedAt] || ''), labeled: !!String(r[F.labeledAt] || ''), shipStatus: r[F.shipStatus], shipOn: shipMark(r).ship, hold: r[F.payStatus] === '下單成功' ? shipHold(r) : '', cancelled: r[F.payStatus] !== '下單成功', updatedAt: r[F.updatedAt],
     };
   }
   const bump = (r, who) => { r[F.version]++; r[F.updatedAt] = now(); r[F.updatedBy] = who; };
@@ -645,6 +646,7 @@
           if (s0 === '已出貨') return;
           if (r[F.payStatus] !== '下單成功') { skipped.push({ orderId: id, reason: '訂單已取消' }); return; }
           if (s0 !== '已匯入好賣+' || !String(r[F.shipNo])) { skipped.push({ orderId: id, reason: '還沒有寄件編號' }); return; }
+          if (shipHold(r)) { skipped.push({ orderId: id, reason: shipHold(r) }); return; }
           r[F.shipStatus] = '已出貨';
           db.log.push([now(), email, '這批已寄出', id, LABELS.shipStatus, s0, '已出貨']);
         }
@@ -869,7 +871,7 @@
           results.push({ orderId: c.orderId, ok: false, reason: 'PHONE_WAIT' }); return;
         }
         const mk = shipMark(r);
-        if (['已匯入好賣+', '已出貨'].includes(c.fields.shipStatus) && mk.ans !== '可以' && !(r[F.batch] && !mk.ship) && (r[F.shipStatus] === '未匯入' || (r[F.shipStatus] === '缺貨' && !r[F.exportedAt]))) {
+        if (['已匯入好賣+', '已出貨'].includes(c.fields.shipStatus) && mk.ans !== '可以' && !(r[F.batch] && !mk.ship) && (r[F.shipStatus] === '未匯入' || (r[F.shipStatus] === '缺貨' && !r[F.exportedAt]) || (c.fields.shipStatus === '已出貨' && shipHold(r)))) {
           results.push({ orderId: c.orderId, ok: false, reason: 'TIME_WAIT' }); return;
         }
         const st = 'shipAsk' in c.fields ? shipTime(r, db) : null;

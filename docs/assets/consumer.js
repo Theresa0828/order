@@ -115,6 +115,7 @@
     }
     if (noCheck(o)) return Object.assign({ at: o.packing ? 3 : 2, tab: 'ok' }, asking);
     if (hasStore && askTime(o)) return { at: 3, todo: true, store, pill: ['請確認時間', 'o'], tab: 'ok', msg: ['act', '👉 請確認能不能取貨', '沒確認，團主不能寄出'] };
+    if (o.packing && o.ship && o.ship.ans === 'no') return { at: 3, store, pill: ['等團主處理', 'b'], tab: 'ok', msg: ['wait', '⏳ 你說這次不方便取貨', '團主會先不寄。要改成可以，請在下面留言給團主'] };
     if (o.packing || s === '已匯入好賣+' || s === '已在好賣+下單') {
       return { at: 3, store, pill: ['包貨理貨中', 'green'], tab: 'ok', msg: ['ok', '📦 包貨理貨中', (o.ship ? '預計 ' + GB.ship.text(o.ship.date) + '寄出' : '團主正在包貨，寄出後這裡會更新') + pickupPay()] };
     }
@@ -386,7 +387,7 @@
       tc.again = ''; tc.no = false; tc.after = '';
       render();
       window.scrollTo(0, 0);
-      GB.toast(ok ? '收到！' + GB.ship.text(o.ship.date) + '寄出，到店會傳簡訊' : '知道了，這次先不寄，下次寄出前再問你');
+      GB.toast(ok ? '收到！' + GB.ship.text(o.ship.date) + '寄出，到店會傳簡訊' : o.packing ? '知道了，會請團主先不要寄' : '知道了，這次先不寄，下次寄出前再問你');
     } catch (e) {
       btn.disabled = false;
       GB.toast(e.message, true);

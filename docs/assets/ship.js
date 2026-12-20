@@ -133,7 +133,7 @@
     const live = xs.filter((x) => !x.cancelled);
     const c = (fn) => live.filter(fn).length;
     const g = {
-      b, xs, live, n: live.length, gone: xs.filter((x) => x.cancelled && x.shipStatus !== '已出貨'),
+      b, xs, live, n: live.length, gone: xs.filter((x) => x.cancelled && x.shipStatus !== '已出貨'), hold: live.filter((x) => x.hold), // hold＝改過寄出日、他還沒說可以
       packed: c((x) => x.packed), withNo: c((x) => !!x.shipNo), labeled: c((x) => x.labeled), shipped: c((x) => x.shipStatus === '已出貨'),
     };
     g.done = g.n > 0 && g.shipped === g.n;
@@ -227,6 +227,7 @@
         h('div', { class: 'grow' }, h('b', null, pname(g.b.charAt(0))), h('div', { class: 'fine' }, '第 ' + g.b.slice(1) + ' 批・' + g.n + ' 個包裹'), shipOn(g) ? h('div', { class: 'b' }, shipOn(g)) : null),
         pill),
       g.gone.length ? h('div', { class: 'warn-box' }, '⚠ ' + g.gone.length + ' 筆取消了，不要寄') : null,
+      g.hold.length ? h('div', { class: 'warn-box' }, '⚠ ' + g.hold.length + ' 筆先不要寄') : null,
       bar(g.n, g.packed, '包好', 'st-pack'),
       bar(g.n, g.labeled, '貼好', 'st-label'));
   }
@@ -243,6 +244,11 @@
     if (g.gone.length) {
       root.appendChild(h('div', { class: 'warn-box big' }, '⚠ 這幾筆取消了，包裹拿出來，不要寄：',
         h('div', null, g.gone.map((x) => h('b', { class: 'mono' }, seqLabel(x) + ' ' + writeText(x) + '　')))));
+    }
+    if (g.hold.length) {
+      root.appendChild(h('div', { class: 'warn-box big' }, '⚠ 這幾包先放旁邊，等團主說可以再寄：',
+        Array.from(new Set(g.hold.map((x) => x.hold))).map((why) => h('div', { class: 'wb-l' }, why + '：',
+          g.hold.filter((x) => x.hold === why).map((x) => h('b', { class: 'mono' }, seqLabel(x) + ' ' + writeText(x) + '　'))))));
     }
     // 309 步驟進度條：完成的打勾，現在這步放大，連接線填到做完的地方
     const ok = { pack: g.packed === g.n, label: g.labeled === g.n, send: g.done };
@@ -428,6 +434,7 @@
   async function send(g) {
     const lines = ['第 ' + g.b + ' 批 ' + g.n + ' 個包裹都交寄了？', '包好 ' + g.packed + ' / ' + g.n + '・貼好 ' + g.labeled + ' / ' + g.n];
     if (g.labeled < g.n) lines.push('⚠ 還有 ' + (g.n - g.labeled) + ' 個沒勾「貼好」');
+    if (g.hold.length) lines.push('⚠ ' + g.hold.length + ' 包要先放旁邊，不會改成已出貨');
     lines.push('按了之後，消費者會看到「已出貨」。');
     if (!(await GB.ask(lines.join('\n'), '都寄出了'))) return;
     try {
@@ -435,9 +442,9 @@
       res.items.forEach(setItem);
       render();
       const ids = res.items.map((x) => x.orderId);
-      toast('第 ' + g.b + ' 批 ' + res.count + ' 個已出貨' + (res.skipped.length ? '；' + res.skipped.length + ' 個沒改：' + res.skipped[0].reason : ''), !!res.skipped.length, {
+      toast('第 ' + g.b + ' 批 ' + res.count + ' 個已出貨' + (res.skipped.length ? '；' + res.skipped.length + ' 個沒改：' + res.skipped[0].reason : ''), !!res.skipped.length, res.count ? {
         label: '復原', fn: () => unship(g, ids),
-      });
+      } : null);
     } catch (e) { toast(e.message, true); }
   }
 

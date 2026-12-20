@@ -1172,7 +1172,7 @@ test('出貨幫手：只能用出貨幫手頁，看不到 Email、完整電話�
   assert.strictEqual(cs.reduce((n, x) => n + x[1], 0), orders().filter((r) => r[F.product] === 'C').length);
   const it = list.items.find((x) => x.orderId === ids[0]);
   assert.deepStrictEqual(Object.keys(it).sort(), ['batch', 'cancelled', 'haomaiNo', 'hmStore', 'labeled', 'last3', 'name', 'orderId', 'packed', 'product', 'productName',
-    'qty', 'seq', 'shipNo', 'shipOn', 'shipStatus', 'storeCode', 'storeName', 'updatedAt', 'variant'].sort(), '只有包貨、貼單要用的欄位');
+    'hold', 'qty', 'seq', 'shipNo', 'shipOn', 'shipStatus', 'storeCode', 'storeName', 'updatedAt', 'variant'].sort(), '只有包貨、貼單要用的欄位');
   assert.strictEqual(it.last3, gas.normPhone_(byId(ids[0])[F.phone]).slice(-3));
   assert.strictEqual(it.batch, batch);
   assert.ok(!list.items.some((x) => !x.batch), '沒排進批次的不給');
@@ -1611,6 +1611,31 @@ test('出貨時間：選寄出日 → 本人確認才能分批；說不方便的
   put(c, { shipAsk: '人工' });
   assert.strictEqual(call(owner, 'exportHaomai', { orderIds: [a, b, c] }).rows.length, 3);
   assert.strictEqual(mine(a).ship.open, false);
+  // 匯出後又改日期：他沒說可以之前，這一包不會被標成已出貨，出貨幫手頁看得到原因；團主放行後才可以
+  const t3 = gas.readOrders_();
+  [a, b, c].forEach((id, n) => { t3.rows[t3.byId[id]][F.shipNo] = 'TESTNO' + n; });
+  gas.writeOrders_(t3, { [t3.byId[a]]: 1, [t3.byId[b]]: 1, [t3.byId[c]]: 1 });
+  call(owner, 'setShipPlan', { product: 'D', ship: day(9), batches: [b1.batch] });
+  const m2 = mine(a).ship;
+  assert.strictEqual(m2.open, true);
+  assert.strictEqual(call(mail, 'shipAnswer', { ship: m2.date, arrive: m2.arrive, ok: false }).count, 2);
+  const onShip = (id) => call(owner, 'shipList').items.find((x) => x.orderId === id);
+  assert.match(onShip(a).hold, /不方便/);
+  assert.match(onShip(c).hold, /還沒確認/);
+  const sent = call(owner, 'shipBatch', { batch: b1.batch });
+  assert.deepStrictEqual([sent.count, sent.skipped.length], [0, 3], JSON.stringify(sent));
+  assert.strictEqual(put(a, { shipStatus: '已出貨' }).reason, 'TIME_WAIT');
+  assert.ok(put(c, { shipAsk: '人工' }).ok);
+  assert.strictEqual(onShip(c).hold, '');
+  assert.deepStrictEqual(call(owner, 'shipBatch', { batch: b1.batch }).items.map((x) => x.orderId), [c]);
+  // 奇怪的輸入：都要擋下，不能寫進試算表，也不能當掉
+  ['<img src=x onerror=alert(1)>', '=HYPERLINK("x")', "' OR 1=1 --", '9'.repeat(20000), null, {}, [], 0].forEach((x) => {
+    const bad = JSON.stringify(x).slice(0, 30);
+    assert.strictEqual(call(owner, 'setShipPlan', { product: 'D', ship: x, rest: true }).error, 'BAD_REQUEST', '寄出日 ' + bad);
+    assert.ok(['BAD_REQUEST', 'NOT_FOUND'].includes(call(owner, 'setShipPlan', { product: x, ship: day(5), rest: true }).error), '團 ' + bad);
+    assert.ok(['STATE', 'BAD_REQUEST', 'LIMIT'].includes(call('weird.input@gmail.com', 'shipAnswer', { ship: x, arrive: x, ok: false, after: x }).error), '回答 ' + bad);
+    assert.ok(call(mail, 'checkPhone', { orderId: a, phone: x }).error, '手機 ' + bad);
+  });
   // 選的那天過了：當作還沒選
   const plans = JSON.parse(E.props.get('SHIP_PLANS'));
   plans.D.ship = day(-1);

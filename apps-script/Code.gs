@@ -740,6 +740,12 @@ function shipOpen_(r, t) {
   if (r[F.shipStatus] !== '未匯入' && r[F.shipStatus] !== '已匯入好賣+') return false;
   return String(r[F.batch]) ? t.ans === '' && t.ship >= today_() : r[F.shipStatus] === '未匯入';
 }
+/** 已經分批、後來又改寄出日：他還沒說新的日期可以取貨，這一包先不能寄（空字串＝可以寄；功能上線前排的批次沒有日期，不擋） */
+function shipHold_(r) {
+  var m = readMark_(r);
+  if (!String(r[F.batch]) || !m.ship || m.ans === '可以' || r[F.shipStatus] === '已出貨') return '';
+  return m.ans === '不行' ? '他說這天不方便取貨' : '寄出日改過，他還沒確認';
+}
 /** 取貨時間為什麼還不能分批（空字串＝可以） */
 function timeProblem_(r) {
   var t = shipTime_(r);
@@ -1439,7 +1445,7 @@ function apiUpdate_(user, changes) {
       // 取貨時間也一樣：沒說可以的不能直接改（這個功能上線前就排好的批次沒有日期，不擋）
       var mk = readMark_(row);
       if ((c.fields.shipStatus === '已匯入好賣+' || c.fields.shipStatus === '已出貨') && mk.ans !== '可以' && !(String(row[F.batch]) && !mk.ship) &&
-          (row[F.shipStatus] === '未匯入' || (row[F.shipStatus] === '缺貨' && !String(row[F.exportedAt])))) {
+          (row[F.shipStatus] === '未匯入' || (row[F.shipStatus] === '缺貨' && !String(row[F.exportedAt])) || (c.fields.shipStatus === '已出貨' && shipHold_(row)))) {
         results.push({ orderId: c.orderId, ok: false, reason: 'TIME_WAIT' });
         return;
       }
@@ -2095,6 +2101,7 @@ function shipItem_(r) {
     labeled: !!String(r[F.labeledAt] || ''),
     shipStatus: r[F.shipStatus],
     shipOn: readMark_(r).ship, // 預計哪天寄
+    hold: r[F.payStatus] === '下單成功' ? shipHold_(r) : '', // 改過寄出日、他還沒說可以：包裹先放旁邊
     cancelled: r[F.payStatus] !== '下單成功', // 排進批次後才取消的：要拿出來，不要寄
     updatedAt: r[F.updatedAt],
   };
@@ -2189,6 +2196,7 @@ function apiShipBatch_(user, batch, orderIds, undo) {
         if (s0 === '已出貨') return;
         if (r[F.payStatus] !== '下單成功') { skipped.push({ orderId: oid, reason: '訂單已取消' }); return; }
         if (s0 !== '已匯入好賣+' || !String(r[F.shipNo])) { skipped.push({ orderId: oid, reason: '還沒有寄件編號' }); return; }
+        if (shipHold_(r)) { skipped.push({ orderId: oid, reason: shipHold_(r) }); return; }
         r[F.shipStatus] = '已出貨';
         logs.push([now, user, '這批已寄出', oid, FIELD_LABEL.shipStatus, s0, '已出貨']);
       }
