@@ -1194,6 +1194,9 @@ test('出貨幫手：只能用出貨幫手頁，看不到 Email、完整電話�
     { orderId: ids[0], haomaiNo: 'L26C17000A', storeCode: '022131', storeName: '樹林新柑園店', shipNo: '81234569991' },
     { orderId: ids[1], haomaiNo: 'L26C17000B', storeCode: '022131', storeName: '樹林新柑園店', shipNo: '81234569992' },
   ] });
+  assert.match(call(helper, 'shipMark', { orderId: ids[0], what: 'labeled', on: true }).message, /標籤還沒印/);
+  assert.strictEqual(call(helper, 'labelPrint', { batch, on: true }).error, 'FORBIDDEN', '出貨幫手不能按「標籤印好了」');
+  assert.ok(call(owner, 'labelPrint', { batch, on: true }).ok);
   assert.strictEqual(call(helper, 'shipMark', { orderId: ids[0], what: 'labeled', on: true }).item.labeled, true);
   // 排進批次後才取消的：出貨幫手看得到「已取消」，不能勾、不會被寄出
   call(owner, 'update', { changes: [{ orderId: ids[1], version: byId(ids[1])[F.version], fields: { payStatus: '已取消' } }] });
@@ -1661,12 +1664,13 @@ test('出貨時間：選寄出日 → 本人確認才能分批；說不方便的
   assert.match(call(owner, 'unbatch', { orderIds: [a], cancelled: true }).skipped[0].reason, /過期後才能取消/);
   assert.strictEqual(mine(a).ship.open, false);
 
-  // 標籤：印好開始倒數、貼好；重印要清掉貼好；按錯可以取消。一般消費者不能用
+  // 標籤是團主印的：沒按「標籤印好了」不能貼；重印要清掉貼好；按錯可以取消
+  assert.match(call(owner, 'shipMark', { orderId: a, what: 'labeled', on: true }).message, /標籤還沒印/);
   assert.strictEqual(call(mail, 'labelPrint', { batch: b4, on: true }).error, 'FORBIDDEN');
   assert.ok(call(owner, 'labelPrint', { batch: b4, on: true }).batchInfo[b4].printedAt);
   call(owner, 'shipMark', { orderId: a, what: 'labeled', on: true });
   const re = call(owner, 'labelPrint', { batch: b4, on: true, again: true });
-  assert.strictEqual(re.items.find((x) => x.orderId === a).labeled, false);
+  assert.strictEqual(re.rows.find((x) => x[F.orderId] === a)[F.labeledAt], '');
   assert.ok(re.batchInfo[b4].noAt, '編號的時間不能被洗掉');
   assert.strictEqual(call(owner, 'labelPrint', { batch: b4, on: false }).batchInfo[b4].printedAt, undefined);
 
@@ -1726,8 +1730,8 @@ test('權限表：消費者／團主／出貨幫手 每個操作能不能用（�
   const sh = E.master.getSheetByName('管理員');
   sh.appendRow([helper, '幫手', '是', '出貨幫手']);
   E.cache.clear();
-  const ADMIN_ONLY = ['sync', 'update', 'log', 'exportHaomai', 'importHaomai', 'makeBatch', 'setShipPlan', 'unbatch', 'dissolveBatch', 'delayBatch', 'holdShip', 'rejectHaomai', 'previewAs', 'reply', 'msgStatus', 'messages', 'editOrder', 'addOrder'];
-  const SHIP = ['shipList', 'shipMark', 'shipBatch', 'labelPrint'];
+  const ADMIN_ONLY = ['sync', 'update', 'log', 'exportHaomai', 'importHaomai', 'makeBatch', 'setShipPlan', 'unbatch', 'dissolveBatch', 'delayBatch', 'holdShip', 'labelPrint', 'rejectHaomai', 'previewAs', 'reply', 'msgStatus', 'messages', 'editOrder', 'addOrder'];
+  const SHIP = ['shipList', 'shipMark', 'shipBatch'];
   const denied = (who, a) => ['FORBIDDEN', 'HELPER'].includes(call(who, a, { changes: [], orderIds: [], items: [] }).error);
   // 消費者（不在管理員名單）：後台、出貨幫手頁都不行
   ADMIN_ONLY.concat(SHIP, ['adminList']).forEach((a) => assert.ok(denied('someone.else@gmail.com', a), '消費者 ' + a));

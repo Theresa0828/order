@@ -1204,12 +1204,12 @@
       if (end && GB.ship.gap(T, end) <= 3) out.push({ d: end, late: end < T, when: end < T ? '編號過期了' : '編號快過期', text: '第 ' + x.b + ' 批還有 ' + (i.n - i.shipped + i.held.length) + ' 包沒寄・' + GB.ship.md(end) + ' 到期', go: go2 });
       if (!i.n || i.shipped === i.n) return; // 剩下的都是先不寄的
       const lab = GB.ship.label(infoOf(x.b));
-      if (lab) { out.push({ d: T, late: lab.over, soon: !lab.over && !lab.soon, when: lab.over ? '標籤過期了' : lab.rest, text: '第 ' + x.b + ' 批・' + (lab.over ? '請出貨幫手重印' : lab.until + ' 前要交寄'), go: go2 }); return; }
+      if (lab) { out.push({ d: T, late: lab.over, soon: !lab.over && !lab.soon, when: lab.over ? '標籤過期了' : lab.rest, text: '第 ' + x.b + ' 批・' + (lab.over ? '要重印' : lab.until + ' 前要交寄'), go: go2 }); return; }
       const m = batchDay(i.live);
       if (!m) return;
       const g = GB.ship.gap(T, m.ship);
       if (g > 1) return;
-      const left = i.waitExport.length ? '還沒匯出' : i.packed < i.n ? '包好 ' + i.packed + ' / ' + i.n : i.labeled < i.n ? '貼好 ' + i.labeled + ' / ' + i.n : '都好了，下午 5 點前交寄';
+      const left = i.waitExport.length ? '還沒匯出' : i.packed < i.n ? '包好 ' + i.packed + ' / ' + i.n : i.withNo < i.n ? '還沒拿寄件編號' : needPrint(i) ? '還沒印標籤' : i.labeled < i.n ? '貼好 ' + i.labeled + ' / ' + i.n : '都好了，下午 5 點前交寄';
       out.push({ d: m.ship, late: g < 0, soon: g === 1, when: g < 0 ? '晚了 ' + -g + ' 天' : g ? '明天寄出' : '今天寄出', text: '第 ' + x.b + ' 批・' + left, go: go2 });
     });
     return out.sort((a, b) => a.d.localeCompare(b.d));
@@ -1288,8 +1288,9 @@
     // 先挑團主自己有事要做的那批（匯出、拿寄件編號、交寄），都沒有才顯示在等出貨幫手
     const left = open.filter((x) => { const i = batchInfo(x.b, x.os); return i.shipped < i.n; }); // 不算只剩「先不寄」的
     const early = (i) => { const m = batchDay(i.live); return !!m && m.ship > GB.ship.today(); };
-    const mineToDo = (x) => { const i = batchInfo(x.b, x.os); return i.waitExport.length || (i.packed === i.n && i.withNo < i.n && !early(i)) || (i.withNo === i.n && i.labeled === i.n); };
-    if (left.length) body.appendChild(shipHero(left.find(mineToDo) || left[0]));
+    const dayKey = (x) => (batchDay(batchInfo(x.b, x.os).live) || { ship: '9999' }).ship; // 先寄的先做
+    const mineToDo = (x) => { const i = batchInfo(x.b, x.os); return i.waitExport.length || (i.packed === i.n && i.withNo < i.n && !early(i)) || (i.withNo === i.n && (needPrint(i) ? !early(i) : i.labeled === i.n)); };
+    if (left.length) body.appendChild(shipHero(left.filter(mineToDo).sort((p, q) => dayKey(p).localeCompare(dayKey(q)))[0] || left[0]));
     body.appendChild(h('div', { class: 'helper-row' },
       h('span', { class: 'lbl' }, '出貨幫手用自己的 Gmail 登入這個後台，會直接進出貨幫手頁（包貨、貼單）'),
       h('a', { class: 'btn sm', href: SHIP_PAGE }, '看出貨幫手的畫面 ›')));
@@ -1304,6 +1305,23 @@
       done.forEach((x) => d.appendChild(batchCard(x.b, x.os)));
       body.appendChild(d);
     }
+  }
+
+  // 標籤是團主印的：還沒印、或印了超過 24 小時，出貨幫手都不能貼
+  const needPrint = (i) => { const lab = GB.ship.label(infoOf(i.b)); return lab ? lab.over : i.labeled < i.n; };
+  async function printLabel(b, on, again, btn) {
+    const m = batchDay(liveOf(batches((x) => x.b === b)[0].os).filter((o) => o.shipStatus !== '已出貨'));
+    if (on && m && m.ship > GB.ship.today() && !(await GB.ask('⚠ 這批 ' + GB.ship.text(m.ship) + '才要寄。\n現在印，標籤會在寄出前過期。\n\n已經印了嗎？', '已經印了', false, false, '還沒印'))) return;
+    if (again && !(await GB.ask('第 ' + b + ' 批的標籤重印了嗎？\n舊標籤不能用了，「貼好」會清掉，出貨幫手要重新貼。', '重印了', false, false, '還沒'))) return;
+    btn.disabled = true;
+    try {
+      const res = await GB.api('labelPrint', { batch: b, on, again: !!again });
+      S.info = res.batchInfo || {};
+      applyRows(res.rows);
+      render();
+      const lab = GB.ship.label(infoOf(b));
+      toast(lab ? '出貨幫手可以貼單了，' + lab.until + ' 前要交寄' : '取消了，等印好再按一次');
+    } catch (e) { btn.disabled = false; toast(e.message, true); }
   }
 
   function batchInfo(b, os) {
@@ -1336,10 +1354,17 @@
     } else if (i.packed < i.n) {
       st = 'st-pack'; ic = 'pack'; title = '等出貨幫手包貨';
       sub = name + '包好 ' + i.packed + ' / ' + i.n + '。全部包好，寄出當天你再去好賣+拿寄件編號。';
+    } else if (needPrint(i)) {
+      const again = !!GB.ship.label(infoOf(i.b));
+      const m = batchDay(i.live);
+      const wait = m && m.ship > GB.ship.today();
+      st = 'st-label'; ic = 'label'; title = wait ? '等 ' + GB.ship.text(m.ship) + '再印標籤' : again ? '標籤過期了，要重印' : '印' + name + '的標籤';
+      sub = wait ? name + '。標籤印了 24 小時內要交寄，寄出當天再印。' : '到全家機台印好，交給出貨幫手，再按下面的按鈕。按了他才能貼單，24 小時內要交寄。';
+      btn = wait ? null : h('button', { class: 'btn big full st cue' + GB.once('cue-p-' + i.b), type: 'button', onclick: (e) => printLabel(i.b, true, again, e.currentTarget) }, again ? '重印好了，重新倒數' : '標籤印好了');
     } else if (i.labeled < i.n) {
       st = 'st-label'; ic = 'label'; title = '等出貨幫手貼單';
       const lab = GB.ship.label(infoOf(i.b));
-      sub = name + '貼好 ' + i.labeled + ' / ' + i.n + (!lab ? '' : lab.over ? '。⚠ 標籤過期了，要重印' : '。標籤 ' + lab.until + ' 前要交寄');
+      sub = name + '貼好 ' + i.labeled + ' / ' + i.n + (lab ? '。標籤 ' + lab.until + ' 前要交寄' : '');
     } else {
       st = 'st-send'; ic = 'send'; title = name + '可以交寄了';
       sub = '包好、貼好都 ' + i.n + ' / ' + i.n + '。寄完由出貨幫手或你按「這批已寄出」。';
@@ -1400,14 +1425,19 @@
             videoBtn(S.settings.hmVideoNo, '看教學影片'),
             h('button', { class: 'btn st sm', onclick: pickImport }, '選好賣+訂單檔'),
             GB.MOCK ? h('button', { class: 'btn sm', onclick: simulateHaomai }, '試用：假裝已下載') : null)) : null],
-      [labeled === n, 'st-label', 'label', '出貨幫手', '印標籤、貼單', '貼好 ' + labeled + ' / ' + n + (lab || !withNo || labeled === n ? '' : '・標籤印了 24 小時內要交寄，當天再印'), withNo ? h('a', { class: 'btn sm st-line st-label', href: helper + '&t=label' }, '看貼單進度') : null],
+      [withNo === n && !needPrint({ b, n, labeled }), 'st-label', 'label', '你', '印標籤', lab ? (lab.over ? '過期了，到全家機台重印' : '印好了・' + lab.until + ' 前要交寄') : labeled === n ? '印好了' : '到全家機台印，印好出貨幫手才能貼單。24 小時內要交寄，寄出當天再印',
+        !withNo ? null : lab ? h('div', { class: 'acts' },
+          h('button', { class: 'btn sm' + (lab.over ? ' st' : ''), type: 'button', onclick: (e) => printLabel(b, true, true, e.currentTarget) }, lab.over ? '重印好了，重新倒數' : '重印了'),
+          h('button', { class: 'btn sm', type: 'button', onclick: (e) => printLabel(b, false, false, e.currentTarget) }, '按錯了，還沒印'))
+          : labeled < n ? h('button', { class: 'btn st sm', type: 'button', onclick: (e) => printLabel(b, true, false, e.currentTarget) }, '標籤印好了') : null],
+      [labeled === n, 'st-label', 'label', '出貨幫手', '貼單', '貼好 ' + labeled + ' / ' + n, withNo ? h('a', { class: 'btn sm st-line st-label', href: helper + '&t=label' }, '看貼單進度') : null],
       [shipped === n, 'st-send', 'send', '出貨幫手', '交寄', shipped ? '已寄出 ' + shipped + ' / ' + n : '寄完按「這批已寄出」，消費者會看到「已出貨」',
         shipped < n && withNo ? h('button', { class: 'btn st sm', onclick: () => shipBatch(b, all) }, '這批已寄出')
           : shipped ? h('button', { class: 'btn sm', onclick: () => unship(b, live.filter((o) => o.shipStatus === '已出貨').map((o) => o.orderId)) }, '按錯了，改回未寄出') : null],
     ];
     if (n && shipped === n) steps.forEach((x) => { x[0] = true; }); // 都寄出了：沒勾到「貼好」也算做完，不再倒數
     const at = steps.findIndex((x) => !x[0]);
-    const showBtn = (d, i) => !d || i === 1 || i === 4; // 做完的步驟收起按鈕；匯出、交寄留著「改回」
+    const showBtn = (d, i) => !d || i === 1 || i === 5 || (i === 3 && shipped < n); // 做完的步驟收起按鈕；匯出、印標籤、交寄留著「改回」
     const nowSet = new Set([at]);
     if (at === 0 && !steps[1][0]) nowSet.add(1); // 包貨和匯出可以同時做
     const listBox = h('details', { class: 'more b-orders' }, h('summary', null, '這批的 ' + os.length + ' 筆'));

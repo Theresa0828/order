@@ -555,6 +555,7 @@ button.chip .n { margin-left: 6px; font-size: 12px; opacity: .8; }
   .bsteps li { flex-wrap: wrap; }
   .bsteps li .grow { flex: 1 1 calc(100% - 40px); }
   .bsteps li .btn { margin-left: 38px; }
+  .bsteps li .grow .btn { margin-left: 0; }
 }
 
 .st-lock { margin: 4px 0 10px; font-size: 14px; padding: 6px 10px; border-radius: 10px; background: var(--o-soft); }
@@ -736,7 +737,7 @@ button.chip .n { margin-left: 6px; font-size: 12px; opacity: .8; }
 .lab-t.over { background: var(--red-soft); border-color: var(--red); }
 .lab-t .acts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
 .lab-t .btn, .sp-gone .btn { min-height: 44px; }
-.sp-print p, .sp-gone p { margin: 4px 0 10px; }
+.sp-gone p { margin: 4px 0 10px; }
 .sp-gone p { font-weight: 600; font-size: 15px; }
 
 /* ---------- 出貨幫手頁 v2 ---------- */

@@ -142,8 +142,9 @@
       packed: c((x) => x.packed), withNo: c((x) => !!x.shipNo), labeled: c(stuckOn), shipped: c((x) => x.shipStatus === '已出貨'),
     };
     g.done = g.n > 0 && g.shipped === g.n;
-    // 下一步：pack／wait（等團主拿寄件編號）／label／send／done
-    g.next = g.done ? 'done' : g.packed < g.n ? 'pack' : g.withNo < g.n ? 'wait' : g.labeled < g.n ? 'label' : 'send';
+    // 下一步：pack／wait（等團主拿寄件編號、印標籤）／label／send／done
+    g.print = g.lab ? g.lab.over : g.labeled < g.n; // 標籤是團主印的：還沒印、或過期了，都要等他
+    g.next = g.done ? 'done' : g.packed < g.n ? 'pack' : g.withNo < g.n || g.print ? 'wait' : g.labeled < g.n ? 'label' : 'send';
     return g;
   }
   // 同一批裡「姓名＋末 3 碼」一樣、卻在不同堆的：標籤上分不出來，要看店名和訂單編號（同一堆的包裹本來就一樣，拿哪個都可以）
@@ -153,6 +154,15 @@
     g.live.forEach((x) => { if (!n.has(k(x))) n.set(k(x), new Set()); n.get(k(x)).add(GB.pile.key(x)); });
     return (x) => n.get(k(x)).size > 1;
   }
+
+  // 在等團主做什麼：[短標題, 標題, 說明]
+  const waitFor = (g) => (g.withNo < g.n ? ['等寄件編號', '等團主拿寄件編號', '團主在好賣+拿到寄件編號、印好標籤後，就可以貼單。']
+    : g.lab ? ['標籤過期了', '標籤過期了，等團主重印', '先不要寄。拿到新標籤後，把舊的換掉。']
+      : ['等標籤', '等團主印標籤', '團主印好標籤交給你，並按「標籤印好了」，就可以貼單。']);
+  const waitCard = (g, k, pre) => h('div', { class: 'now-hero wait' }, icon(g.withNo < g.n ? 'down' : 'label'),
+    h('div', { class: 'now-k' }, k), h('div', { class: 'now-t' }, waitFor(g)[1]), h('div', { class: 'now-s' }, (pre || '') + waitFor(g)[2]),
+    h('button', { class: 'btn full', type: 'button', onclick: () => load(true) }, '⟳ 重新整理看看'),
+    S.isAdmin ? h('a', { class: 'btn full', href: ADMIN_URL }, '你是團主：回後台 ④ 出貨處理 ›') : null);
 
   function render() {
     const gs = groups();
@@ -174,7 +184,7 @@
       h('div', { class: 'sp-track' }, h('div', { class: 'sp-fill', style: 'background:var(--st);width:' + (n ? Math.round((d / n) * 100) : 0) + '%' })));
   }
 
-  const nextTab = (g) => (g.next === 'label' ? 'label' : g.next === 'send' || g.done ? 'send' : 'pack');
+  const nextTab = (g) => (g.next === 'label' || (g.next === 'wait' && g.withNo === g.n) ? 'label' : g.next === 'send' || g.done ? 'send' : 'pack');
 
   function renderList(gs) {
     const open = gs.filter((g) => !g.done && g.n);
@@ -213,11 +223,11 @@
     const g = (last && can.find((x) => x.b === last.b)) || can[0];
     if (!g) {
       const w = open[0];
-      return h('div', { class: 'now-hero wait' }, icon(w ? 'down' : 'pack'),
+      if (w) return waitCard(w, '現在', '第 ' + w.b + ' 批都包好了。');
+      return h('div', { class: 'now-hero wait' }, icon('pack'),
         h('div', { class: 'now-k' }, '現在'),
-        h('div', { class: 'now-t' }, w ? '等團主拿寄件編號' : '現在沒有要包的貨'),
-        h('div', { class: 'now-s' }, w ? '第 ' + w.b + ' 批都包好了。團主在好賣+拿到寄件編號、匯入系統後，就可以貼單。' : '團主建立出貨批次後會出現在這裡'),
-        w ? h('button', { class: 'btn full', onclick: () => load(true) }, '⟳ 重新整理看看') : null);
+        h('div', { class: 'now-t' }, '現在沒有要包的貨'),
+        h('div', { class: 'now-s' }, '團主建立出貨批次後會出現在這裡'));
     }
     const t = nextTab(g);
     const left = t === 'pack' ? g.n - g.packed : t === 'label' ? g.n - g.labeled : g.n;
@@ -239,7 +249,7 @@
   function batchButton(g) {
     const t = nextTab(g);
     const pill = g.done ? h('span', { class: 'pill st st-send' }, '✓ 已寄出')
-      : g.next === 'wait' ? h('span', { class: 'pill gray' }, '等寄件編號')
+      : g.next === 'wait' ? h('span', { class: 'pill ' + (g.lab ? 'red' : 'gray') }, waitFor(g)[0])
         : h('span', { class: 'pill st ' + ST[t] }, '下一步：' + NAME[t]);
     return h('button', { class: 'card sp-batch' + (g.done ? ' dim' : ''), type: 'button', onclick: () => go(g.b, t, true) },
       h('div', { class: 'row' },
@@ -248,7 +258,7 @@
         pill),
       g.gone.length ? h('div', { class: 'warn-box' }, '⚠ ' + g.gone.length + ' 筆取消了，不要寄') : null,
       g.hold.length ? h('div', { class: 'warn-box' }, '⚠ ' + g.hold.length + ' 筆先不要寄') : null,
-      g.lab && !g.done ? GB.labelBar(g.lab) : null,
+      g.lab && !g.done ? GB.labelBar(g.lab, true) : null,
       bar(g.n, g.packed, '包好', 'st-pack'),
       bar(g.n, g.labeled, '貼好', 'st-label'));
   }
@@ -271,7 +281,7 @@
         Array.from(new Set(g.hold.map((x) => x.hold))).map((why) => h('div', { class: 'wb-l' }, why + '：',
           g.hold.filter((x) => x.hold === why).map((x) => h('b', { class: 'mono' }, seqLabel(x) + ' ' + writeText(x) + '　'))))));
     }
-    if (g.lab && !g.done && S.tab !== 'label') root.appendChild(GB.labelBar(g.lab));
+    if (g.lab && !g.done) root.appendChild(GB.labelBar(g.lab, true));
     if (!g.n) return; // 整批都先不寄
     // 309 步驟進度條：完成的打勾，現在這步放大，連接線填到做完的地方
     const ok = { pack: g.packed === g.n, label: g.labeled === g.n, send: g.done };
@@ -307,8 +317,8 @@
     const piles = GB.pile.group(g.live);
     root.appendChild(tip('pack', 'tip-pack-' + g.b, '一堆一堆包：同一堆的包裹都一樣', '不用寫名字。包好一個就按一次「＋ 包好一個」，同一堆放在一起，旁邊放張紙寫堆名（例：' + (piles[0] ? piles[0].name : '一組20條 ×1') + '）'));
     if (g.n && g.packed === g.n) {
-      root.appendChild(allDone('pack', g, g.n + ' 個都包好了！', g.withNo ? 'label' : null));
-      if (!g.withNo) root.appendChild(h('p', { class: 'fine pad' }, '等團主在好賣+拿到寄件編號，就可以貼單。'));
+      root.appendChild(allDone('pack', g, g.n + ' 個都包好了！', g.next === 'wait' ? null : 'label'));
+      if (g.next === 'wait') root.appendChild(waitCard(g, '現在'));
       return;
     }
     root.appendChild(todoToggle(piles.filter((p) => p.items.some((x) => !x.packed)).length, '只看還沒包好的堆'));
@@ -370,15 +380,7 @@
 
   // ---------- ② 貼單 ----------
   function viewLabel(g) {
-    if (!g.withNo) {
-      root.appendChild(h('div', { class: 'now-hero wait' }, icon('down'),
-        h('div', { class: 'now-k' }, '還不能貼單'),
-        h('div', { class: 'now-t' }, '等團主拿寄件編號'),
-        h('div', { class: 'now-s' }, '團主在好賣+取得寄件編號、匯入系統後，這裡會出現每個人的寄件資料。'),
-        h('button', { class: 'btn full', onclick: () => load(true) }, '⟳ 重新整理看看')));
-      return;
-    }
-    if (!g.done) root.appendChild(printCard(g));
+    if (!g.done && (!g.withNo || g.print)) { root.appendChild(waitCard(g, '還不能貼單')); return; }
     const twin = twins(g);
     root.appendChild(tip('label', 'tip-label-' + g.b, '拿一張標籤，打上面的手機末 3 碼', '看要去哪一堆拿 → 從那堆拿一個貼上 → 按 ✓。找不到或有兩個的，先放旁邊，不要猜。'));
     root.appendChild(h('div', { class: 'pile-left st-label', 'aria-label': '每一堆還剩幾個沒貼' }, GB.pile.group(g.live).map((p) => {
@@ -396,34 +398,6 @@
     root.appendChild(todoToggle(g.n - g.labeled, '只看還沒貼的'));
     root.appendChild(out);
     drawLabel(g, twin, out);
-  }
-
-  // 印標籤：印好就開始倒數（全家機台印的常溫標籤 24 小時內要到櫃檯繳費）
-  function printCard(g) {
-    const d = dayOf(g);
-    const early = d && d > GB.ship.today();
-    if (g.lab) {
-      return GB.labelBar(g.lab, h('div', { class: 'acts' },
-        h('button', { class: 'btn' + (g.lab.over ? ' big full st st-label' : ' sm'), type: 'button', onclick: (e) => printed(g, true, true, e.currentTarget) }, g.lab.over ? '重印好了，重新倒數' : '重印了'),
-        h('button', { class: 'btn sm', type: 'button', onclick: (e) => printed(g, false, false, e.currentTarget) }, '按錯了，取消倒數')));
-    }
-    return h('div', { class: 'card sp-print st-label' },
-      h('b', { class: 'big' }, early ? GB.ship.text(d) + '寄出當天再印標籤' : '先印標籤'),
-      h('p', null, '全家機台印的標籤，24 小時內要拿到櫃檯交寄，過期要重印。'),
-      h('button', { class: 'btn full' + (early ? '' : ' big st'), type: 'button', onclick: (e) => printed(g, true, false, e.currentTarget, early ? d : '') }, '標籤印好了，開始倒數'));
-  }
-  async function printed(g, on, again, btn, early) {
-    if (early && !(await GB.ask('⚠ 這批 ' + GB.ship.text(early) + '才要寄。\n現在印，標籤會在寄出前過期。\n\n已經印了嗎？', '已經印了', false, false, '還沒印'))) return;
-    if (again && !(await GB.ask('標籤重印了嗎？\n舊標籤不能用了，「貼好」會清掉，要重新貼。', '重印了', false, false, '還沒'))) return;
-    btn.disabled = true;
-    try {
-      const res = await GB.api('labelPrint', { batch: g.b, on, again });
-      S.info = res.batchInfo || {};
-      res.items.forEach(setItem);
-      render();
-      const lab = GB.ship.label(S.info[g.b]);
-      toast(lab ? '開始倒數：' + lab.until + ' 前要交寄' : '取消倒數了');
-    } catch (e) { btn.disabled = false; toast(e.message, true); }
   }
 
   function drawLabel(g, twin, out) {

@@ -216,11 +216,10 @@ function route_(req) {
   if (action === 'getImage') return apiGetImage_(isAdmin_(email) ? null : { email: email }, req.id); // 團主每張都能看，其他人只能看自己訂單的
 
   // 出貨幫手頁：團主和出貨幫手都能用（出貨幫手只看得到包貨、貼單需要的資料）
-  if (action === 'shipList' || action === 'shipMark' || action === 'shipBatch' || action === 'labelPrint') {
+  if (action === 'shipList' || action === 'shipMark' || action === 'shipBatch') {
     if (!isStaff_(email)) throw userErr_('FORBIDDEN', '此帳號沒有出貨權限');
     if (action === 'shipList') return apiShipList_(email);
     if (action === 'shipMark') return apiShipMark_(email, req.orderId, req.what, req.on === true);
-    if (action === 'labelPrint') return apiLabelPrint_(email, req);
     return apiShipBatch_(email, req.batch, req.orderIds, req.undo === true);
   }
 
@@ -242,6 +241,7 @@ function route_(req) {
     case 'dissolveBatch': return apiDissolveBatch_(email, req);
     case 'delayBatch': return apiDelayBatch_(email, req);
     case 'holdShip': return apiHoldShip_(email, req.orderId);
+    case 'labelPrint': return apiLabelPrint_(email, req);
     case 'rejectHaomai': return apiRejectHaomai_(email, req);
     case 'checkStores': return apiCheckStores_(email);
     case 'previewAs': return apiPreviewAs_(req.orderId);
@@ -2273,7 +2273,7 @@ function apiLabelPrint_(user, req) {
     writeLogged_(t, touched, logs);
     setBatchInfo_(t, id, { printedAt: on ? now : '' });
     bumpDataVersion_();
-    return { ok: true, batchInfo: batchInfo_(), items: mine.map(function (i) { return shipItem_(t.rows[i]); }) };
+    return { ok: true, batchInfo: batchInfo_(), rows: mine.map(function (i) { return t.rows[i]; }) };
   });
 }
 
@@ -2350,6 +2350,8 @@ function apiShipMark_(user, orderId, what, on) {
     if (r[F.shipStatus] === '已出貨') throw userErr_('STATE', '這筆已經寄出了');
     if (on && r[F.payStatus] !== '下單成功') throw userErr_('STATE', '這筆訂單已經取消，不要寄，請把包裹拿出來');
     if (what === 'labeled' && on && !String(r[F.shipNo])) throw userErr_('STATE', '這筆還沒有寄件編號，請團主先匯入好賣+訂單檔');
+    BATCHES_ = null;
+    if (what === 'labeled' && on && !(batchInfo_()[String(r[F.batch])] || {}).printedAt) throw userErr_('STATE', '標籤還沒印，等團主按「標籤印好了」再貼');
     var f = what === 'packed' ? 'packedAt' : 'labeledAt';
     if (!!String(r[F[f]]) !== on) {
       var now = nowStr_();

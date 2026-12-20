@@ -3,7 +3,7 @@
   'use strict';
   if (window.APP_CONFIG && window.APP_CONFIG.API_URL) return;
 
-  const KEY = 'gb_mock_v26';
+  const KEY = 'gb_mock_v27';
   const STAFF = [{ email: 'sys@demo.tw', name: '小系', role: '系統管理者' }, { email: 'admin@demo.tw', name: '小主', role: '團主' }, { email: 'helper@demo.tw', name: '小幫', role: '出貨幫手' }];
   const ADMINS = ['sys@demo.tw', 'admin@demo.tw']; // 系統管理者和團主權限一樣
   const HELPERS = ['helper@demo.tw']; // 出貨幫手：只能用出貨幫手頁
@@ -86,7 +86,7 @@
     // 試用資料用的全家門市（店號和店名對得上）
     const STORES = [['022130', '六張黎店'], ['022131', '樹林新柑園店'], ['022132', '八德新市店']];
     const fillStore = (r, k) => { const [c, n] = STORES[k % STORES.length]; r[F.storeCode] = c; r[F.storeName] = n; r[F.storeAt] = now(); };
-    // C 團走得最前面：前 15 筆已對帳。C1（4 筆）已寄出；C2（5 筆）匯入好賣+、有寄件編號，包好了、貼單貼到一半；接著 3 筆等分批、3 筆還沒填門市
+    // C 團走得最前面：前 15 筆已對帳。C1（4 筆）已寄出；C2（5 筆）匯入好賣+、有寄件編號，包好了，等團主印標籤；接著 3 筆等分批、3 筆還沒填門市
     rows.filter((r) => r[F.product] === 'C').slice(0, 15).forEach((r, i) => {
       r[F.payStatus] = '下單成功';
       if (i < 9) {
@@ -94,7 +94,7 @@
         const c1 = i < 4;
         Object.assign(r, { [F.batch]: c1 ? 'C1' : 'C2', [F.seq]: c1 ? i + 1 : i - 3, [F.shipStatus]: c1 ? '已出貨' : '已匯入好賣+', [F.exportedAt]: now(),
           [F.haomaiNo]: 'L26C1' + (6100 + i), [F.hmStore]: r[F.storeCode] + ' ' + r[F.storeName], [F.shipNo]: String(81234567000 + i),
-          [F.packedAt]: now(), [F.labeledAt]: c1 || i < 6 ? now() : '' });
+          [F.packedAt]: now(), [F.labeledAt]: c1 ? now() : '' });
       } else if (i < 12) fillStore(r, i);
     });
     // A 團對帳到一半；填好門市的排進 A1（還沒匯出好賣+，出貨幫手包了一半）
@@ -665,6 +665,7 @@
       if (r[F.shipStatus] === '已出貨') return err('STATE', '這筆已經寄出了');
       if (on && r[F.payStatus] !== '下單成功') return err('STATE', '這筆訂單已經取消，不要寄，請把包裹拿出來');
       if (req.what === 'labeled' && on && !String(r[F.shipNo])) return err('STATE', '這筆還沒有寄件編號，請團主先匯入好賣+訂單檔');
+      if (req.what === 'labeled' && on && !((db.binfo || {})[r[F.batch]] || {}).printedAt) return err('STATE', '標籤還沒印，等團主按「標籤印好了」再貼');
       const f = req.what === 'packed' ? 'packedAt' : 'labeledAt';
       if (!!String(r[F[f]]) !== on) {
         const nv = on ? now() : '';
@@ -672,18 +673,6 @@
         r[F[f]] = nv; bump(r, email); save(db);
       }
       return { ok: true, item: shipItem(r) };
-    }
-    if (req.action === 'labelPrint') {
-      const b = String(req.batch || '').toUpperCase();
-      const on = req.on === true;
-      const rs = db.rows.filter((r) => r[F.batch] === b && r[F.shipStatus] !== '已出貨');
-      if (!rs.length) return err('STATE', '第 ' + b + ' 批沒有還沒寄出的包裹，請重新整理');
-      if (on && !rs.some((r) => r[F.shipNo])) return err('STATE', '還沒有寄件編號，不能印標籤');
-      db.log.push([now(), email, on ? (req.again ? '重印標籤' : '標籤印好了') : '取消標籤倒數', '', '第 ' + b + ' 批', ((db.binfo || {})[b] || {}).printedAt || '', on ? now() : '']);
-      if (on && req.again) rs.forEach((r) => { if (r[F.labeledAt]) { r[F.labeledAt] = ''; bump(r, email); } });
-      setInfo(db, b, { printedAt: on ? now() : '' });
-      save(db);
-      return { ok: true, batchInfo: db.binfo, items: rs.map(shipItem) };
     }
     if (req.action === 'shipBatch') {
       const b = String(req.batch || '').trim().toUpperCase();
@@ -796,7 +785,7 @@
       const otherPhoneOrders = db.rows.filter((r) => phones.has(String(r[F.phone])) && normEmail(r[F.email]) !== ne && r[F.payStatus] !== '已取消' && r[F.payStatus] !== '已退款').length;
       return { ok: true, email, isAdmin, settings, orders: mineRows.map((r) => publicOrder(r, db)), otherPhoneOrders };
     }
-    if (['shipList', 'shipMark', 'shipBatch', 'labelPrint'].includes(req.action)) {
+    if (['shipList', 'shipMark', 'shipBatch'].includes(req.action)) {
       if (!isAdmin && !HELPERS.includes(email)) return err('FORBIDDEN', '此帳號沒有出貨權限');
       return staffApi(db, req, email, isAdmin);
     }
@@ -848,6 +837,18 @@
     if (req.action === 'dissolveBatch') return dissolveBatch(db, req, email);
     if (req.action === 'delayBatch') return delayBatch(db, req, email);
     if (req.action === 'holdShip') return holdShip(db, req, email);
+    if (req.action === 'labelPrint') {
+      const b = String(req.batch || '').toUpperCase();
+      const on = req.on === true;
+      const rs = db.rows.filter((r) => r[F.batch] === b && r[F.shipStatus] !== '已出貨');
+      if (!rs.length) return err('STATE', '第 ' + b + ' 批沒有還沒寄出的包裹，請重新整理');
+      if (on && !rs.some((r) => r[F.shipNo])) return err('STATE', '還沒有寄件編號，不能印標籤');
+      db.log.push([now(), email, on ? (req.again ? '重印標籤' : '標籤印好了') : '取消標籤倒數', '', '第 ' + b + ' 批', ((db.binfo || {})[b] || {}).printedAt || '', on ? now() : '']);
+      if (on && req.again) rs.forEach((r) => { if (r[F.labeledAt]) { r[F.labeledAt] = ''; bump(r, email); } });
+      setInfo(db, b, { printedAt: on ? now() : '' });
+      save(db);
+      return { ok: true, batchInfo: db.binfo, rows: rs };
+    }
     if (req.action === 'rejectHaomai') return rejectHaomai(db, req, email);
     if (req.action === 'unbatch') {
       const ids = Array.isArray(req.orderIds) ? req.orderIds.map(String) : [];

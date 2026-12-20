@@ -558,10 +558,10 @@
   }
 
   /** 標籤倒數（團主後台和出貨幫手頁一樣）。lab＝ship.label() 的結果 */
-  function labelBar(lab, kids) {
+  function labelBar(lab, helper) {
     return h('div', { class: 'lab-t' + (lab.over ? ' over' : lab.soon ? ' soon' : ''), role: 'status' },
       h('b', null, lab.over ? '⚠ 標籤過期了' : (lab.soon ? '⏰ ' : '⏱ ') + '標籤' + lab.rest),
-      h('span', null, lab.over ? lab.until + ' 到期。到全家機台重印，再重新貼' : lab.until + ' 前要到全家櫃檯交寄，過期要重印'), kids);
+      h('span', null, lab.over ? lab.until + ' 到期。' + (helper ? '先不要寄，等團主重印再重新貼' : '到全家機台重印，再請出貨幫手重新貼') : lab.until + ' 前要到全家櫃檯交寄，過期要重印'));
   }
 
   window.GB = { labelBar, CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, normPhone, phoneBad, phoneOk, ship, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, handleInAppBrowser, renderSignIn, getToken, signOut, api, mockBanner, decodeJwt };
