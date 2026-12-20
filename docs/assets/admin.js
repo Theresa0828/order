@@ -863,7 +863,7 @@
     const all = new Map();
     rows.slice().sort((a, b) => String(a.product).localeCompare(String(b.product))).forEach((o) => { if (!all.has(o.product)) all.set(o.product, []); all.get(o.product).push(o); });
     const jobs = Array.from(all, ([code, os]) => batchJob(code, os));
-    const now = jobs.filter((j) => j.step !== 1).sort((a, b) => b.step - a.step); // 可以分批的先，再來是要選日期的
+    const now = jobs.filter((j) => j.step !== 1).sort((a, b) => a.step - b.step); // 照步驟排：要選日期的先（選了大家才能開始回覆），再來是可以分批的
     const wait = jobs.filter((j) => j.step === 1).sort((a, b) => a.p.batchOn.localeCompare(b.p.batchOn));
     const first = (now[0] || wait[0] || {}).code;
     const open = S.bopen === '' || all.has(S.bopen) ? S.bopen : first;
@@ -923,7 +923,9 @@
     const moved = was !== undefined && was < j.step;
     const ol = h('ol', { class: 'bp-tr' + (moved ? ' play' : ''), style: '--p:' + (moved ? was : j.step) / 2 }, BSTEPS.map((t, i) => h('li', {
       class: i < j.step ? 'done' + (moved && i >= was ? ' pop' : '') : i === j.step ? 'now' : '', 'aria-current': i === j.step ? 'step' : null,
-    }, h('i', { 'aria-hidden': 'true' }, i < j.step ? '✓' : i + 1), h('span', null, t))));
+    }, i === 0 && j.step // 選好的日期寫在第 1 步下面，點了可以改
+      ? h('button', { class: 'bp-go', type: 'button', 'aria-label': '寄出日 ' + GB.ship.text(j.p.ship) + '，點一下可以改', onclick: () => planSheet(j.code) }, h('i', { 'aria-hidden': 'true' }, '✓'), h('span', null, t), h('b', null, GB.ship.md(j.p.ship) + ' 寄'))
+      : [h('i', { 'aria-hidden': 'true' }, i < j.step ? '✓' : i + 1), h('span', null, t)])));
     if (moved) setTimeout(() => ol.style.setProperty('--p', j.step / 2), 60);
     return ol;
   }

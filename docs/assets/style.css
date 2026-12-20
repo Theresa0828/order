@@ -687,6 +687,9 @@ button.chip .n { margin-left: 6px; font-size: 12px; opacity: .8; }
 .bp-tr::before, .bp-tr::after { content: ''; position: absolute; top: 18px; left: 16.67%; right: 16.67%; height: 4px; background: #E9E1D6; }
 .bp-tr::after { background: var(--o); transform: scaleX(var(--p)); transform-origin: left; transition: transform .5s ease; }
 .bp-tr i { position: relative; z-index: 1; display: grid; place-items: center; width: 32px; height: 32px; margin: 0 auto 4px; border: var(--bw) solid #CFC6BA; border-radius: 50%; background: #fff; font-style: normal; font-weight: 900; box-sizing: border-box; }
+.bp-go { display: block; width: 100%; padding: 0; font: inherit; color: inherit; text-align: center; background: none; border: 0; cursor: pointer; }
+.bp-go span { display: block; }
+.bp-go b { display: block; font-weight: 900; text-decoration: underline; text-underline-offset: 4px; }
 .bp-tr .done, .bp-tr .now { color: var(--ink); }
 .bp-tr .done i { background: var(--o); border-color: var(--ink); }
 .bp-tr .now i { border-color: var(--ink); box-shadow: 0 0 0 4px var(--o-soft); transform: scale(1.1); }

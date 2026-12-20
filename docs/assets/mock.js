@@ -3,7 +3,7 @@
   'use strict';
   if (window.APP_CONFIG && window.APP_CONFIG.API_URL) return;
 
-  const KEY = 'gb_mock_v24';
+  const KEY = 'gb_mock_v25';
   const STAFF = [{ email: 'sys@demo.tw', name: '小系', role: '系統管理者' }, { email: 'admin@demo.tw', name: '小主', role: '團主' }, { email: 'helper@demo.tw', name: '小幫', role: '出貨幫手' }];
   const ADMINS = ['sys@demo.tw', 'admin@demo.tw']; // 系統管理者和團主權限一樣
   const HELPERS = ['helper@demo.tw']; // 出貨幫手：只能用出貨幫手頁
@@ -145,6 +145,8 @@
       r[F.payStatus] = '下單成功';
       if (i % 3) fillStore(r, i);
     });
+    // D 團商品剛到手：5 筆資料都好了，從第 1 步「選寄出日」開始
+    ['D-0010', 'D-0011', 'D-0012', 'D-0013', 'D-0014'].forEach((id, i) => fillStore(set(id, { payStatus: '下單成功' }), i));
     // 電話填錯：A-0027 少一碼（排不進批次）、E-0003 填市話
     set('A-0027', { phone: '091234567' });
     set('E-0003', { phone: '0223456789' });
