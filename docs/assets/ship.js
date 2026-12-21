@@ -151,7 +151,7 @@
   function twins(g) {
     const k = (x) => x.name + '|' + x.last3;
     const n = new Map();
-    g.live.forEach((x) => { if (!n.has(k(x))) n.set(k(x), new Set()); n.get(k(x)).add(GB.pile.key(x)); });
+    g.live.forEach((x) => { if (!n.has(k(x))) n.set(k(x), new Set()); n.get(k(x)).add(x.refund ? x.orderId : GB.pile.key(x)); }); // 放退款的每包都不同
     return (x) => n.get(k(x)).size > 1;
   }
 
@@ -324,6 +324,7 @@
     root.appendChild(todoToggle(piles.filter((p) => p.items.some((x) => !x.packed)).length, '只看還沒包好的堆'));
     let cued = false;
     piles.forEach((p) => {
+      if (p.key === GB.pile.REFUND) return refundPile(g, p, !cued);
       const n = p.items.length;
       const k = p.items.filter((x) => x.packed).length;
       if (S.todoOnly && k === n) return;
@@ -344,6 +345,19 @@
     });
   }
 
+  // 最後包：多匯的錢要放進包裹。每包金額不同，一包一包勾，外面要寫序號，貼單時才認得出來
+  function refundPile(g, p, now) {
+    const left = p.items.filter((x) => !x.packed);
+    root.appendChild(h('div', { class: 'card rf-card st-pack' },
+      h('div', { class: 'pile-name' }, h('small', null, left.length ? (now ? '最後包這一堆' : '上面的先包，最後再包這一堆') : '✓ 這堆包好了'), '放退款的 ' + p.items.length + ' 包'),
+      h('p', { class: 'rf-sum' }, '要準備 ', h('b', null, GB.money(p.items.reduce((a, x) => a + x.refund, 0))), '。錢放進去再封，外面寫序號。'),
+      p.items.filter((x) => !S.todoOnly || !x.packed).map((x) => h('div', { class: 'rf-row' + (x.packed ? ' done' : '') },
+        h('div', { class: 'grow' }, h('b', { class: 'mono' }, seqLabel(x)), ' ' + writeText(x), h('div', { class: 'fine' }, GB.pile.item(x))),
+        h('div', { class: 'rf-amt' }, h('small', null, '放'), GB.money(x.refund)),
+        x.packed ? h('button', { class: 'btn', type: 'button', 'aria-label': seqLabel(x) + ' 包好了，按一下取消', onclick: (e) => mark(x, 'packed', false, e.currentTarget) }, '✓ 包好了')
+          : h('button', { class: 'btn st' + (now && x === left[0] ? ' cue' + GB.once('cue-pile-' + g.b) : ''), type: 'button', onclick: (e) => mark(x, 'packed', true, e.currentTarget, { msg: () => seqLabel(x) + ' 包好了，放了 ' + GB.money(x.refund) }) }, '錢放好，包好了')))));
+  }
+
   function chk(x, what, on) {
     const blocked = what === 'labeled' && !x.shipNo;
     return h('button', {
@@ -361,7 +375,7 @@
     if (on && li) li.classList.add('filling');
     const t0 = Date.now();
     try {
-      const res = await GB.api('shipMark', { orderId: x.orderId, what, on });
+      const res = await GB.api('shipMark', { orderId: x.orderId, what, on, refund: x.refund });
       setItem(res.item);
       await new Promise((r) => setTimeout(r, Math.max(0, 480 - (Date.now() - t0)))); // 讓底色刷完再換畫面
       if (on && what === 'labeled') S.q = '';
@@ -375,6 +389,7 @@
       if (li) li.classList.remove('filling');
       toast(e.message + '（沒存到，再按一次）', true);
       if (e.code === 'AUTH') showSignIn(e.message);
+      if (e.code === 'STATE') load(true); // 團主剛改過：換成最新的
     }
   }
 
@@ -422,7 +437,7 @@
       h('div', { class: 'l3' }, h('small', null, '末3碼'), x.last3 || '—'),
       h('div', { class: 'main' },
         h('div', null, h('b', { style: 'font-size:18px' }, x.name || '（沒填姓名）')),
-        h('div', { class: 'pile-go' }, '去 ', h('b', null, GB.pile.name(x)), ' 那堆拿一個'),
+        h('div', { class: 'pile-go' }, '去 ', h('b', null, GB.pile.name(x)), x.refund ? [' 那堆拿寫 ', h('b', { class: 'mono' }, seqLabel(x)), ' 的'] : ' 那堆拿一個'),
         h('div', { class: 'sub' }, h('span', null, '📍 ' + (storeName(x) || '—')), x.haomaiNo ? h('span', { class: 'mono' }, '訂單 ' + x.haomaiNo) : null)),
       chk(x, 'labeled', x.labeled),
       twin(x) ? h('div', { class: 'twin' }, '⚠ 同名又同末 3 碼、但在不同堆：看標籤上的店名和訂單編號') : null)));
@@ -454,7 +469,7 @@
     root.appendChild(h('div', { class: 'card st-send' },
       h('ol', { class: 'sp-steps' },
         h('li', null, '再數一次包裹：', h('b', null, g.n), ' 個，手上不能剩標籤'),
-        h('li', null, '拿到全家櫃檯交寄'),
+        h('li', null, h('b', null, '下午 5 點前'), '拿到全家櫃檯交寄，太晚會晚一天到'),
         h('li', null, '寄完按下面的按鈕')),
       h('button', { class: 'btn big full ' + (ok ? 'st cue' + GB.once('cue-send-' + g.b) : 'ghost'), disabled: !g.withNo, onclick: () => send(g) }, ok ? '✓ 這批都交寄了' : '數字還不一樣（確定都寄了才按）'),
       !g.withNo ? h('p', { class: 'fine' }, '還沒有寄件編號，不能寄') : null));
@@ -466,9 +481,11 @@
     if (g.hold.length) lines.push('⚠ ' + g.hold.length + ' 包先不寄，不要一起拿去：' + g.hold.map((x) => seqLabel(x) + ' ' + writeText(x)).join('、'));
     if (g.lab && g.lab.over) lines.push('⚠ 標籤' + g.lab.until + ' 過期了，要重印才寄得出去');
     lines.push('按了之後，消費者會看到「已出貨」。');
-    if (!(await GB.ask(lines.join('\n'), '都寄出了'))) return;
+    const x0 = g.live.find((x) => x.shipOn && x.shipStatus !== '已出貨');
+    const day = await GB.askSent(lines, x0 ? { ship: x0.shipOn, arrive: x0.arrive } : null);
+    if (!day) return;
     try {
-      const res = await GB.api('shipBatch', { batch: g.b });
+      const res = await GB.api('shipBatch', { batch: g.b, sentOn: day });
       res.items.forEach(setItem);
       render();
       const ids = res.items.map((x) => x.orderId);

@@ -30,4 +30,12 @@ assert.ok(groups(many('A', [['一組10條裝・貼紙', 20]])).includes('一組1
 assert.ok(groups(many('A', [['黑色款式：2・白色款式：1', 20], ['白色款式：1', 2]])).includes('黑色款式：2・白色款式：1 ×1=20'));
 // 只有少數人多出一段（加購）：不動
 assert.strictEqual(groups(many('A', [['刺青貼紙組・加購', 2], ['加購', 9]])).split(' / ').length, 2);
+// 要放退款的：每包錢不同，自己一堆、排最後，不管買了幾條
+const rf = many('A', [['一組10條', 3], ['一組20條', 2]]);
+rf[4].refund = '21'; rf[0].refund = 100;
+pile.learnAll(rf);
+assert.deepStrictEqual(Array.from(pile.group(rf).map((g) => g.name + '=' + g.items.length)), ['一組20條 ×1=1', '一組10條 ×1=2', '放退款的=2']);
+assert.ok(rf.slice().sort(pile.cmp).slice(-2).every((x) => x.refund), '序號也排最後');
+assert.strictEqual(pile.item(rf[4]), '一組20條 ×1');
+['', '0', undefined].forEach((v) => assert.strictEqual(pile.name({ variant: '一組10條', qty: 1, refund: v }), '一組10條 ×1'));
 console.log('分堆規則：通過');

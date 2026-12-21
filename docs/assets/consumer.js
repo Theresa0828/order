@@ -109,7 +109,7 @@
     }
     if (p === '待對帳') return { at: 0, store, pill: ['對帳中', 'b'], tab: 'pay', msg: ['wait', '⏳ 團主對帳中', hasStore ? '取貨門市已填好，對帳需要時間，謝謝耐心等待' : '對帳需要時間，可以先在下方填好取貨門市'] };
     if (s === '缺貨') return { at: 3, bad: true, pill: ['缺貨', 'red'], tab: 'ok', msg: ['bad', '部分商品缺貨', '請看下方團主的話'] };
-    if (s === '已出貨') return { at: 5, pill: ['已出貨', 'green'], tab: 'shipped', msg: ['ok', '📦 已出貨', (o.ship ? '預計 ' + GB.ship.text(o.ship.arrive) + '到店。' : '') + '包裹到店時全家會傳簡訊，收到後 7 天內到店取貨' + pickupPay()] };
+    if (s === '已出貨') return { at: 5, pill: ['已出貨', 'green'], tab: 'shipped', msg: ['ok', '📦 已出貨', (o.ship ? '預計 ' + GB.ship.text(o.ship.arrive) + '到店，' + GB.ship.text(o.ship.pickBy) + '前取貨。' : '') + '包裹到店時全家會傳簡訊，' + (o.ship ? '日期以簡訊為準' : '收到後 7 天內到店取貨') + pickupPay()] };
     if (needPhone([o]).length) { // 沒核對手機，團主不能寄出（交給好賣+後就不能改）
       return { at: o.packing ? 3 : 2, todo: true, store, pill: ['請核對手機', 'o'], tab: 'ok', msg: ['act', '👉 請核對手機' + (hasStore ? '' : '、填取貨門市'), '沒核對，團主不能寄出'] };
     }

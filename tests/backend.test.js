@@ -1172,7 +1172,7 @@ test('出貨幫手：只能用出貨幫手頁，看不到 Email、完整電話�
   assert.strictEqual(cs.reduce((n, x) => n + x[1], 0), orders().filter((r) => r[F.product] === 'C').length);
   const it = list.items.find((x) => x.orderId === ids[0]);
   assert.deepStrictEqual(Object.keys(it).sort(), ['batch', 'cancelled', 'haomaiNo', 'hmStore', 'labeled', 'last3', 'name', 'orderId', 'packed', 'product', 'productName',
-    'hold', 'qty', 'seq', 'shipNo', 'shipOn', 'shipStatus', 'storeCode', 'storeName', 'updatedAt', 'variant'].sort(), '只有包貨、貼單要用的欄位');
+    'hold', 'qty', 'seq', 'shipNo', 'shipOn', 'arrive', 'refund', 'shipStatus', 'storeCode', 'storeName', 'updatedAt', 'variant'].sort(), '只有包貨、貼單要用的欄位');
   assert.strictEqual(it.last3, gas.normPhone_(byId(ids[0])[F.phone]).slice(-3));
   assert.strictEqual(it.batch, batch);
   assert.ok(!list.items.some((x) => !x.batch), '沒排進批次的不給');
@@ -1873,6 +1873,95 @@ test('審核：好賣+退件加上原因時，原本的長備註一個字都不�
   assert.strictEqual(byId(id)[F.noteInternal], '【好賣+退件：電話錯誤】' + long);
   upd({ noteInternal: long }); // 按「改好了」
   assert.strictEqual(byId(id)[F.noteInternal], long);
+});
+
+// ---------- 2026-12-22：太晚交寄順延、多匯退款最後包 ----------
+const at = (iso, fn) => { // 把「現在」固定在某個台灣時間
+  const Real = Date;
+  const t0 = Real.parse(iso.replace(' ', 'T') + '+08:00');
+  global.Date = class extends Real { constructor(...a) { super(...(a.length ? a : [t0])); } static now() { return t0; } };
+  try { return fn(); } finally { global.Date = Real; }
+};
+const readyBatch = (ids, ship, arrive) => {
+  const S0 = E.map.stores[0];
+  const upd = (id, fields) => { const r = call(owner, 'update', { changes: [{ orderId: id, version: byId(id)[F.version], fields }] }); assert.ok(r.ok && r.results[0].ok, JSON.stringify(r)); };
+  ids.forEach((id) => { upd(id, { payStatus: '下單成功', storeCode: S0[0], storeName: S0[1], shipStatus: '未匯入' }); upd(id, { storeCheck: '人工' }); });
+  phoneSeen(ids);
+  assert.ok(call(owner, 'makeBatch', { product: ids[0][0], orderIds: ids }).ok);
+  assert.strictEqual(call(owner, 'exportHaomai', { orderIds: ids }).rows.length, ids.length);
+  assert.ok(call(owner, 'importHaomai', { items: ids.map((id, i) => ({ orderId: id, haomaiNo: 'Q' + id.slice(-4) + i, shipNo: '55' + id.slice(-4) + i, storeCode: S0[0], storeName: S0[1] })) }).ok);
+  const t = gas.readOrders_(); const touched = {};
+  ids.forEach((id) => { const i = t.byId[id]; t.rows[i][F.shipAsk] = gas.shipMark_(ship, arrive || gas.arriveOf_(ship), '可以', 'x', '團主'); touched[i] = 1; });
+  gas.writeOrders_(t, touched);
+  return byId(ids[0])[F.batch];
+};
+
+test('太晚交寄：晚上 8 點以後按「已寄出」，到店日和取貨期限自動往後算；按錯改回就還原', () => {
+  const id = 'A-0070';
+  const b = readyBatch([id], '2026-12-24');
+  const mark = () => gas.readMark_(byId(id));
+  const pub = () => gas.publicShip_(byId(id));
+  const go = (iso, more) => at(iso, () => call(owner, 'shipBatch', Object.assign({ batch: b }, more)));
+  const back = () => { assert.ok(call(owner, 'shipBatch', { batch: b, orderIds: [id], undo: true }).ok); assert.strictEqual(byId(id)[F.shipAsk], '2026-12-24｜2026-12-27｜可以｜x｜團主', '改回後一個字都不差'); };
+  assert.strictEqual(go('2026-12-24 19:59:00').count, 1);
+  assert.deepStrictEqual([pub().arrive, pub().pickBy], ['2026-12-27', '2027-01-02'], '8 點前不變');
+  back();
+  assert.strictEqual(go('2026-12-24 21:00:00').count, 1);
+  assert.deepStrictEqual([pub().date, pub().arrive, pub().pickBy], ['2026-12-25', '2026-12-28', '2027-01-03']);
+  assert.strictEqual(mark().ans, '可以');
+  assert.ok(JSON.stringify(call(owner, 'log', { orderId: id })).includes('照交寄時間重算到店日'));
+  back();
+  // 9 點多才按，但其實 8 點前就交了：畫面會問，選了就照選的
+  assert.strictEqual(go('2026-12-24 21:00:00', { sentOn: '2026-12-24' }).count, 1);
+  assert.strictEqual(pub().arrive, '2026-12-27');
+  back();
+  // 隔兩天才寄
+  assert.strictEqual(go('2026-12-26 10:00:00').count, 1);
+  assert.strictEqual(pub().arrive, '2026-12-28');
+  back();
+  ['2026-12-25', '2026-12-26', '2026-12-01', '亂打'].forEach((d) => assert.strictEqual(go('2026-12-24 15:00:00', { sentOn: d }).error, 'BAD_REQUEST', d));
+  assert.strictEqual(byId(id)[F.shipStatus], '已匯入好賣+');
+});
+
+test('太晚交寄：團主照全家公告填過比較晚的到店日，順延時不會變早', () => {
+  const m = (ship, arrive) => gas.readMark_({ [F.shipAsk]: gas.shipMark_(ship, arrive, '可以') });
+  const next = (x, d) => gas.sentMark_(x, d).split('｜')[1];
+  assert.strictEqual(next(m('2027-02-02', '2027-02-13'), '2027-02-03'), '2027-02-13');
+  assert.strictEqual(next(m('2026-12-24', '2026-12-28'), '2026-12-29'), '2026-12-31', '比公告還晚就用新算的');
+  assert.strictEqual(next(m('2026-12-29', '2026-12-31'), '2026-12-28'), '2026-12-30', '提早寄也重算');
+});
+
+test('退多匯：團主填金額，出貨幫手只看得到要放多少；包好後改要重包，貼單後不能改', () => {
+  const hp = 'refund.helper@gmail.com';
+  E.master.getSheetByName('管理員').appendRow([hp, '幫手', '是', '出貨幫手']);
+  E.cache.clear();
+  const ids = ['A-0071', 'A-0072'];
+  const b = readyBatch(ids, day(10));
+  const put = (id, refund) => call(owner, 'update', { changes: [{ orderId: id, version: byId(id)[F.version], fields: { refund } }] });
+  ['-5', '1.5', '20001', 'abc', '=1+1'].forEach((v) => assert.strictEqual(put(ids[0], v).error, 'BAD_REQUEST', v));
+  assert.ok(put(ids[0], '１００ 元').results[0].ok);
+  assert.strictEqual(byId(ids[0])[F.refund], '100');
+  assert.strictEqual(call(hp, 'update', { changes: [{ orderId: ids[0], version: 1, fields: { refund: '1' } }] }).error, 'FORBIDDEN');
+  const seen = () => call(hp, 'shipList', {}).items.find((x) => x.orderId === ids[0]);
+  assert.strictEqual(seen().refund, 100);
+  ['payAmount', 'expected', 'payLast5', 'email', 'phone'].forEach((k) => assert.ok(!(k in seen()), k));
+  // 幫手的畫面還是舊的：不能包好（錢會漏放）
+  assert.strictEqual(call(hp, 'shipMark', { orderId: ids[0], what: 'packed', on: true }).error, 'STATE');
+  assert.strictEqual(call(hp, 'shipMark', { orderId: ids[0], what: 'packed', on: true, refund: 50 }).error, 'STATE');
+  assert.ok(call(hp, 'shipMark', { orderId: ids[0], what: 'packed', on: true, refund: 100 }).ok);
+  assert.ok(call(hp, 'shipMark', { orderId: ids[1], what: 'packed', on: true, refund: 0 }).ok, '沒有退款的照舊');
+  assert.ok(put(ids[0], '100').results[0].ok);
+  assert.ok(byId(ids[0])[F.packedAt], '金額沒變，不用重包');
+  assert.ok(put(ids[0], '120').results[0].ok);
+  assert.strictEqual(byId(ids[0])[F.packedAt], '', '改了金額要重包');
+  assert.ok(put(ids[0], '0').results[0].ok);
+  assert.strictEqual(byId(ids[0])[F.refund], '', '填 0 就是不放');
+  assert.ok(put(ids[0], '21').results[0].ok);
+  assert.ok(call(hp, 'shipMark', { orderId: ids[0], what: 'packed', on: true, refund: 21 }).ok);
+  assert.ok(call(owner, 'labelPrint', { batch: b, on: true }).ok);
+  assert.ok(call(hp, 'shipMark', { orderId: ids[0], what: 'labeled', on: true }).ok);
+  assert.strictEqual(put(ids[0], '30').results[0].reason, 'SEALED');
+  assert.strictEqual(byId(ids[0])[F.refund], '21');
 });
 
 // ---------- 結果 ----------

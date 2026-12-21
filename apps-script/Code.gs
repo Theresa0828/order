@@ -103,9 +103,10 @@ var ORDER_FIELDS = [
   ['edited', '人工修改'],         // 後台改過的欄位，和表單上原本的值（JSON）。同步時靠它保留人工改的內容
   ['phoneCheck', '手機核對'],     // 本人再打一次、和訂單一樣（格式見 phoneOk_）；電話之後有改就自動失效、重新核對
   ['shipAsk', '取貨時間確認'],    // 本人說這次寄出能不能取貨（格式見 shipMark_）；寄出日改了就自動失效、重新確認
+  ['refund', '隨包裹退款'],       // 多匯的錢要放進包裹退給他多少元；空白＝沒有。有寫的放在「最後包」那一堆
 ];
 var ADDED_FIELDS = { haomaiNo: 1, haomaiAt: 1, storeCode: 1, storeName: 1, storeAt: 1, exportedAt: 1, hmStore: 1, shipNo: 1,
-  batch: 1, seq: 1, packedAt: 1, labeledAt: 1, storeCheck: 1, origin: 1, edited: 1, phoneCheck: 1, shipAsk: 1 };
+  batch: 1, seq: 1, packedAt: 1, labeledAt: 1, storeCheck: 1, origin: 1, edited: 1, phoneCheck: 1, shipAsk: 1, refund: 1 };
 var BATCH_MAX = 50; // 一批最多幾筆（好賣+一次取得寄件編號、出貨幫手一次包得完）
 // 好賣+匯單：商品金額＋運費＝消費者取貨時付的錢（設定可改）
 var HM_ITEM_DEFAULT = 21;
@@ -153,7 +154,7 @@ var OPTIONAL_MAP = { payTime: 1, social: 1, notify: 1, store: 1, buyerNote: 1 };
 // 後台可以修改的欄位
 var EDITABLE = {
   payStatus: 1, shipStatus: 1, noteCustomer: 1, noteInternal: 1, email: 1, changed: 1, haomaiNo: 1,
-  storeCode: 1, storeName: 1, shipNo: 1, storeCheck: 1, phoneCheck: 1, shipAsk: 1,
+  storeCode: 1, storeName: 1, shipNo: 1, storeCheck: 1, phoneCheck: 1, shipAsk: 1, refund: 1,
 };
 
 // 「改單」可以改的欄位（訂單內容）。一定要寫原因，每個欄位的舊值、新值都記在「修改紀錄」
@@ -221,8 +222,8 @@ function route_(req) {
   if (action === 'shipList' || action === 'shipMark' || action === 'shipBatch') {
     if (!isStaff_(email)) throw userErr_('FORBIDDEN', '此帳號沒有出貨權限');
     if (action === 'shipList') return apiShipList_(email);
-    if (action === 'shipMark') return apiShipMark_(email, req.orderId, req.what, req.on === true);
-    return apiShipBatch_(email, req.batch, req.orderIds, req.undo === true);
+    if (action === 'shipMark') return apiShipMark_(email, req.orderId, req.what, req.on === true, req.refund);
+    return apiShipBatch_(email, req.batch, req.orderIds, req.undo === true, req.sentOn);
   }
 
   // 出貨幫手也從後台網址登入：告訴前端改開出貨幫手頁（其他後台功能一樣不能用）
@@ -769,7 +770,22 @@ function batchId_(v) {
 function shipMark_(ship, arrive, ans, at, extra) { return [ship, arrive, ans || '', at || '', extra || ''].join('｜'); }
 function readMark_(r) {
   var p = String(r[F.shipAsk] || '').split('｜');
-  return { ship: p[0] || '', arrive: p[1] || '', ans: p[2] || '', at: p[3] || '', extra: p[4] || '' };
+  return { ship: p[0] || '', arrive: p[1] || '', ans: p[2] || '', at: p[3] || '', extra: p[4] || '', wasShip: p[5] || '', wasArrive: p[6] || '' };
+}
+/** 現在交寄算哪一天寄：晚上 8 點以後，全家隔天才收走 */
+var SEND_CUT = 20;
+function sentDay_() {
+  var now = nowStr_();
+  return Number(now.slice(11, 13)) >= SEND_CUT ? addDays_(now.slice(0, 10), 1) : now.slice(0, 10);
+}
+/**
+ * 真正交寄的日子和原本說的不一樣：重算到店日，原本說的記在最後兩格，按錯改回時還原。
+ * 團主照全家公告填過比較晚的到店日就留著，只會往後、不會提早（和 common.js 的 ship.arriveIf 一樣）
+ */
+function sentMark_(m, day) {
+  var arrive = arriveOf_(day);
+  if (m.arrive !== arriveOf_(m.ship) && (day < m.ship || m.arrive > arrive)) arrive = m.arrive;
+  return shipMark_(day, arrive, m.ans, m.at, m.extra) + '｜' + m.ship + '｜' + m.arrive;
 }
 /**
  * 這筆預計哪天寄、他回答了沒。null＝還沒選寄出日（或選的那天已經過了）。
@@ -1489,6 +1505,9 @@ function apiUpdate_(user, changes) {
         results.push({ orderId: c.orderId, ok: false, reason: 'TIME_WAIT' });
         return;
       }
+      // 退款金額：貼好單、寄出後包裹已經封起來了，不能再改
+      var rf = c.fields.refund !== undefined && c.fields.refund !== String(row[F.refund]);
+      if (rf && (String(row[F.labeledAt]) || row[F.shipStatus] === '已出貨')) { results.push({ orderId: c.orderId, ok: false, reason: 'SEALED' }); return; }
       var st = c.fields.shipAsk !== undefined ? shipTime_(row) : null;
       if (c.fields.shipAsk && !st) { results.push({ orderId: c.orderId, ok: false, reason: 'NO_PLAN' }); return; }
       var any = false;
@@ -1504,6 +1523,10 @@ function apiUpdate_(user, changes) {
           any = true;
         }
       });
+      if (rf && String(row[F.packedAt])) { // 已經包好才改：要打開重包，不然錢會漏放
+        logs.push([now, user, '退款改了，要重包', c.orderId, FIELD_LABEL.packedAt, String(row[F.packedAt]), '']);
+        row[F.packedAt] = '';
+      }
       if (any) {
         row[F.version] = Number(row[F.version]) + 1;
         row[F.updatedAt] = now;
@@ -1582,6 +1605,10 @@ function sanitizeField_(k, v) {
     case 'shipAsk': // 一樣：團主問過本人按「放行」，或按復原清掉
       if (v !== '' && v !== '人工') throw userErr_('BAD_REQUEST', '取貨時間只能按「放行」');
       return v;
+    case 'refund':
+      v = toHalf_(v).replace(/[,$\s元]/g, '');
+      if (v !== '' && (!/^\d{1,5}$/.test(v) || Number(v) > 20000)) throw userErr_('BAD_REQUEST', '退款金額要填 1～20000 的整數');
+      return Number(v) ? String(Number(v)) : '';
     case 'shipNo':
       if (v !== '' && !/^[A-Za-z0-9_-]{4,40}$/.test(v)) throw userErr_('BAD_REQUEST', '寄件編號只能有英文和數字');
       return v;
@@ -2032,7 +2059,7 @@ function batchProblem_(r, into) {
   var why = dataProblem_(r);
   if (why || !into) return why || timeProblem_(r);
   // 加回原本那一批：要確認過那一批的時間（這個功能上線前排的批次沒有日期，不用比）
-  var b = into.map(readMark_).filter(function (m) { return m.ship; })[0];
+  var b = into.map(readMark_).filter(function (m) { return m.ship; }).map(function (m) { return m.wasShip ? { ship: m.wasShip, arrive: m.wasArrive } : m; })[0]; // 太晚交寄順延過的，看原本說的那天
   var mine = readMark_(r);
   return !b || (mine.ship === b.ship && mine.arrive === b.arrive && mine.ans === '可以') ? '' : '還沒確認這一批的取貨時間（' + dayText_(b.ship) + ' 寄）';
 }
@@ -2322,6 +2349,8 @@ function shipItem_(r) {
     labeled: !!String(r[F.labeledAt] || ''),
     shipStatus: r[F.shipStatus],
     shipOn: readMark_(r).ship, // 預計哪天寄
+    arrive: readMark_(r).arrive,
+    refund: Number(r[F.refund]) || 0, // 要放進包裹退給他多少錢
     hold: r[F.payStatus] === '下單成功' ? shipHold_(r) : '', // 改過寄出日、他還沒說可以：包裹先放旁邊
     cancelled: r[F.payStatus] !== '下單成功', // 排進批次後才取消的：要拿出來，不要寄
     updatedAt: r[F.updatedAt],
@@ -2361,7 +2390,7 @@ function readSourcesSafe_() {
 }
 
 /** 出貨幫手按「包好了」「貼好了」（on=false 是取消勾選） */
-function apiShipMark_(user, orderId, what, on) {
+function apiShipMark_(user, orderId, what, on, refund) {
   if (what !== 'packed' && what !== 'labeled') throw userErr_('BAD_REQUEST', '未知的操作');
   orderId = String(orderId || '');
   return withLock_(function () {
@@ -2372,6 +2401,7 @@ function apiShipMark_(user, orderId, what, on) {
     if (!String(r[F.batch])) throw userErr_('STATE', '這筆已經不在出貨批次裡了，請重新整理');
     if (r[F.shipStatus] === '已出貨') throw userErr_('STATE', '這筆已經寄出了');
     if (on && r[F.payStatus] !== '下單成功') throw userErr_('STATE', '這筆訂單已經取消，不要寄，請把包裹拿出來');
+    if (what === 'packed' && on && (Number(refund) || 0) !== (Number(r[F.refund]) || 0)) throw userErr_('STATE', '團主改了這包要放的退款，看一下新的金額再包');
     if (what === 'labeled' && on && !String(r[F.shipNo])) throw userErr_('STATE', '這筆還沒有寄件編號，請團主先匯入好賣+訂單檔');
     BATCHES_ = null;
     if (what === 'labeled' && on && !(batchInfo_()[String(r[F.batch])] || {}).printedAt) throw userErr_('STATE', '標籤還沒印，等團主按「標籤印好了」再貼');
@@ -2395,14 +2425,17 @@ function apiShipMark_(user, orderId, what, on) {
  * 這一批寄出了：有寄件編號的都改成「已出貨」（消費者看到「已出貨，等簡訊取貨」）。
  * undo=true：按錯了，把 orderIds 改回「已匯入好賣+」。
  */
-function apiShipBatch_(user, batch, orderIds, undo) {
+function apiShipBatch_(user, batch, orderIds, undo, sentOn) {
   batch = String(batch || '').trim().toUpperCase();
   if (!/^[A-Z]\d{1,3}$/.test(batch)) throw userErr_('BAD_REQUEST', '批次編號不正確');
   var only = Array.isArray(orderIds) ? orderIds.map(String) : null;
   if (undo && !only) throw userErr_('BAD_REQUEST', '請選要改回的訂單');
+  sentOn = String(sentOn || '');
+  if (sentOn && !undo && (!/^\d{4}-\d{2}-\d{2}$/.test(sentOn) || sentOn > sentDay_() || sentOn < addDays_(today_(), -14))) throw userErr_('BAD_REQUEST', '交寄的日期不正確，請重新整理再按一次');
   return withLock_(function () {
     var t = readOrders_();
     var now = nowStr_();
+    var day = sentOn || sentDay_();
     var touched = {};
     var logs = [];
     var skipped = [];
@@ -2411,10 +2444,12 @@ function apiShipBatch_(user, batch, orderIds, undo) {
       var oid = String(r[F.orderId]);
       if (only && only.indexOf(oid) < 0) return;
       var s0 = r[F.shipStatus];
+      var m = readMark_(r);
       if (undo) {
         if (s0 !== '已出貨') return;
         r[F.shipStatus] = '已匯入好賣+';
         logs.push([now, user, '這批改回未寄出', oid, FIELD_LABEL.shipStatus, s0, '已匯入好賣+']);
+        if (m.wasShip) r[F.shipAsk] = shipMark_(m.wasShip, m.wasArrive, m.ans, m.at, m.extra);
       } else {
         if (s0 === '已出貨') return;
         if (r[F.payStatus] !== '下單成功') { skipped.push({ orderId: oid, reason: '訂單已取消' }); return; }
@@ -2422,6 +2457,11 @@ function apiShipBatch_(user, batch, orderIds, undo) {
         if (shipHold_(r)) { skipped.push({ orderId: oid, reason: shipHold_(r) }); return; }
         r[F.shipStatus] = '已出貨';
         logs.push([now, user, '這批已寄出', oid, FIELD_LABEL.shipStatus, s0, '已出貨']);
+        if (m.ship && m.ship !== day) {
+          var next = sentMark_(m, day);
+          logs.push([now, user, '照交寄時間重算到店日', oid, FIELD_LABEL.shipAsk, m.arrive + ' 到店', next.split('｜')[1] + ' 到店（算 ' + day + ' 交寄）']);
+          r[F.shipAsk] = next;
+        }
       }
       bumpRow_(r, now, user);
       touched[i] = 1;

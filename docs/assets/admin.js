@@ -204,7 +204,7 @@
       try { res = await GB.api('update', { changes: payload }); } catch (e) { err = e; }
       if (!err && res.results.some((r) => !r.ok)) {
         const why = (k) => res.results.some((r) => r.reason === k);
-        err = { message: why('NOT_PAID') ? '要先對帳成功，才能匯入好賣+／出貨' : why('PHONE_WAIT') ? '手機還沒核對，不能出貨' : why('TIME_WAIT') ? '他還沒確認取貨時間，不能出貨' : why('NO_PLAN') ? '還沒選寄出日' : '有人剛改過這筆' };
+        err = { message: why('NOT_PAID') ? '要先對帳成功，才能匯入好賣+／出貨' : why('PHONE_WAIT') ? '手機還沒核對，不能出貨' : why('TIME_WAIT') ? '他還沒確認取貨時間，不能出貨' : why('NO_PLAN') ? '還沒選寄出日' : why('SEALED') ? '這包已經貼單或寄出了，不能再改退款' : '有人剛改過這筆' };
       }
       if (err) {
         queue.length = 0;
@@ -1005,7 +1005,66 @@
     const left = [by.wait.length ? '還沒回 ' + by.wait.length + ' 筆' : '', by.no.length ? '不方便 ' + by.no.length + ' 筆' : ''].filter(Boolean);
     return [h('h3', null, '可以分批了'),
       h('p', null, (S.plans ? '說可以取貨的 ' : '') + t.take.length + ' 筆，排成第 ' + id + ' 批。' + (left.length ? left.join('、') + '，這次不排。' : '') + (t.take.length < by.yes.length ? '其他 ' + (by.yes.length - t.take.length) + ' 筆留到下一批。' : '')),
+      refundBox(by.yes),
       h('button', { class: 'btn go big full cue' + GB.once('cue-batch-' + code), type: 'button', onclick: (e) => makeBatch(code, t.take, id, e.currentTarget) }, '建立第 ' + id + ' 批（' + t.take.length + ' 筆）')];
+  }
+
+  // ---------- 多匯的錢放進包裹退給他：勾起來的自己一堆，最後包 ----------
+  const refundOf = (o) => Number(o.refund) || 0;
+  const sumRefund = (os) => GB.money(os.reduce((a, o) => a + refundOf(o), 0));
+  async function setRefund(o, amount) {
+    amount = Number(amount) || 0;
+    if (amount === refundOf(o)) return true;
+    if (o.packedAt && !(await GB.ask(seqLabel(o) + ' ' + (o.name || '') + ' 已經包好了\n改了要打開重包，這包會變回「還沒包」。', '改，要重包'))) { render(); return false; }
+    await save([{ orderId: o.orderId, version: o.version, fields: { refund: amount ? String(amount) : '' } }]);
+    get(o.orderId).packedAt = '';
+    render();
+    return true;
+  }
+  /** 金額打錯回傳 -1 */
+  const readMoney = (v) => { v = String(v).replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/[,$\s元]/g, ''); return v === '' ? 0 : /^\d{1,5}$/.test(v) && Number(v) <= 20000 ? Number(v) : -1; };
+  const badMoney = () => toast('退款金額要填 1～20000 的整數', true);
+
+  function refundBox(rows) {
+    if (S.fields.indexOf('refund') < 0) return null; // 後端還是舊版
+    const os = rows.filter((o) => payDiff(o) > 0 || refundOf(o)).sort(byTime);
+    if (!os.length) return null;
+    const on = os.filter(refundOf);
+    const list = h('div', { class: 'rf-list' }, os.map((o) => {
+      const inp = refundOf(o) ? h('input', { type: 'text', inputmode: 'numeric', maxlength: 6, value: refundOf(o), 'aria-label': (o.name || o.orderId) + ' 要退多少元', onchange: () => {
+        const n = readMoney(inp.value);
+        if (n < 1) { badMoney(); inp.value = refundOf(o); return; }
+        setRefund(o, n);
+      } }) : null;
+      return h('div', { class: 'rf-pick' + (inp ? ' on' : '') },
+        h('label', null, h('input', { type: 'checkbox', checked: !!inp, 'data-id': o.orderId, onchange: async (e) => {
+          const top = list.scrollTop;
+          await setRefund(o, e.target.checked ? payDiff(o) : 0);
+          const l = body.querySelector('.rf-list'); // 重畫後停在原本的地方
+          if (l) { l.scrollTop = top; const c = l.querySelector('[data-id="' + o.orderId + '"]'); if (c) c.focus({ preventScroll: true }); }
+        } }), h('span', null, h('b', null, o.name || o.orderId), h('small', null, (payDiff(o) > 0 ? '多匯 ' + GB.money(payDiff(o)) : '自己加的') + '・' + GB.pile.item(o)))),
+        inp ? h('div', { class: 'rf-in' }, '放 $', inp) : null);
+    }));
+    const rest = os.filter((o) => !refundOf(o));
+    return h('div', { class: 'rf-box' },
+      h('h4', null, os.length + ' 筆多匯，要把錢放進包裹嗎？'),
+      h('p', null, '勾起來的會排在最後包，出貨幫手看得到每包放多少錢。'),
+      list,
+      h('div', { class: 'row' }, h('b', { class: 'grow' }, on.length ? '最後包 ' + on.length + ' 包，共 ' + sumRefund(on) : '還沒勾'),
+        rest.length > 1 ? h('button', { class: 'btn sm', type: 'button', onclick: async () => {
+          await save(rest.map((o) => ({ orderId: o.orderId, version: o.version, fields: { refund: String(payDiff(o)) } })));
+          render();
+        } }, '全部勾') : null));
+  }
+
+  /** 已經排進批次的：在那一筆按「退款」 */
+  async function askRefund(o) {
+    const was = refundOf(o);
+    const inp = h('input', { type: 'text', inputmode: 'numeric', maxlength: 6, value: was || (payDiff(o) > 0 ? payDiff(o) : ''), 'aria-label': '放多少元' });
+    if (!(await GB.ask(h('div', { class: 'rf-ask' }, h('p', null, h('b', null, seqLabel(o) + ' ' + (o.name || '')), ' 的包裹要放多少退款？'), h('label', null, '$', inp), h('p', { class: 'fine' }, '這包會排到最後包。填 0 就是不放。')), '存起來'))) return;
+    const n = readMoney(inp.value);
+    if (n < 0) { badMoney(); return; }
+    if (n !== was && await setRefund(o, n)) toast(n ? seqLabel(o) + ' 放退款 ' + GB.money(n) + '，最後包' : seqLabel(o) + ' 不放退款了');
   }
 
   // 不是每次都要用的：名單、日期、行事曆，都收起來
@@ -1257,7 +1316,8 @@
     // 同一堆的序號排在一起，條數多的在前面
     rows = rows.slice().sort((a, b) => GB.pile.cmp(a, b) || byTime(a, b));
     const ps = GB.pile.group(rows);
-    if (!(await GB.ask('把 ' + rows.length + ' 筆排進第 ' + id + ' 批？\n分成 ' + ps.length + ' 堆：' + ps.map((p) => p.name + ' ' + p.items.length + ' 個').join('、') + '\n出貨幫手一堆一堆包。', '建立批次'))) return;
+    const rf = rows.filter(refundOf);
+    if (!(await GB.ask('把 ' + rows.length + ' 筆排進第 ' + id + ' 批？\n分成 ' + ps.length + ' 堆：' + ps.map((p) => p.name + ' ' + p.items.length + ' 個').join('、') + '\n出貨幫手一堆一堆包。' + (rf.length ? '\n放退款的最後包，要準備 ' + sumRefund(rf) + '。' : ''), '建立批次'))) return;
     btn.disabled = true;
     try {
       const res = await GB.api('makeBatch', { product: code, orderIds: rows.map((o) => o.orderId) });
@@ -1382,7 +1442,7 @@
       const m = batchDay(i.live);
       const wait = m && m.ship > GB.ship.today();
       st = 'st-label'; ic = 'label'; title = wait ? '等 ' + GB.ship.text(m.ship) + '再印標籤' : again ? '標籤過期了，要重印' : '印' + name + '的標籤';
-      sub = wait ? name + '。標籤印了 24 小時內要交寄，寄出當天再印。' : '到全家機台印好，交給出貨幫手，再按下面的按鈕。按了他才能貼單，24 小時內要交寄。';
+      sub = wait ? name + '。標籤印了 24 小時內要交寄，寄出當天再印。' : '到全家機台印好，交給出貨幫手，再按下面的按鈕。按了他才能貼單。' + GB.ship.SEND_BY + '。';
       btn = wait ? null : h('button', { class: 'btn big full st cue' + GB.once('cue-p-' + i.b), type: 'button', onclick: (e) => printLabel(i.b, true, again, e.currentTarget) }, again ? '重印好了，重新倒數' : '標籤印好了');
     } else if (i.labeled < i.n) {
       st = 'st-label'; ic = 'label'; title = '等出貨幫手貼單';
@@ -1390,7 +1450,7 @@
       sub = name + '貼好 ' + i.labeled + ' / ' + i.n + (lab ? '。標籤 ' + lab.until + ' 前要交寄' : '');
     } else {
       st = 'st-send'; ic = 'send'; title = name + '可以交寄了';
-      sub = '包好、貼好都 ' + i.n + ' / ' + i.n + '。寄完由出貨幫手或你按「這批已寄出」。';
+      sub = '包好、貼好都 ' + i.n + ' / ' + i.n + '。' + GB.ship.SEND_BY + '。寄完由出貨幫手或你按「這批已寄出」。';
       btn = h('button', { class: 'btn big full st cue' + GB.once('cue-s-' + i.b), onclick: () => shipBatch(i.b, liveOf(i.os)) }, '這批已寄出');
     }
     const wait = !btn;
@@ -1420,6 +1480,7 @@
     const labeled = cnt((o) => !!o.labeledAt);
     const shipped = cnt((o) => o.shipStatus === '已出貨');
     const bad = cnt(mismatch);
+    const rfs = live.filter(refundOf); // 要把多匯的錢放進包裹的
     const helper = SHIP_PAGE + '?b=' + encodeURIComponent(b);
     // [做完了嗎, 顏色, 圖示, 誰做, 標題, 說明, 按鈕]
     const canImport = !waitExport.length && withNo < n;
@@ -1454,7 +1515,7 @@
           h('button', { class: 'btn sm', type: 'button', onclick: (e) => printLabel(b, false, false, e.currentTarget) }, '按錯了，還沒印'))
           : labeled < n ? h('button', { class: 'btn st sm', type: 'button', onclick: (e) => printLabel(b, true, false, e.currentTarget) }, '標籤印好了') : null],
       [labeled === n, 'st-label', 'label', '出貨幫手', '貼單', '貼好 ' + labeled + ' / ' + n, withNo ? h('a', { class: 'btn sm st-line st-label', href: helper + '&t=label' }, '看貼單進度') : null],
-      [shipped === n, 'st-send', 'send', '出貨幫手', '交寄', shipped ? '已寄出 ' + shipped + ' / ' + n : '寄完按「這批已寄出」，消費者會看到「已出貨」',
+      [shipped === n, 'st-send', 'send', '出貨幫手', '交寄', shipped ? '已寄出 ' + shipped + ' / ' + n : GB.ship.SEND_BY + '。寄完按「這批已寄出」，消費者會看到「已出貨」',
         shipped < n && withNo ? h('button', { class: 'btn st sm', onclick: () => shipBatch(b, all) }, '這批已寄出')
           : shipped ? h('button', { class: 'btn sm', onclick: () => unship(b, live.filter((o) => o.shipStatus === '已出貨').map((o) => o.orderId)) }, '按錯了，改回未寄出') : null],
     ];
@@ -1468,18 +1529,19 @@
       key: 'seq', showStore: true, dim: closed(o),
       flags: [closed(o) ? h('span', { class: 'pill red' }, o.payStatus + '・不要寄') : null,
         stuck.includes(o) ? h('span', { class: 'pill red' }, held(o)) : null,
+        refundOf(o) ? h('span', { class: 'pill o' }, '放退款 ' + GB.money(refundOf(o))) : null,
         o.packedAt ? h('span', { class: 'pill st st-pack' }, '包好') : null,
         o.haomaiNo ? h('span', { class: 'pill gray mono' }, '好賣+訂單 ' + o.haomaiNo) : null,
         o.shipNo ? h('span', { class: 'pill b mono' }, '寄件編號 ' + o.shipNo) : null,
         o.labeledAt ? h('span', { class: 'pill st st-label' }, '貼好') : null,
         out.includes(o) ? h('span', { class: 'pill red' }, '先不寄') : null].filter(Boolean),
-      actions: o.shipStatus === '未匯入' || o.shipStatus === '缺貨'
+      actions: (S.fields.indexOf('refund') >= 0 && !closed(o) && !o.labeledAt && o.shipStatus !== '已出貨' && (refundOf(o) || payDiff(o) > 0) ? [[refundOf(o) ? '改退款' : '放退款', 'sm', () => askRefund(o)]] : []).concat(o.shipStatus === '未匯入' || o.shipStatus === '缺貨'
         ? [phoneBad(o) ? fixPhone(o) : null, held(o) === TEL_WAIT ? ['問過本人，放行', 'sm', () => okPhone(o)] : timeHeld(o) ? ['問過本人，可以取貨', 'sm', () => okTime(o)] : null, storeBad(o) || (noCheck(o) && !SC.busy) ? ['門市沒問題', 'sm', () => okStore(o)] : null,
           ['不能取貨，移出', 'sm', () => moveOut(o, b, true)], ['移出這批', 'sm', () => moveOut(o, b)]].filter(Boolean)
         : !inHm(o) || closed(o) ? []
           : !o.shipNo ? [['不能取貨，移出', 'sm', () => moveOut(o, b, true)], ['移出這批', 'sm', () => moveOut(o, b)]]
             : end && end < GB.ship.today() ? [['移出這批', 'sm', () => moveOut(o, b)]]
-              : timeHeld(o) ? [['問過本人，可以取貨', 'sm', () => okTime(o)]] : [['這包先不寄', 'sm', () => holdShip(o)]],
+              : timeHeld(o) ? [['問過本人，可以取貨', 'sm', () => okTime(o)]] : [['這包先不寄', 'sm', () => holdShip(o)]]),
     })));
     const fin = at < 0 && !out.length; // 全部寄出了
     return h('div', { class: 'card batch-card' + (fin ? ' dim' : '') },
@@ -1496,6 +1558,8 @@
         '。包裹拿出來不要寄' + (gone.some((o) => o.shipStatus !== '未匯入') ? '，也要到好賣+取消那筆訂單' : '')) : null,
       out.length ? h('div', { class: 'warn-box' }, '⚠ ' + out.length + ' 包先不寄，請拿出來',
         byReason(out, (o) => (timeHeld(o) === TIME_NO ? '他不方便取貨' : '改了日期，他還沒回')).map(([why, xs]) => h('div', { class: 'wb-l' }, why + '：' + names(xs)))) : null,
+      rfs.length && at >= 0 ? h('div', { class: 'rf-note' }, h('b', null, '最後包：' + rfs.length + ' 包要放退款，共 ' + sumRefund(rfs)),
+        h('div', null, rfs.slice(0, 5).map((o) => seqLabel(o) + ' ' + (o.name || '') + ' ' + GB.money(refundOf(o))).join('、') + (rfs.length > 5 ? '…等 ' + rfs.length + ' 包' : ''))) : null,
       bad ? h('div', { class: 'warn-box' }, '⚠ ' + bad + ' 筆好賣+的門市和消費者填的不一樣，在「要處理」') : null,
       stuck.length ? h('div', { class: 'warn-box' }, '⚠ ' + stuck.length + ' 筆還不能匯出',
         byReason(stuck, held).map(([why, xs]) => h('div', { class: 'wb-l' }, why + '：' + names(xs))),
@@ -1523,9 +1587,10 @@
     if (noNo) lines.push('⚠ ' + noNo + ' 筆還沒有寄件編號，不會改成已出貨');
     if (c((o) => !!o.shipNo && !o.labeledAt)) lines.push('⚠ 有包裹還沒勾「貼好」，確定都貼了再按');
     lines.push('按了之後，消費者會看到「已出貨，等全家簡訊取貨」。');
-    if (!(await GB.ask(lines.join('\n'), '都寄出了'))) return;
+    const day = await GB.askSent(lines, batchDay(live.filter((o) => o.shipStatus !== '已出貨')));
+    if (!day) return;
     try {
-      const res = await GB.api('shipBatch', { batch: b });
+      const res = await GB.api('shipBatch', { batch: b, sentOn: day });
       applyRows(res.rows);
       render();
       const ids = res.rows.map((r) => toObj(r).orderId);
@@ -1753,7 +1818,7 @@
       const touched = new Set(res.rows.map((r) => toObj(r).batch).filter(Boolean));
       touched.forEach((b) => {
         const live = S.rows.filter((o) => o.batch === b && !closed(o));
-        lines.push('第 ' + b + ' 批：有寄件編號 ' + live.filter((o) => o.shipNo).length + ' / ' + live.length + (live.every((o) => o.shipNo) ? '，出貨幫手可以貼單了' : ''));
+        lines.push('第 ' + b + ' 批：有寄件編號 ' + live.filter((o) => o.shipNo).length + ' / ' + live.length + (live.every((o) => o.shipNo) ? '，再來印標籤' : ''));
       });
       await GB.tell(lines.join('\n'));
     } catch (e) { toast(e.message, true); }
@@ -2219,6 +2284,7 @@
       storeCode: h('input', { type: 'text', inputmode: 'numeric', value: o.storeCode || '', maxlength: 6, autocomplete: 'off', placeholder: '6 碼' }),
       storeName: h('input', { type: 'text', value: o.storeName || '', maxlength: 20, autocomplete: 'off', placeholder: '例：六張黎店' }),
       shipNo: h('input', { type: 'text', value: o.shipNo || '', maxlength: 40, autocomplete: 'off', placeholder: '匯入好賣+訂單檔後自動填' }),
+      refund: h('input', { type: 'text', inputmode: 'numeric', value: o.refund || '', maxlength: 6, autocomplete: 'off', placeholder: '沒有就空白', disabled: !!o.labeledAt || o.shipStatus === '已出貨' }),
     };
     const hist = h('div', { class: 'hist' }, h('span', { class: 'spinner' }));
     const [st, sc] = stageText(o);
@@ -2251,6 +2317,12 @@
     f.shipStatus.addEventListener('change', () => autoSave({ shipStatus: f.shipStatus.value }, '已改成「' + f.shipStatus.value + '」'));
     ['noteCustomer', 'noteInternal', 'haomaiNo', 'storeCode', 'storeName', 'shipNo'].forEach((k) => {
       f[k].addEventListener('change', () => autoSave({ [k]: f[k].value.trim() }, '已儲存'));
+    });
+    f.refund.addEventListener('change', async () => {
+      const n = readMoney(f.refund.value);
+      if (n < 0) { badMoney(); f.refund.value = get(id).refund || ''; return; }
+      if (n !== refundOf(get(id)) && await setRefund(get(id), n)) toast(n ? '包裹裡放退款 ' + GB.money(n) + '，會排在最後包' : '不放退款了');
+      f.refund.value = get(id).refund || '';
     });
     // 查詢 Gmail 改了會影響誰查得到這筆，先確認再存；按「不要」就放回原本的
     f.email.addEventListener('change', async () => {
@@ -2291,6 +2363,7 @@
           h('label', null, '給消費者看的話', f.noteCustomer),
           h('label', null, '自己的備註', f.noteInternal),
           h('div', { class: 'two' }, h('label', null, '好賣+訂單編號', f.haomaiNo), h('label', null, '寄件編號', f.shipNo)),
+          S.fields.indexOf('refund') >= 0 ? h('label', null, '包裹裡要放多少退款（最後包）', f.refund) : null,
           h('label', null, '消費者登入用的 Gmail', f.email)),
         h('div', { class: 'row', style: 'margin-top:12px' },
           h('a', { class: 'btn sm', href: (GB.CFG.DEMO_USERS ? 'consumer.html' : './') + '?as=' + encodeURIComponent(o.orderId) }, '👀 看他的畫面'),

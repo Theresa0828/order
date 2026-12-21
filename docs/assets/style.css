@@ -406,7 +406,7 @@ details.more[open] > summary { margin-bottom: 12px; }
 .st-opt .ad { font-size: 15px; font-weight: 700; }
 .st-opt .go-t { justify-self: end; font-weight: 900; font-size: 15px; }
 .st-card .ad { font-size: 15px; font-weight: 700; margin-top: 4px; }
-.oc:has(.sc-info) .acts { flex-wrap: wrap; }
+.oc:has(.sc-info) .acts, .b-orders .oc .acts { flex-wrap: wrap; }
 .sc-info { display: grid; gap: 2px; width: 100%; font-size: 14px; }
 /* 進來先做兩件事：手機 → 門市（一頁一件，只有主要按鈕有顏色） */
 .gate .track { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 1fr; margin: 4px 0 18px; }
@@ -1098,6 +1098,8 @@ body.cv-on .toast-wrap { bottom: auto; top: 76px; } /* 不要蓋住打字的地�
 
 /* 很窄的手機（320）：最上面那排放不下就換行，不要把整頁撐寬 */
 @media (max-width: 350px) { .brandbar { flex-wrap: wrap; } }
+/* 手機：「✓ 已儲存」放在標題下面，不佔那一排的位置，不然整頁會被撐寬、往旁邊跳 */
+@media (max-width: 480px) { .brandbar { position: relative; } .brandbar .save-state { position: absolute; left: 30px; top: calc(50% + 11px); font-size: 11px; line-height: 1.2; } }
 
 /* ---------- 備份 ---------- */
 .findall .bk-btn { order: 4; }
@@ -1125,3 +1127,36 @@ body.cv-on .toast-wrap { bottom: auto; top: 76px; } /* 不要蓋住打字的地�
 .bk-after { max-height: 40vh; overflow-y: auto; text-align: left; }
 .bk-mail { text-align: left; overflow-wrap: anywhere; }
 .bk-mail p { margin: 8px 0 0; }
+
+/* ---------- 多匯的錢放進包裹：最後包 ---------- */
+.rf-box { margin: 14px 0; padding: 12px 14px; border: 2px solid var(--line); border-radius: 14px; }
+.rf-box h4 { margin: 0; font-size: 16px; }
+.rf-box p { margin: 4px 0 8px; font-size: 14px; }
+.rf-box .row { margin-top: 8px; }
+.rf-list { max-height: 260px; overflow-y: auto; }
+.rf-pick { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--line); }
+.rf-pick > label { flex: 1; min-width: 0; min-height: 48px; display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.rf-pick input[type=checkbox] { width: 24px; height: 24px; flex: none; accent-color: var(--o); }
+.rf-pick b, .rf-pick small { display: block; overflow-wrap: anywhere; }
+.rf-pick small { font-size: 13px; color: var(--muted); }
+.rf-in { display: flex; align-items: center; gap: 4px; font-weight: 800; white-space: nowrap; }
+.rf-in input { width: 76px; min-height: 44px; text-align: right; font-size: 18px; font-weight: 800; padding: 6px 8px; border: 2px solid var(--ink); border-radius: 10px; background: #fff; font-family: inherit; }
+.rf-ask label { display: flex; align-items: center; gap: 8px; font-size: 20px; font-weight: 900; }
+.rf-ask label input { flex: 1; min-width: 0; min-height: 48px; font-size: 20px; font-weight: 800; padding: 6px 10px; border: 2px solid var(--ink); border-radius: 10px; font-family: inherit; }
+.rf-note { margin: 8px 0; padding: 8px 12px; border-radius: 12px; background: var(--st-pack-s); font-size: 15px; overflow-wrap: anywhere; }
+.rf-sum { margin: 6px 0 4px; font-size: 15px; }
+.rf-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 12px 0; border-top: 2px dashed var(--line); }
+.rf-row .grow { min-width: 130px; }
+.rf-row.done .rf-amt { color: var(--muted); }
+.rf-amt { font-size: 26px; font-weight: 900; white-space: nowrap; }
+.rf-amt small { font-size: 14px; margin-right: 4px; color: var(--muted); }
+.rf-row > .btn { min-height: 48px; }
+.rf-row > .btn.st { flex: 1 1 100%; }
+.sent-ask p { margin: 0 0 6px; }
+.sent-ask fieldset { border: 0; margin: 12px 0 0; padding: 0; }
+.sent-ask legend { font-weight: 900; font-size: 18px; padding: 0 0 6px; }
+.sent-ask label { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 12px; margin-bottom: 8px; border: 2px solid var(--line); border-radius: 12px; cursor: pointer; text-align: left; }
+.sent-ask input { width: 22px; height: 22px; flex: none; accent-color: var(--ink); }
+.sent-ask label b, .sent-ask label small { display: block; }
+.sent-ask label small { font-size: 14px; }
+.sent-ask label:has(input:checked) { border-color: var(--ink); background: var(--st-send-s); }

@@ -72,6 +72,27 @@
     });
   }
 
+  /**
+   * 按「已寄出」：交寄的日子和原本說的一樣就只確認；不一樣（太晚、隔天才按）就選是什麼時候交寄的，到店日照那天重算。
+   * m＝{ ship, arrive } 原本說的（沒有選過寄出日的舊批次給 null）。回傳 false＝不要，否則是算哪一天寄
+   */
+  async function askSent(lines, m) {
+    const T = ship.today();
+    const auto = ship.sentDay();
+    if (!m || !m.ship || m.ship === auto) return (await ask(lines.join('\n'), '都寄出了')) ? auto : false;
+    const night = auto > T;
+    const opts = night ? [[auto, '今天，晚上 8 點以後'], [T, '今天，晚上 8 點以前']] : [[T, '今天']];
+    for (let d = ship.add(T, -1), i = 1; i <= 3 && d >= m.ship; i++, d = ship.add(T, -i)) opts.push([d, i === 1 ? '昨天' : ship.text(d)]);
+    let day = auto;
+    const when = (d) => { const a = d === m.ship ? m.arrive : ship.arriveIf(m, d); return ship.text(a) + '到店，' + ship.md(ship.pickBy(a)) + ' 前取貨'; };
+    const box = h('div', { class: 'sent-ask' }, lines.map((x) => h('p', null, x)),
+      h('fieldset', null, h('legend', null, '什麼時候交寄的？'), opts.map(([d, t], i) => h('label', null,
+        h('input', { type: 'radio', name: 'sentOn', checked: i === 0, onchange: () => { day = d; } }),
+        h('span', null, h('b', null, t), h('small', null, when(d)))))),
+      h('p', { class: 'fine' }, '原本跟消費者說 ' + ship.text(m.arrive) + '到店，會照你選的改。'));
+    return (await ask(box, '都寄出了')) ? day : false;
+  }
+
   // 「門市檢查」欄（格式見 Code.gs 的 storeCheckOf_）：記著檢查時的店號和店名，門市改過就不算數
   function storeCheck(o) {
     const p = String(o.storeCheck || '').split('｜');
@@ -151,7 +172,12 @@
       return { left, over: left <= 0, soon: left > 0 && left <= 12 * 60, until: (g === 0 ? '今天 ' : g === 1 ? '明天 ' : g === -1 ? '昨天 ' : ship.md(at.slice(0, 10)) + ' ') + at.slice(11, 16),
         rest: left >= 60 ? '還有 ' + Math.floor(left / 60) + ' 小時' : '剩 ' + Math.max(left, 0) + ' 分鐘' };
     },
-    mark: (o) => { const p = String(o.shipAsk || '').split('｜'); return { ship: p[0] || '', arrive: p[1] || '', ans: p[2] || '', at: p[3] || '', extra: p[4] || '' }; },
+    mark: (o) => { const p = String(o.shipAsk || '').split('｜'); return { ship: p[0] || '', arrive: p[1] || '', ans: p[2] || '', at: p[3] || '', extra: p[4] || '', wasShip: p[5] || '', wasArrive: p[6] || '' }; },
+    // 晚上 8 點以後交寄，全家隔天才收走，算隔天寄（和 Code.gs 的 sentDay_、sentMark_ 一樣）
+    SEND_CUT: 20,
+    SEND_BY: '下午 5 點前交寄，太晚會晚一天到',
+    sentDay(now) { const t = new Date((now || Date.now()) + 8 * 3600e3).toISOString(); return Number(t.slice(11, 13)) >= ship.SEND_CUT ? ship.add(t.slice(0, 10), 1) : t.slice(0, 10); },
+    arriveIf(m, day) { const a = ship.arrive(day); return m.arrive && m.arrive !== ship.arrive(m.ship) && (day < m.ship || m.arrive > a) ? m.arrive : a; },
     /** 這筆預計哪天寄、他回答了沒；null＝還沒選寄出日，或選的那天過了 */
     time(o, plans, today) {
       let m = ship.mark(o);
@@ -240,11 +266,15 @@
   const pile = {
     learn: learnNames,
     learnAll(orders) { new Set(orders.map((o) => o.product)).forEach((c) => learnNames(c, countStyles(orders.filter((o) => o.product === c)))); },
-    key: (x) => styleOf(x) + '|' + qtyOf(x),
-    name: (x) => [styleOf(x), '×' + qtyOf(x)].filter(Boolean).join(' '),
+    // 要放退款的，每一包的錢都不一樣，不能混著拿：自己一堆，排在最後面包
+    refund: (x) => Number(x.refund) || 0,
+    REFUND: 'refund',
+    key: (x) => (pile.refund(x) ? pile.REFUND : styleOf(x) + '|' + qtyOf(x)),
+    item: (x) => [styleOf(x), '×' + qtyOf(x)].filter(Boolean).join(' '),
+    name: (x) => (pile.refund(x) ? '放退款的' : pile.item(x)),
     size: (x) => perUnit(styleOf(x)) * qtyOf(x), // 這一包總共幾條／幾個
     // 條數多的排前面；一樣多的，同一堆排在一起
-    cmp: (a, b) => pile.size(b) - pile.size(a) || pile.key(a).localeCompare(pile.key(b)),
+    cmp: (a, b) => !!pile.refund(a) - !!pile.refund(b) || pile.size(b) - pile.size(a) || pile.key(a).localeCompare(pile.key(b)),
     group(xs) {
       const m = new Map();
       xs.slice().sort(pile.cmp).forEach((x) => { const k = pile.key(x); if (!m.has(k)) m.set(k, { key: k, name: pile.name(x), size: pile.size(x), items: [] }); m.get(k).items.push(x); });
@@ -564,5 +594,5 @@
       h('span', null, lab.over ? lab.until + ' 到期。' + (helper ? '先不要寄，等團主重印再重新貼' : '到全家機台重印，再請出貨幫手重新貼') : lab.until + ' 前要到全家櫃檯交寄，過期要重印'));
   }
 
-  window.GB = { labelBar, CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, normPhone, phoneBad, phoneOk, ship, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, handleInAppBrowser, renderSignIn, getToken, signOut, api, mockBanner, decodeJwt };
+  window.GB = { labelBar, askSent, CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, normPhone, phoneBad, phoneOk, ship, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, handleInAppBrowser, renderSignIn, getToken, signOut, api, mockBanner, decodeJwt };
 })();
