@@ -109,30 +109,32 @@
     }
     if (p === '待對帳') return { at: 0, store, pill: ['對帳中', 'b'], tab: 'pay', msg: ['wait', '⏳ 團主對帳中', hasStore ? '取貨門市已填好，對帳需要時間，謝謝耐心等待' : '對帳需要時間，可以先在下方填好取貨門市'] };
     if (s === '缺貨') return { at: 3, bad: true, pill: ['缺貨', 'red'], tab: 'ok', msg: ['bad', '部分商品缺貨', '請看下方團主的話'] };
-    if (s === '已出貨') return { at: 5, pill: ['已出貨', 'green'], tab: 'shipped', msg: ['ok', '📦 已出貨', (o.ship ? '預計 ' + GB.ship.text(o.ship.arrive) + '到店，' + GB.ship.text(o.ship.pickBy) + '前取貨。' : '') + '包裹到店時全家會傳簡訊，' + (o.ship ? '日期以簡訊為準' : '收到後 7 天內到店取貨') + pickupPay()] };
+    if (s === '已出貨') return { at: 5, pill: ['已出貨', 'green'], tab: 'shipped', msg: ['ok', '📦 已出貨', (o.ship ? '預計 ' + GB.ship.text(o.ship.arrive) + '到店，' + GB.ship.text(o.ship.pickBy) + '前取貨。' : '') + '包裹到店時全家會傳簡訊，' + (o.ship ? '日期以簡訊為準' : '收到後 7 天內到店取貨') + pickupPay(o)] };
     if (needPhone([o]).length) { // 沒核對手機，團主不能寄出（交給好賣+後就不能改）
       return { at: o.packing ? 3 : 2, todo: true, store, pill: ['請核對手機', 'o'], tab: 'ok', msg: ['act', '👉 請核對手機' + (hasStore ? '' : '、填取貨門市'), '沒核對，團主不能寄出'] };
     }
     if (noCheck(o)) return Object.assign({ at: o.packing ? 3 : 2, tab: 'ok' }, asking);
     if (hasStore && askTime(o)) return { at: 3, todo: true, store, pill: ['請確認時間', 'o'], tab: 'ok', msg: ['act', '👉 請確認能不能取貨', '沒確認，團主不能寄出'] };
     if (o.packing && o.ship && o.ship.late && o.ship.ans === 'yes') {
-      return { at: 3, store, pill: ['晚幾天寄', 'o'], tab: 'ok', msg: ['wait', '📦 改成 ' + GB.ship.text(o.ship.date) + '寄出', '預計 ' + GB.ship.text(o.ship.arrive) + '到店。可以取貨的不用做任何事' + pickupPay()] };
+      return { at: 3, store, pill: ['晚幾天寄', 'o'], tab: 'ok', msg: ['wait', '📦 改成 ' + GB.ship.text(o.ship.date) + '寄出', '預計 ' + GB.ship.text(o.ship.arrive) + '到店。可以取貨的不用做任何事' + pickupPay(o)] };
     }
     if (o.packing && o.ship && o.ship.ans === 'no') return { at: 3, store, pill: ['等團主處理', 'b'], tab: 'ok', msg: ['wait', '⏳ 你說這次不方便取貨', '團主會先不寄。要改成可以，請在下面留言給團主'] };
     if (o.packing || s === '已匯入好賣+' || s === '已在好賣+下單') {
-      return { at: 3, store, pill: ['包貨理貨中', 'green'], tab: 'ok', msg: ['ok', '📦 包貨理貨中', (o.ship ? '預計 ' + GB.ship.text(o.ship.date) + '寄出' : '團主正在包貨，寄出後這裡會更新') + pickupPay()] };
+      return { at: 3, store, pill: ['包貨理貨中', 'green'], tab: 'ok', msg: ['ok', '📦 包貨理貨中', (o.ship ? '預計 ' + GB.ship.text(o.ship.date) + '寄出' : '團主正在包貨，寄出後這裡會更新') + pickupPay(o)] };
     }
     if (!hasStore) return { at: 2, todo: true, store, pill: ['請填門市', 'o'], tab: 'ok', msg: ['act', '👉 請填取貨門市', '團主會照你填的全家門市寄出'] };
     if (o.shipAgain) return { at: 3, store, pill: ['等新日期', 'b'], tab: 'ok', msg: ['wait', '⏳ 寄出日要改', '團主選好新的日期，會再問你能不能取貨'] };
     if (o.ship && o.ship.ans === 'no') return { at: 3, store, pill: ['等下次寄出', 'b'], tab: 'ok', msg: ['wait', '⏳ 這次先不寄', '下次要寄之前，會再請你確認時間'] };
-    if (o.ship) return { at: 3, store, pill: ['等包貨', 'green'], tab: 'ok', msg: ['ok', '✓ 都確認好了', '預計 ' + GB.ship.text(o.ship.date) + '寄出' + pickupPay()] };
+    if (o.ship) return { at: 3, store, pill: ['等包貨', 'green'], tab: 'ok', msg: ['ok', '✓ 都確認好了', '預計 ' + GB.ship.text(o.ship.date) + '寄出' + pickupPay(o)] };
     return { at: 3, store, pill: ['等包貨', 'green'], tab: 'ok', msg: ['ok', '✓ 下單成功，門市已填好', '團主開始包貨時，這裡會更新'] };
   }
   // 取貨時要付的錢（好賣+取貨付款：商品金額＋運費）
-  function pickupPay() {
+  // 幾筆合成一包（together）：每筆匯款時都先扣了商品金額，所以商品算幾筆、運費只算一次
+  function pickupPay(o) {
     const s = (last && last.settings) || {};
-    const n = Number(s.hmItem) + Number(s.hmShip);
-    return n > 0 ? '・取貨時要付 ' + money(n) : '';
+    const k = o.together || 1;
+    const n = Number(s.hmItem) * k + Number(s.hmShip);
+    return n > 0 ? (k > 1 ? '。和你的另外 ' + (k - 1) + ' 筆裝同一包，取貨時一次付 ' : '・取貨時要付 ') + money(n) : '';
   }
 
   const STEPS = ['對帳', '下單成功', '填門市', '包貨', '出貨'];

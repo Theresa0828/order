@@ -1136,10 +1136,15 @@ body.cv-on .toast-wrap { bottom: auto; top: 76px; } /* 不要蓋住打字的地�
 .rf-box .rf-later { margin: 8px 0 0; font-weight: 800; }
 .rf-list { max-height: 260px; overflow-y: auto; }
 .rf-pick { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--line); }
-.rf-pick > label { flex: 1; min-width: 0; min-height: 48px; display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.rf-pick > label { flex: 1; min-width: 0; min-height: 48px; padding: 6px 0; display: flex; align-items: center; gap: 10px; cursor: pointer; }
 .rf-pick input[type=checkbox] { width: 24px; height: 24px; flex: none; accent-color: var(--o); }
 .rf-pick b, .rf-pick small { display: block; overflow-wrap: anywhere; }
 .rf-pick small { font-size: 13px; color: var(--muted); }
+.rf-pick.no > label { cursor: default; }
+.rf-pick.no b { color: var(--muted); }
+.rf-pick small.no-why { color: var(--red); font-weight: 800; }
+.rf-two { margin-top: 4px; font-size: 18px; font-weight: 800; overflow-wrap: anywhere; }
+.rf-two small { font-size: 14px; font-weight: 800; color: var(--muted); }
 .rf-in { display: flex; align-items: center; gap: 4px; font-weight: 800; white-space: nowrap; }
 .rf-in input { width: 76px; min-height: 44px; text-align: right; font-size: 18px; font-weight: 800; padding: 6px 8px; border: 2px solid var(--ink); border-radius: 10px; background: #fff; font-family: inherit; }
 .rf-ask label { display: flex; align-items: center; gap: 8px; font-size: 20px; font-weight: 900; }
@@ -1147,7 +1152,7 @@ body.cv-on .toast-wrap { bottom: auto; top: 76px; } /* 不要蓋住打字的地�
 .rf-note { margin: 8px 0; padding: 8px 12px; border-radius: 12px; background: var(--st-pack-s); font-size: 15px; overflow-wrap: anywhere; }
 .rf-sum { margin: 6px 0 4px; font-size: 15px; }
 .rf-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 12px 0; border-top: 2px dashed var(--line); }
-.rf-row .grow { min-width: 130px; }
+.rf-row .grow { min-width: 130px; overflow-wrap: anywhere; }
 .rf-row.done .rf-amt { color: var(--muted); }
 .rf-amt { font-size: 26px; font-weight: 900; white-space: nowrap; }
 .rf-amt small { font-size: 14px; margin-right: 4px; color: var(--muted); }

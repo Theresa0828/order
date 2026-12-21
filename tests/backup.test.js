@@ -445,7 +445,8 @@ test('隨包裹退款：備份裡有；上線前的舊備份、舊「訂單」�
   W.ok('backupNow');
   const old = W.good().find((k2) => W.slot(k2).k === 'hand');
   W.set(id, { refund: '21' });
-  assert.strictEqual(sh.data[0][col], '隨包裹退款');
+  sh.data.find((r) => r[0] === id)[F.join] = id + '+A-9999';
+  assert.deepStrictEqual([sh.data[0][col], sh.data[0][F.join]], ['隨包裹退款', '合成一包']);
   assert.strictEqual(JSON.stringify(sh.data.slice(1).map((r) => r.slice(0, col)).filter((r) => r[0] !== id)), JSON.stringify(JSON.parse(before).filter((r) => r[0] !== id)));
   later(5 * 60 * 1000);
   W.ok('backupNow');
@@ -453,6 +454,7 @@ test('隨包裹退款：備份裡有；上線前的舊備份、舊「訂單」�
   // 有這一欄的備份：列被刪掉，補回來金額還在
   const back = (slot) => { W.delRow(sh, id); W.ok('backupRestore', { slot, what: 'orders', items: W.ok('backupCompare', { slot }).missing }); return W.get(id); };
   assert.strictEqual(back(now)[F.refund], '21');
+  assert.strictEqual(W.get(id)[F.join], id + '+A-9999', '合成一包的編號也備份得到');
   assert.strictEqual(back(old)[F.refund], '', '舊備份沒有這一欄＝沒有退款');
   assert.strictEqual(W.get(id)[F.noteInternal], '重要備註 ' + id);
 });
@@ -475,6 +477,34 @@ test('批次解散後才還原：不會把人放回已經解散的批次，也�
   const r = ok('backupRestore', { slot, what: 'orders', items: c.changed.filter((x) => ids.includes(x.id)) });
   assert.strictEqual(r.moved.length, 2, '要告訴團主這幾筆要重新分批');
   ids.forEach((id) => assert.deepStrictEqual([W.get(id)[F.batch], W.get(id)[F.shipStatus], W.get(id)[F.exportedAt]], ['', '未匯入', '']));
+});
+
+test('合成一包的兩筆被刪掉再還原：兩筆都回到原本的序號，不會互相當成「位置被佔了」；另一筆已經不在時也拆得開', () => {
+  const W = world();
+  const { F, gas, ok } = W;
+  const ids = ['A-0002', 'A-0003'];
+  const col = W.rows()[0].length;
+  const sh = W.sheet('訂單');
+  assert.ok(col > F.join);
+  const put = (id, k, v) => { sh.data.find((r) => r[0] === id)[F[k]] = v; };
+  ok('setShipPlan', { product: 'A', ship: gas.addDays_(gas.today_(), 6) });
+  put('A-0003', 'phone', W.get('A-0002')[F.phone]);
+  ids.forEach((id) => W.set(id, { phoneCheck: '人工', shipAsk: '人工', storeCheck: '人工' }));
+  ok('joinOrders', { groups: [ids], on: true });
+  const b = ok('makeBatch', { product: 'A', orderIds: ['A-0002'] }).batch;
+  const seat = ids.map((id) => [W.get(id)[F.batch], W.get(id)[F.seq]]);
+  assert.deepStrictEqual(seat, [[b, seat[0][1]], [b, seat[0][1]]]);
+  nextDay(W);
+  const slot = W.good()[0];
+  ids.forEach((id) => W.delRow(sh, id));
+  const r = ok('backupRestore', { slot, what: 'orders', items: ok('backupCompare', { slot }).missing });
+  assert.strictEqual((r.moved || []).length, 0, JSON.stringify(r).slice(0, 300));
+  assert.deepStrictEqual(ids.map((id) => [W.get(id)[F.batch], W.get(id)[F.seq]]), seat);
+  // 其中一筆的批次不見了（例：從舊備份還原）：擋下來，而且拆得開
+  ['batch', 'seq'].forEach((k) => put('A-0003', k, ''));
+  assert.match(W.api('makeBatch', { product: 'A', orderIds: ['A-0003'] }).message, /另一筆不在一起/);
+  ok('joinOrders', { groups: [['A-0003']], on: false });
+  assert.strictEqual(W.get('A-0003')[F.join], '');
 });
 
 results.forEach(([m, n, e]) => { console.log(m + ' ' + n); if (e) console.log('    ' + (e.stack || e).split('\n').slice(0, 6).join('\n    ')); });

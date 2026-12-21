@@ -34,8 +34,19 @@ assert.strictEqual(groups(many('A', [['刺青貼紙組・加購', 2], ['加購',
 const rf = many('A', [['一組10條', 3], ['一組20條', 2]]);
 rf[4].refund = '21'; rf[0].refund = 100;
 pile.learnAll(rf);
-assert.deepStrictEqual(Array.from(pile.group(rf).map((g) => g.name + '=' + g.items.length)), ['一組20條 ×1=1', '一組10條 ×1=2', '放退款的=2']);
+assert.deepStrictEqual(Array.from(pile.group(rf).map((g) => g.name + '=' + g.items.length)), ['一組20條 ×1=1', '一組10條 ×1=2', '最後包的=2']);
 assert.ok(rf.slice().sort(pile.cmp).slice(-2).every((x) => x.refund), '序號也排最後');
 assert.strictEqual(pile.item(rf[4]), '一組20條 ×1');
 ['', '0', undefined].forEach((v) => assert.strictEqual(pile.name({ variant: '一組10條', qty: 1, refund: v }), '一組10條 ×1'));
+// 同一團下兩筆、合成一包的：也是最後包；沒合的不受影響
+const jo = many('A', [['一組10條', 2], ['一組20條', 2]]).map((o, i) => Object.assign(o, { orderId: 'A-000' + i, batch: '', packedAt: i < 3 ? 'x' : '', refund: i === 1 ? '21' : '' }));
+[1, 3].forEach((i) => { jo[i].join = 'A-0001+A-0003'; });
+const ps = pile.parcels(jo);
+assert.deepStrictEqual(Array.from(ps, (x) => x.orderId), ['A-0000', 'A-0001', 'A-0002']);
+assert.strictEqual(pile.item(ps[1]), '一組10條 ×1＋一組20條 ×1');
+assert.deepStrictEqual([ps[1].refund, ps[1].packedAt, pile.size(ps[1]), pile.last(ps[1])], [21, '', 30, true], '有一筆沒包好，整包就還沒包好');
+assert.strictEqual(jo[1].also, undefined, '不能改到原本的訂單');
+assert.deepStrictEqual(Array.from(pile.group(ps), (g) => g.name + '=' + g.items.length), ['一組20條 ×1=1', '一組10條 ×1=1', '最後包的=1']);
+jo[3].batch = 'A1'; // 資料被改壞、不在同一批：不能當成同一包
+assert.strictEqual(pile.parcels(jo).length, 4);
 console.log('分堆規則：通過');

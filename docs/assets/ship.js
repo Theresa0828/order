@@ -26,6 +26,7 @@
 
   const seqLabel = (x) => x.batch + '-' + String(x.seq).padStart(2, '0');
   const pname = (code) => { const p = S.products.find((x) => x.code === code); return p ? p.name : code; };
+  const inPack = GB.pile.all; // 合成一包的：這一包裡的每一筆
   const itemText = (x) => [x.variant, x.qty !== '' && x.qty !== undefined ? '×' + x.qty : ''].filter(Boolean).join(' ') || '—';
   // 包裹外面寫的字：序號＋姓名（中間遮起來）＋手機末 3 碼
   const writeText = (x) => GB.maskName(x.name) + ' ' + (x.last3 || '');
@@ -151,7 +152,7 @@
   function twins(g) {
     const k = (x) => x.name + '|' + x.last3;
     const n = new Map();
-    g.live.forEach((x) => { if (!n.has(k(x))) n.set(k(x), new Set()); n.get(k(x)).add(x.refund ? x.orderId : GB.pile.key(x)); }); // 放退款的每包都不同
+    g.live.forEach((x) => { if (!n.has(k(x))) n.set(k(x), new Set()); n.get(k(x)).add(GB.pile.last(x) ? x.orderId : GB.pile.key(x)); }); // 最後包的每包都不同
     return (x) => n.get(k(x)).size > 1;
   }
 
@@ -315,8 +316,8 @@
   // ---------- ① 包貨 ----------
   function viewPack(g) {
     const piles = GB.pile.group(g.live);
-    // 只剩放退款的：那一堆每包都不同、要寫序號，這段說明就不對了
-    if (piles.some((p) => p.key !== GB.pile.REFUND && p.items.some((x) => !x.packed))) root.appendChild(tip('pack', 'tip-pack-' + g.b, '一堆一堆包：同一堆的包裹都一樣', '不用寫名字。包好一個就按一次「＋ 包好一個」，同一堆放在一起，旁邊放張紙寫堆名（例：' + (piles[0] ? piles[0].name : '一組20條 ×1') + '）'));
+    // 只剩最後包的：那一堆每包都不同、要寫序號，這段說明就不對了
+    if (piles.some((p) => p.key !== GB.pile.LAST && p.items.some((x) => !x.packed))) root.appendChild(tip('pack', 'tip-pack-' + g.b, '一堆一堆包：同一堆的包裹都一樣', '不用寫名字。包好一個就按一次「＋ 包好一個」，同一堆放在一起，旁邊放張紙寫堆名（例：' + (piles[0] ? piles[0].name : '一組20條 ×1') + '）'));
     if (g.n && g.packed === g.n) {
       root.appendChild(allDone('pack', g, g.n + ' 個都包好了！', g.next === 'wait' ? null : 'label'));
       if (g.next === 'wait') root.appendChild(waitCard(g, '現在'));
@@ -325,7 +326,7 @@
     root.appendChild(todoToggle(piles.filter((p) => p.items.some((x) => !x.packed)).length, '只看還沒包好的堆'));
     let cued = false;
     piles.forEach((p) => {
-      if (p.key === GB.pile.REFUND) return refundPile(g, p, !cued);
+      if (p.key === GB.pile.LAST) return lastPile(g, p, !cued);
       const n = p.items.length;
       const k = p.items.filter((x) => x.packed).length;
       if (S.todoOnly && k === n) return;
@@ -346,17 +347,20 @@
     });
   }
 
-  // 最後包：多匯的錢要放進包裹。每包金額不同，一包一包勾，外面要寫序號，貼單時才認得出來
-  function refundPile(g, p, now) {
+  // 最後包：多匯的錢要放進包裹，或同一個人兩筆裝一包。每包都不同，一包一包勾，外面要寫序號，貼單時才認得出來
+  function lastPile(g, p, now) {
+    const money = p.items.reduce((a, x) => a + x.refund, 0);
+    const two = p.items.some((x) => inPack(x).length > 1);
+    const doIt = (x) => (x.refund && inPack(x).length > 1 ? '東西和錢放好，包好了' : x.refund ? '錢放好，包好了' : inPack(x).length + ' 樣都放好，包好了');
     const left = p.items.filter((x) => !x.packed);
     root.appendChild(h('div', { class: 'card rf-card st-pack' },
-      h('div', { class: 'pile-name' }, h('small', null, left.length ? (now ? '最後包這一堆' : '上面的先包，最後再包這一堆') : '✓ 這堆包好了'), '放退款的 ' + p.items.length + ' 包'),
-      h('p', { class: 'rf-sum' }, '要準備 ', h('b', null, GB.money(p.items.reduce((a, x) => a + x.refund, 0))), '。錢放進去再封，外面寫序號。'),
+      h('div', { class: 'pile-name' }, h('small', null, left.length ? (now ? '最後包這一堆' : '上面的先包，最後再包這一堆') : '✓ 這堆包好了'), '最後包的 ' + p.items.length + ' 包'),
+      h('p', { class: 'rf-sum' }, money ? ['要準備退款 ', h('b', null, GB.money(money)), '。'] : null, two ? '寫「裝一包」的，全部放進同一包。' : null, '放好再封，外面寫序號。'),
       p.items.filter((x) => !S.todoOnly || !x.packed).map((x) => h('div', { class: 'rf-row' + (x.packed ? ' done' : '') },
-        h('div', { class: 'grow' }, h('b', { class: 'mono' }, seqLabel(x)), ' ' + writeText(x), h('div', { class: 'fine' }, GB.pile.item(x))),
-        h('div', { class: 'rf-amt' }, h('small', null, '放'), GB.money(x.refund)),
+        h('div', { class: 'grow' }, h('b', { class: 'mono' }, seqLabel(x)), ' ' + writeText(x), inPack(x).length > 1 ? h('div', { class: 'rf-two' }, h('small', null, inPack(x).length + ' 筆裝一包'), inPack(x).map((y) => h('div', null, GB.pile.one(y)))) : h('div', { class: 'fine' }, GB.pile.item(x))),
+        x.refund ? h('div', { class: 'rf-amt' }, h('small', null, '放'), GB.money(x.refund)) : null,
         x.packed ? h('button', { class: 'btn', type: 'button', 'aria-label': seqLabel(x) + ' 包好了，按一下取消', onclick: (e) => mark(x, 'packed', false, e.currentTarget) }, '✓ 包好了')
-          : h('button', { class: 'btn st' + (now && x === left[0] ? ' cue' + GB.once('cue-pile-' + g.b) : ''), type: 'button', onclick: (e) => mark(x, 'packed', true, e.currentTarget, { msg: () => seqLabel(x) + ' 包好了，放了 ' + GB.money(x.refund) }) }, '錢放好，包好了')))));
+          : h('button', { class: 'btn st' + (now && x === left[0] ? ' cue' + GB.once('cue-pile-' + g.b) : ''), type: 'button', onclick: (e) => mark(x, 'packed', true, e.currentTarget, { msg: () => seqLabel(x) + ' 包好了' + (x.refund ? '，放了 ' + GB.money(x.refund) : '') }) }, doIt(x))))));
   }
 
   function chk(x, what, on) {
@@ -438,7 +442,7 @@
       h('div', { class: 'l3' }, h('small', null, '末3碼'), x.last3 || '—'),
       h('div', { class: 'main' },
         h('div', null, h('b', { style: 'font-size:18px' }, x.name || '（沒填姓名）')),
-        h('div', { class: 'pile-go' }, '去 ', h('b', null, GB.pile.name(x)), x.refund ? [' 那堆拿寫 ', h('b', { class: 'mono' }, seqLabel(x)), ' 的'] : ' 那堆拿一個'),
+        h('div', { class: 'pile-go' }, '去 ', h('b', null, GB.pile.name(x)), GB.pile.last(x) ? [' 那堆拿寫 ', h('b', { class: 'mono' }, seqLabel(x)), ' 的'] : ' 那堆拿一個'),
         h('div', { class: 'sub' }, h('span', null, '📍 ' + (storeName(x) || '—')), x.haomaiNo ? h('span', { class: 'mono' }, '訂單 ' + x.haomaiNo) : null)),
       chk(x, 'labeled', x.labeled),
       twin(x) ? h('div', { class: 'twin' }, '⚠ 同名又同末 3 碼、但在不同堆：看標籤上的店名和訂單編號') : null)));

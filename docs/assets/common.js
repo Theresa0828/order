@@ -266,15 +266,30 @@
   const pile = {
     learn: learnNames,
     learnAll(orders) { new Set(orders.map((o) => o.product)).forEach((c) => learnNames(c, countStyles(orders.filter((o) => o.product === c)))); },
-    // 要放退款的，每一包的錢都不一樣，不能混著拿：自己一堆，排在最後面包
+    // 要放退款的、兩筆合成一包的：每一包都不一樣，不能混著拿。自己一堆，排在最後面包
     refund: (x) => Number(x.refund) || 0,
-    REFUND: 'refund',
-    key: (x) => (pile.refund(x) ? pile.REFUND : styleOf(x) + '|' + qtyOf(x)),
-    item: (x) => [styleOf(x), '×' + qtyOf(x)].filter(Boolean).join(' '),
-    name: (x) => (pile.refund(x) ? '放退款的' : pile.item(x)),
-    size: (x) => perUnit(styleOf(x)) * qtyOf(x), // 這一包總共幾條／幾個
+    also: (x) => x.also || [], // 合成一包的其他筆
+    all: (x) => [x].concat(pile.also(x)),
+    last: (x) => pile.refund(x) > 0 || pile.also(x).length > 0,
+    LAST: 'last',
+    /** 訂單 → 包裹：合成一包的併成一個，用第一筆代表，其他筆放在 also（後端的 shipParcel_ 也是這樣） */
+    parcels(os) {
+      const m = new Map();
+      os.forEach((o) => { const k = o.join ? o.join + '|' + (o.batch || '') : o.orderId; if (!m.has(k)) m.set(k, []); m.get(k).push(o); });
+      return Array.from(m.values(), (xs) => {
+        if (xs.length < 2) return xs[0];
+        xs.sort((a, b) => (a.orderId < b.orderId ? -1 : 1));
+        const every = (k) => (xs.every((x) => x[k]) ? xs[0][k] : '');
+        return Object.assign({}, xs[0], { also: xs.slice(1), refund: xs.reduce((n, x) => n + pile.refund(x), 0) || '', packedAt: every('packedAt'), labeledAt: every('labeledAt') });
+      });
+    },
+    key: (x) => (pile.last(x) ? pile.LAST : styleOf(x) + '|' + qtyOf(x)),
+    one: (x) => [styleOf(x), '×' + qtyOf(x)].filter(Boolean).join(' '),
+    item: (x) => pile.all(x).map(pile.one).join('＋'),
+    name: (x) => (pile.last(x) ? '最後包的' : pile.one(x)),
+    size: (x) => pile.all(x).reduce((n, y) => n + perUnit(styleOf(y)) * qtyOf(y), 0), // 這一包總共幾條／幾個
     // 條數多的排前面；一樣多的，同一堆排在一起
-    cmp: (a, b) => !!pile.refund(a) - !!pile.refund(b) || pile.size(b) - pile.size(a) || pile.key(a).localeCompare(pile.key(b)),
+    cmp: (a, b) => pile.last(a) - pile.last(b) || pile.size(b) - pile.size(a) || pile.key(a).localeCompare(pile.key(b)),
     group(xs) {
       const m = new Map();
       xs.slice().sort(pile.cmp).forEach((x) => { const k = pile.key(x); if (!m.has(k)) m.set(k, { key: k, name: pile.name(x), size: pile.size(x), items: [] }); m.get(k).items.push(x); });
