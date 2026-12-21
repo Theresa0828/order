@@ -433,6 +433,30 @@ test('消費者核對手機、確認取貨時間不算「資料被亂改」：�
   assert.deepStrictEqual([W.get(id)[F.phoneCheck], W.get(id)[F.shipAsk]], [mine[F.phoneCheck], mine[F.shipAsk]]);
 });
 
+test('隨包裹退款：備份裡有；上線前的舊備份、舊「訂單」沒有這一欄，也照樣能用', () => {
+  const W = world();
+  const { F } = W;
+  const id = 'A-0002';
+  const sh = W.sheet('訂單');
+  const col = F.refund;
+  // 線上現在的「訂單」工作表還沒有這一欄：第一次打開就自動補上標題，資料一格不變
+  const before = JSON.stringify(sh.data.slice(1).map((r) => r.slice(0, col)));
+  sh.data.forEach((r) => { r.length = Math.min(r.length, col); });
+  W.ok('backupNow');
+  const old = W.good().find((k2) => W.slot(k2).k === 'hand');
+  W.set(id, { refund: '21' });
+  assert.strictEqual(sh.data[0][col], '隨包裹退款');
+  assert.strictEqual(JSON.stringify(sh.data.slice(1).map((r) => r.slice(0, col)).filter((r) => r[0] !== id)), JSON.stringify(JSON.parse(before).filter((r) => r[0] !== id)));
+  later(5 * 60 * 1000);
+  W.ok('backupNow');
+  const now = W.good().filter((k2) => W.slot(k2).k === 'hand').find((k2) => k2 !== old);
+  // 有這一欄的備份：列被刪掉，補回來金額還在
+  const back = (slot) => { W.delRow(sh, id); W.ok('backupRestore', { slot, what: 'orders', items: W.ok('backupCompare', { slot }).missing }); return W.get(id); };
+  assert.strictEqual(back(now)[F.refund], '21');
+  assert.strictEqual(back(old)[F.refund], '', '舊備份沒有這一欄＝沒有退款');
+  assert.strictEqual(W.get(id)[F.noteInternal], '重要備註 ' + id);
+});
+
 test('批次解散後才還原：不會把人放回已經解散的批次，也不會留著「已匯出好賣+」', () => {
   const W = world();
   const { F, gas, ok } = W;

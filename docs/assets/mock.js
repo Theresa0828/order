@@ -1138,6 +1138,7 @@
             : k === 'shipAsk' ? (!st ? '' : [st.ship, st.arrive].concat(c.fields[k] ? ['可以', now(), '團主'] : ['', '', '']).join('｜')) : String(c.fields[k]).trim();
           if (String(r[F[k]]) !== v) { db.log.push([now(), email, '後台修改', c.orderId, LABELS[k] || k, String(r[F[k]]), v]); r[F[k]] = v; any = true; }
         });
+        if (mk.wasShip && c.fields.shipStatus && c.fields.shipStatus !== '已出貨') r[F.shipAsk] = [mk.wasShip, mk.wasArrive, mk.ans, mk.at, mk.extra].join('｜');
         if (rf && r[F.packedAt]) { db.log.push([now(), email, '退款改了，要重包', c.orderId, LABELS.packedAt, r[F.packedAt], '']); r[F.packedAt] = ''; }
         if (any) { r[F.version]++; r[F.updatedAt] = now(); r[F.updatedBy] = email; changed.push(r); }
         results.push({ orderId: c.orderId, ok: true });

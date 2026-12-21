@@ -315,7 +315,8 @@
   // ---------- ① 包貨 ----------
   function viewPack(g) {
     const piles = GB.pile.group(g.live);
-    root.appendChild(tip('pack', 'tip-pack-' + g.b, '一堆一堆包：同一堆的包裹都一樣', '不用寫名字。包好一個就按一次「＋ 包好一個」，同一堆放在一起，旁邊放張紙寫堆名（例：' + (piles[0] ? piles[0].name : '一組20條 ×1') + '）'));
+    // 只剩放退款的：那一堆每包都不同、要寫序號，這段說明就不對了
+    if (piles.some((p) => p.key !== GB.pile.REFUND && p.items.some((x) => !x.packed))) root.appendChild(tip('pack', 'tip-pack-' + g.b, '一堆一堆包：同一堆的包裹都一樣', '不用寫名字。包好一個就按一次「＋ 包好一個」，同一堆放在一起，旁邊放張紙寫堆名（例：' + (piles[0] ? piles[0].name : '一組20條 ×1') + '）'));
     if (g.n && g.packed === g.n) {
       root.appendChild(allDone('pack', g, g.n + ' 個都包好了！', g.next === 'wait' ? null : 'label'));
       if (g.next === 'wait') root.appendChild(waitCard(g, '現在'));

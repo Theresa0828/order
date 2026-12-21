@@ -1005,7 +1005,7 @@
     const left = [by.wait.length ? '還沒回 ' + by.wait.length + ' 筆' : '', by.no.length ? '不方便 ' + by.no.length + ' 筆' : ''].filter(Boolean);
     return [h('h3', null, '可以分批了'),
       h('p', null, (S.plans ? '說可以取貨的 ' : '') + t.take.length + ' 筆，排成第 ' + id + ' 批。' + (left.length ? left.join('、') + '，這次不排。' : '') + (t.take.length < by.yes.length ? '其他 ' + (by.yes.length - t.take.length) + ' 筆留到下一批。' : '')),
-      refundBox(by.yes),
+      refundBox(by.yes, t.take),
       h('button', { class: 'btn go big full cue' + GB.once('cue-batch-' + code), type: 'button', onclick: (e) => makeBatch(code, t.take, id, e.currentTarget) }, '建立第 ' + id + ' 批（' + t.take.length + ' 筆）')];
   }
 
@@ -1025,7 +1025,7 @@
   const readMoney = (v) => { v = String(v).replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/[,$\s元]/g, ''); return v === '' ? 0 : /^\d{1,5}$/.test(v) && Number(v) <= 20000 ? Number(v) : -1; };
   const badMoney = () => toast('退款金額要填 1～20000 的整數', true);
 
-  function refundBox(rows) {
+  function refundBox(rows, take) {
     if (S.fields.indexOf('refund') < 0) return null; // 後端還是舊版
     const os = rows.filter((o) => payDiff(o) > 0 || refundOf(o)).sort(byTime);
     if (!os.length) return null;
@@ -1046,6 +1046,7 @@
         inp ? h('div', { class: 'rf-in' }, '放 $', inp) : null);
     }));
     const rest = os.filter((o) => !refundOf(o));
+    const later = on.filter((o) => !take.includes(o)).length;
     return h('div', { class: 'rf-box' },
       h('h4', null, os.length + ' 筆多匯，要把錢放進包裹嗎？'),
       h('p', null, '勾起來的會排在最後包，出貨幫手看得到每包放多少錢。'),
@@ -1054,7 +1055,8 @@
         rest.length > 1 ? h('button', { class: 'btn sm', type: 'button', onclick: async () => {
           await save(rest.map((o) => ({ orderId: o.orderId, version: o.version, fields: { refund: String(payDiff(o)) } })));
           render();
-        } }, '全部勾') : null));
+        } }, '全部勾') : null),
+      later ? h('p', { class: 'rf-later' }, '這批排不到 ' + later + ' 包放退款的，會留到後面的批次。') : null);
   }
 
   /** 已經排進批次的：在那一筆按「退款」 */

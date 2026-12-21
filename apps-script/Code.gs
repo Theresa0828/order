@@ -782,6 +782,10 @@ function sentDay_() {
  * 真正交寄的日子和原本說的不一樣：重算到店日，原本說的記在最後兩格，按錯改回時還原。
  * 團主照全家公告填過比較晚的到店日就留著，只會往後、不會提早（和 common.js 的 ship.arriveIf 一樣）
  */
+/** 順延過的 → 還原成原本說的那天 */
+function wasMark_(m) {
+  return m.wasShip ? { ship: m.wasShip, arrive: m.wasArrive, ans: m.ans, at: m.at, extra: m.extra } : m;
+}
 function sentMark_(m, day) {
   var arrive = arriveOf_(day);
   if (m.arrive !== arriveOf_(m.ship) && (day < m.ship || m.arrive > arrive)) arrive = m.arrive;
@@ -1523,6 +1527,10 @@ function apiUpdate_(user, changes) {
           any = true;
         }
       });
+      if (mk.wasShip && c.fields.shipStatus !== undefined && c.fields.shipStatus !== '已出貨') { // 在「詳細資料」把已出貨改回去：順延過的日期也要還原
+        var w = wasMark_(mk);
+        row[F.shipAsk] = shipMark_(w.ship, w.arrive, w.ans, w.at, w.extra);
+      }
       if (rf && String(row[F.packedAt])) { // 已經包好才改：要打開重包，不然錢會漏放
         logs.push([now, user, '退款改了，要重包', c.orderId, FIELD_LABEL.packedAt, String(row[F.packedAt]), '']);
         row[F.packedAt] = '';
@@ -2059,7 +2067,7 @@ function batchProblem_(r, into) {
   var why = dataProblem_(r);
   if (why || !into) return why || timeProblem_(r);
   // 加回原本那一批：要確認過那一批的時間（這個功能上線前排的批次沒有日期，不用比）
-  var b = into.map(readMark_).filter(function (m) { return m.ship; }).map(function (m) { return m.wasShip ? { ship: m.wasShip, arrive: m.wasArrive } : m; })[0]; // 太晚交寄順延過的，看原本說的那天
+  var b = into.map(readMark_).filter(function (m) { return m.ship; }).map(wasMark_)[0]; // 太晚交寄順延過的，看原本說的那天
   var mine = readMark_(r);
   return !b || (mine.ship === b.ship && mine.arrive === b.arrive && mine.ans === '可以') ? '' : '還沒確認這一批的取貨時間（' + dayText_(b.ship) + ' 寄）';
 }
@@ -2449,7 +2457,7 @@ function apiShipBatch_(user, batch, orderIds, undo, sentOn) {
         if (s0 !== '已出貨') return;
         r[F.shipStatus] = '已匯入好賣+';
         logs.push([now, user, '這批改回未寄出', oid, FIELD_LABEL.shipStatus, s0, '已匯入好賣+']);
-        if (m.wasShip) r[F.shipAsk] = shipMark_(m.wasShip, m.wasArrive, m.ans, m.at, m.extra);
+        if (m.wasShip) { m = wasMark_(m); r[F.shipAsk] = shipMark_(m.ship, m.arrive, m.ans, m.at, m.extra); }
       } else {
         if (s0 === '已出貨') return;
         if (r[F.payStatus] !== '下單成功') { skipped.push({ orderId: oid, reason: '訂單已取消' }); return; }

@@ -1919,6 +1919,10 @@ test('太晚交寄：晚上 8 點以後按「已寄出」，到店日和取貨�
   assert.strictEqual(go('2026-12-26 10:00:00').count, 1);
   assert.strictEqual(pub().arrive, '2026-12-28');
   back();
+  // 不是按「改回」，是在詳細資料把已出貨改回去：也要還原，不然下次會從錯的日期開始算
+  assert.strictEqual(go('2026-12-24 21:00:00').count, 1);
+  assert.ok(call(owner, 'update', { changes: [{ orderId: id, version: byId(id)[F.version], fields: { shipStatus: '已匯入好賣+' } }] }).results[0].ok);
+  assert.strictEqual(byId(id)[F.shipAsk], '2026-12-24｜2026-12-27｜可以｜x｜團主');
   ['2026-12-25', '2026-12-26', '2026-12-01', '亂打'].forEach((d) => assert.strictEqual(go('2026-12-24 15:00:00', { sentOn: d }).error, 'BAD_REQUEST', d));
   assert.strictEqual(byId(id)[F.shipStatus], '已匯入好賣+');
 });

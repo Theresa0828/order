@@ -85,7 +85,7 @@
     for (let d = ship.add(T, -1), i = 1; i <= 3 && d >= m.ship; i++, d = ship.add(T, -i)) opts.push([d, i === 1 ? '昨天' : ship.text(d)]);
     let day = auto;
     const when = (d) => { const a = d === m.ship ? m.arrive : ship.arriveIf(m, d); return ship.text(a) + '到店，' + ship.md(ship.pickBy(a)) + ' 前取貨'; };
-    const box = h('div', { class: 'sent-ask' }, lines.map((x) => h('p', null, x)),
+    const box = h('div', { class: 'sent-ask' }, lines.filter((x) => !x.startsWith('按了之後')).map((x) => h('p', null, x)), // 下面會寫到店日，不用再說一次
       h('fieldset', null, h('legend', null, '什麼時候交寄的？'), opts.map(([d, t], i) => h('label', null,
         h('input', { type: 'radio', name: 'sentOn', checked: i === 0, onchange: () => { day = d; } }),
         h('span', null, h('b', null, t), h('small', null, when(d)))))),
