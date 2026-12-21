@@ -82,6 +82,7 @@ class MockRange {
 class MockSheet {
   constructor(name) { this.name = name; this.data = []; this.maxRows = 1000; this.protections = []; this.writes = 0; }
   getName() { return this.name; }
+  setName(n) { this.name = n; return this; }
   appendRow(row) {
     const r = this.getLastRow() + 1;
     this.getRange(r, 1, 1, row.length).setValues([row]);
@@ -114,6 +115,7 @@ class MockSheet {
 class MockSpreadsheet {
   constructor(id, name) { this.id = id; this.name = name; this.sheets = []; }
   getId() { return this.id; }
+  rename(n) { this.name = n; }
   getUrl() { return 'https://docs.google.com/spreadsheets/d/' + this.id + '/edit'; }
   getSheetByName(n) { return this.sheets.find((s) => s.name === n) || null; }
   getSheets() { return this.sheets.slice(); }
@@ -139,6 +141,8 @@ function createEnv(opts = {}) {
   const cache = new Map();
   const props = new Map();
   const logs = [];
+  const triggers = [];
+  const mails = []; // 寄出去的信；mails.down＝寄不出去（沒授權、超過額度）
   let fetchCount = 0;
   const map = { count: 0, down: '', html: '', stores: [
     ['022130', '六張黎店', '台北市信義區和平東路三段387號'], ['022131', '樹林新柑園店', '新北市樹林區柑園街一段302號1樓'],
@@ -178,6 +182,10 @@ function createEnv(opts = {}) {
         deleteProperty: (k) => props.delete(k),
       }),
     },
+    MailApp: {
+      getRemainingDailyQuota: () => 100 - mails.length,
+      sendEmail: (m) => { if (mails.down) throw new Error('沒有寄信權限'); mails.push(m); },
+    },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
     Session: { getEffectiveUser: () => ({ getEmail: () => owner }) },
     UrlFetchApp: {
@@ -208,9 +216,16 @@ function createEnv(opts = {}) {
       createTextOutput: (s) => ({ setMimeType() { return this; }, getContent: () => s }),
     },
     ScriptApp: {
-      getProjectTriggers: () => [],
-      newTrigger: () => ({ timeBased: () => ({ everyMinutes: () => ({ create: () => {} }) }) }),
-      deleteTrigger: () => {},
+      getProjectTriggers: () => triggers.slice(),
+      newTrigger: (fn) => {
+        const tr = { getHandlerFunction: () => fn, when: '' };
+        const create = () => { triggers.push(tr); return tr; };
+        return { timeBased: () => ({
+          everyMinutes: (m) => { tr.when = 'every ' + m + ' min'; return { create }; },
+          everyDays: (d) => ({ atHour: (h) => { tr.when = 'every ' + d + ' day at ' + h; return { create }; } }),
+        }) };
+      },
+      deleteTrigger: (tr) => { const i = triggers.indexOf(tr); if (i >= 0) triggers.splice(i, 1); },
     },
     // 測試資料用固定的亂數種子：每次跑出一樣的資料，測試結果才不會時好時壞
     Math: Object.assign(Object.create(Math), { random: seededRandom(opts.seed || 20261215) }),
@@ -222,7 +237,8 @@ function createEnv(opts = {}) {
   const code = fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Code.gs'), 'utf8');
   const names = Object.keys(env);
   const exportsList = ['doPost', 'migrateShipFlow', 'storeHint_', 'storeKey_', 'doGet', 'setup', 'createDemoData', 'syncAll_', 'syncNow', 'clearTestData', 'readOrders_',
-    'normEmail_', 'initialPayStatus_', 'amountCheck_', 'parsePay_', 'parseLast5_', 'qtyOf_', 'unitPrice_', 'keyedHash_', 'sha256_', 'zhNum_', 'parseFormTime_', 'parseAdjust_', 'maskName_', 'maskPhone_', 'F', 'ORDER_FIELDS', 'SHEETS', 'autoSync', 'installAutoSync', 'applyLocalSources', 'moveProductOrders_', 'cleanHaomaiNo_', 'writeOrders_', 'bumpDataVersion_', 'readSources_', 'safeUrl_', 'normPhone_', 'publicSettings_', 'storeCheckOf_', 'checkStorePairs_'];
+    'normEmail_', 'initialPayStatus_', 'amountCheck_', 'parsePay_', 'parseLast5_', 'qtyOf_', 'unitPrice_', 'keyedHash_', 'sha256_', 'zhNum_', 'parseFormTime_', 'parseAdjust_', 'maskName_', 'maskPhone_', 'F', 'ORDER_FIELDS', 'SHEETS', 'autoSync', 'installAutoSync', 'applyLocalSources', 'moveProductOrders_', 'cleanHaomaiNo_', 'writeOrders_', 'bumpDataVersion_', 'readSources_', 'safeUrl_', 'normPhone_', 'publicSettings_', 'storeCheckOf_', 'checkStorePairs_',
+    'testNotify', 'autoBackup', 'installAutoBackup', 'rebuildMaster', 'purgeBackups', 'bkIndex_', 'bkSaveIndex_', 'bkGood_'];
   // eslint-disable-next-line no-new-func
   const factory = new Function(...names, code + '\nreturn {' + exportsList.join(',') + '};');
   const gas = factory(...names.map((k) => env[k]));
@@ -250,7 +266,7 @@ function createEnv(opts = {}) {
     cache.clear();
   }
 
-  return { map, gas, env, master, files, cache, props, logs, owner, CLIENT_ID, token, call, setSetting, fetchCount: () => fetchCount };
+  return { map, triggers, mails, gas, env, master, files, cache, props, logs, owner, CLIENT_ID, token, call, setSetting, fetchCount: () => fetchCount };
 }
 
 module.exports = { createEnv, MockSheet, MockSpreadsheet };

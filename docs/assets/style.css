@@ -957,3 +957,30 @@ body.cv-on .toast-wrap { bottom: auto; top: 76px; } /* 不要蓋住打字的地�
 @media (prefers-reduced-motion: reduce) {
   .cv-bg, .cv, .bubble.sending, .new-bar.play, .new-bar.play .nb-n { animation: none; }
 }
+
+/* ---------- 備份 ---------- */
+.findall .bk-btn { order: 4; }
+@media (min-width: 640px) { .findall .bk-btn { order: 0; } }
+.bk-main h2 { font-size: 22px; }
+.bk-main.bad { background: var(--red-soft); }
+.bk-main p, .bk-gone p { margin: 4px 0 12px; }
+.bk-gone ol, .bk-steps { padding-left: 22px; margin: 0 0 14px; }
+.bk-gone li, .bk-steps li { margin: 8px 0; }
+.bk-main .btn.ghost.full { margin-top: 10px; min-height: 44px; }
+.bk-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px dashed var(--line); }
+.bk-row:first-child { border-top: 0; }
+.bk-row .btn { min-height: 40px; }
+.bk-item { padding: 8px 0; border-top: 1px dashed var(--line); overflow-wrap: anywhere; }
+.bk-item.pick { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.bk-item input { width: 22px; height: 22px; margin: 2px 0 0; flex: none; accent-color: var(--o); }
+.bk-item + .btn, .bk-item + div + .btn, .card .fine + .btn.full { margin-top: 12px; }
+.bk-item s { color: var(--muted); }
+.bk-item .fine b { color: var(--ink); }
+.bk-try { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 4px; text-align: left; font: inherit; font-weight: 800; background: none; border: 0; border-top: 1px dashed var(--b); cursor: pointer; color: var(--ink); }
+.bk-try .fine { display: block; font-weight: 400; color: var(--ink); }
+.bk-try > b { flex: none; width: 26px; text-align: center; }
+.bk-try:hover { background: #fff; }
+.bk-try:focus-visible { outline: 3px solid var(--ink); outline-offset: -3px; }
+.bk-after { max-height: 40vh; overflow-y: auto; text-align: left; }
+.bk-mail { text-align: left; overflow-wrap: anywhere; }
+.bk-mail p { margin: 8px 0 0; }
