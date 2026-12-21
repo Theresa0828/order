@@ -5,6 +5,8 @@
  *   1. 第一次使用：執行 setup()
  *   2. 想先用假資料測試：執行 createDemoData()
  *   3. 自動同步（每 10 分鐘）：執行 installAutoSync()
+ *   4. 每日自動備份：執行 installAutoBackup()；總表整份不見時：執行 rebuildMaster()
+ *   5. 出事時寄信給系統管理者：先執行 testNotify() 允許寄信
  *
  * 安全設計重點：
  *   - 每個請求都要附 Google 登入憑證（ID token），伺服器向 Google 驗證後才知道是誰。
@@ -248,6 +250,14 @@ function route_(req) {
     case 'reply': return apiReply_(email, req.orderId, req.text, req.done === true, req.image, req.status);
     case 'msgStatus': return apiMsgStatus_(email, req.orderId, req.status);
     case 'messages': return { ok: true, messages: readMessages_() };
+    case 'backupList': return apiBackupList_();
+    case 'backupNow': return apiBackupNow_(email);
+    case 'backupAck': return apiBackupAck_(email);
+    case 'backupCompare': return apiBackupCompare_(String(req.slot || ''));
+    case 'backupRestore': return apiBackupRestore_(email, req);
+    case 'backupRead': return apiBackupRead_(email, req);
+    case 'backupSaved': return apiBackupSaved_();
+    case 'testMail': return apiTestMail_();
     default: throw userErr_('BAD_REQUEST', '未知的操作');
   }
 }
@@ -1170,6 +1180,8 @@ function readMessages_() {
       if (r[5]) m.img = String(r[5]);
       return m;
     });
+  // 從備份補回的留言接在最後面，所以照時間排（同一秒的維持原本順序）
+  list = list.map(function (m, i) { return { m: m, i: i }; }).sort(function (a, b) { return a.m.t < b.m.t ? -1 : a.m.t > b.m.t ? 1 : a.i - b.i; }).map(function (x) { return x.m; });
   var str = JSON.stringify(list);
   if (str.length < 90000) cache.put(key, str, 21600);
   return list;
@@ -1421,6 +1433,7 @@ function apiAdminList_(email) {
     messages: readMessages_(),
     plans: plans_(),
     batchInfo: batchInfo_(),
+    backup: backupHealth_(),
   };
 }
 
@@ -1798,7 +1811,7 @@ function apiLog_(req) {
       var r = vals[i].map(function (x) { return x instanceof Date ? fmtTime_(x) : String(x); });
       while (r.length < LOG_HEAD.length) r.push('');
       if (orderId && r[3] !== orderId) continue;
-      if (req.kind === 'manual' && !/^手動|^寫入失敗/.test(r[2])) continue;
+      if (req.kind === 'manual' && !/^手動|^寫入失敗|^備份/.test(r[2])) continue;
       if (who && normEmail_(r[1]) !== who) continue;
       if (q && !has_(ids, r[3]) && r.join(' ').toLowerCase().indexOf(q) < 0) continue;
       out.push(r);
@@ -2431,12 +2444,17 @@ function apiSync_(user, req) {
  */
 var FULL_SYNC_EVERY_MS = 60 * 60 * 1000;
 function autoSync() {
+  watch_(); // 順便看總表和備份有沒有出事，有就寄信給系統管理者
   try {
     var props = PropertiesService.getScriptProperties();
     var lastFull = Number(props.getProperty('LAST_FULL_SYNC_MS') || 0);
     if (Date.now() - lastFull < FULL_SYNC_EVERY_MS && !sourcesGrew_()) return;
-    syncAll_('自動同步', { force: false, accept: [] });
+    ntForms_(syncAll_('自動同步', { force: false, accept: [] }));
+    ntClear_('sync');
   } catch (e) {
+    if (e.code !== 'MASTER' && e.code !== 'BUSY' && !has_(ntState_(), 'sheet')) {
+      ntProblem_('sync', 2, '自動更新訂單停了', ['從表單更新訂單時發生錯誤：' + (e.userMessage || '系統錯誤'), '新訂單暫時進不來。', '', '怎麼處理：打開後台，按「更新訂單」看說明。']);
+    }
     PropertiesService.getScriptProperties().setProperty('LAST_SYNC', JSON.stringify({
       time: nowStr_(), by: '自動同步', error: e.userMessage || String(e), report: [],
     }));
@@ -3118,7 +3136,13 @@ function bumpDataVersion_() {
 
 function ss_() {
   var id = PropertiesService.getScriptProperties().getProperty('SS_ID');
-  return id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
+  if (!id) return SpreadsheetApp.getActiveSpreadsheet();
+  try {
+    return SpreadsheetApp.openById(id);
+  } catch (e) {
+    console.error('打不開總表：' + e);
+    throw userErr_('MASTER', '系統維護中，請稍後再試'); // 消費者也會看到這句；後台另外寫怎麼處理
+  }
 }
 
 function sheet_(name) {
@@ -3202,6 +3226,897 @@ function sha256_(s) {
 }
 
 // ============================================================
+// 備份與還原
+//
+// 每天凌晨把總表（訂單、修改紀錄、留言、設定、管理員、產品來源）和各團的表單回應，
+// 存進另一份試算表。14 份輪流用，所以不必多要「雲端硬碟」權限，舊的內容 14 天後也會被蓋掉。
+// 圖片很大而且不會改，只補存新的，放在單獨一份「圖片備份」。
+// 每份存完都會重讀一次核對，並和上一份逐筆比：有訂單不見就提醒，而且把上一份留住不蓋掉。
+// ============================================================
+
+var BK_DAYS = 14;        // 每日備份輪流用幾份
+var BK_HANDS = 4;        // 手動備份、還原前的保險備份，另外輪流用幾份（才不會把每日的擠掉）
+var BK_LATE_MS = 36 * 3600 * 1000;      // 超過這麼久沒有新備份＝自動備份停了
+var BK_DL_MS = 7 * 24 * 3600 * 1000;    // 多久要下載一份到電腦
+var BK_BUSY_MS = 10 * 60 * 1000;        // 備份中途當掉，最多擋這麼久
+var BK_IMG_MS = 120 * 1000;             // 每次最多花多久補存圖片（一次執行上限 6 分鐘）
+var BK_ROWS = 1500;      // 一次寫入／下載幾列
+var BK_INFO = '備份資訊';
+var BK_FORM = '表單 ';   // 各團表單回應：「表單 A」
+var BK_KIND = { auto: '每日自動', hand: '手動', before: '還原前' };
+// 比對時不算的欄位：門市檢查是系統自己補的（不會加版本），其他是流水資訊
+var BK_SKIP = { storeCheck: 1, importedAt: 1, updatedAt: 1, updatedBy: 1, version: 1,
+  phoneCheck: 1, shipAsk: 1 }; // 消費者自己確認的：寫入時不動版本，不然會被當成有人直接改試算表
+var BK_HIDE = { edited: 1, amountCheck: 1, sourceRow: 1 }; // 會還原，但不列給人看
+
+function bkSheets_() { return [SHEETS.ORDERS, SHEETS.LOG, SHEETS.MSG, SHEETS.SETTINGS, SHEETS.ADMINS, SHEETS.SOURCES]; }
+
+/**
+ * 備份目錄（存在指令碼屬性）：
+ * slots.d01＝{ id 檔案, s 'ok'＝存好也核對過, t 時間, ms, k 種類, by, o 訂單數, m 留言數, l 紀錄數, i 不見的圖片數, r 讀不到的表單, w 異常 }
+ * keep＝留住不蓋掉的那份；alert＝等團主看的異常；dl＝上次下載到電腦的時間
+ */
+function bkIndex_() {
+  var ix = {};
+  try { ix = JSON.parse(PropertiesService.getScriptProperties().getProperty('BK_INDEX') || '{}'); } catch (e) { ix = {}; }
+  if (!ix.slots) ix.slots = {};
+  return ix;
+}
+function bkSaveIndex_(ix) { PropertiesService.getScriptProperties().setProperty('BK_INDEX', JSON.stringify(ix)); }
+
+/** 可以用的備份，新的在前 */
+function bkGood_(ix) {
+  return Object.keys(ix.slots).filter(function (k) { return ix.slots[k].s === 'ok'; })
+    .sort(function (a, b) { return ix.slots[b].ms - ix.slots[a].ms; });
+}
+
+/** 這次要存進哪一份：沒用過的先用，再來是最舊的；留住的和正在拿來還原的不動 */
+function bkPickSlot_(ix, kind, avoid) {
+  var names = [];
+  for (var i = 1; i <= (kind === 'auto' ? BK_DAYS : BK_HANDS); i++) names.push((kind === 'auto' ? 'd' : 'h') + pad2_(i));
+  var ageOf = function (k) { var x = ix.slots[k]; return x && x.s === 'ok' ? x.ms : 0; };
+  return names.filter(function (k) { return k !== ix.keep && k !== avoid; })
+    .sort(function (a, b) { return ageOf(a) - ageOf(b) || (a < b ? -1 : 1); })[0];
+}
+
+/** 去掉最後面整列、整欄的空白（公式留下的空白也算），重讀核對時大小才會一樣 */
+function bkTrim_(rows) {
+  var h = 0, w = 0;
+  rows.forEach(function (r, i) {
+    for (var j = r.length - 1; j >= 0; j--) if (r[j] !== '') { h = i + 1; w = Math.max(w, j + 1); break; }
+  });
+  return rows.slice(0, h).map(function (r) { return r.slice(0, w); });
+}
+
+/** 整張工作表的內容（含標題）；時間轉成文字，數字保留 */
+function bkRead_(sh) {
+  var rows = sh.getLastRow(), cols = sh.getLastColumn();
+  if (rows < 1 || cols < 1) return [];
+  return bkTrim_(sh.getRange(1, 1, rows, cols).getValues().map(function (r) {
+    return r.map(function (v) { return v instanceof Date ? fmtTime_(v) : v === null || v === undefined ? '' : typeof v === 'number' ? v : String(v); });
+  }));
+}
+
+/** 寫一整張工作表，再重讀一次核對；對不上就停止，不會留下「看起來有備份」的壞檔 */
+function bkWrite_(ss, name, data) {
+  var sh = ss.getSheetByName(name) || ss.insertSheet(name);
+  if (sh.getLastRow() > 0) sh.getDataRange().clearContent();
+  if (data.length) {
+    var n = data[0].length;
+    if (sh.getMaxColumns() < n) sh.insertColumnsAfter(sh.getMaxColumns(), n - sh.getMaxColumns());
+    ensureRows_(sh, data.length);
+    for (var i = 0; i < data.length; i += BK_ROWS) {
+      var part = data.slice(i, i + BK_ROWS);
+      sh.getRange(i + 1, 1, part.length, n).setValues(part.map(safeRow_));
+    }
+  }
+  SpreadsheetApp.flush();
+  var sum = function (d) { return sha256_(JSON.stringify(d).replace(/\\r/g, '')); };
+  if (sum(bkRead_(sh)) !== sum(bkTrim_(data))) throw userErr_('BACKUP', '「' + name + '」存好後核對不一致，已停止');
+  return sh;
+}
+
+/**
+ * 做一份備份。kind：auto 每日自動／hand 手動／before 還原前的保險備份；avoid：正在拿來還原的那份，不能蓋掉。
+ * 只有讀總表的時候上鎖（幾秒），寫備份的時候大家可以照常用。
+ */
+function makeBackup_(by, kind, avoid) {
+  var props = PropertiesService.getScriptProperties();
+  var data = {};
+  withLock_(function () {
+    if (Date.now() - Number(props.getProperty('BK_BUSY') || 0) < BK_BUSY_MS) throw userErr_('BUSY', '正在備份，請等 1～2 分鐘再試');
+    var ss = ss_();
+    bkSheets_().forEach(function (name) { var sh = ss.getSheetByName(name); data[name] = sh ? bkRead_(sh) : []; });
+    props.setProperty('BK_BUSY', String(Date.now()));
+  });
+  try {
+    var ix = bkIndex_();
+    var prevKey = bkGood_(ix)[0];
+    var prev = prevKey ? ix.slots[prevKey] : null;
+    var prevSs = null;
+    if (prev) { try { prevSs = SpreadsheetApp.openById(prev.id); } catch (e) { prev = null; } }
+
+    var rec = { t: nowStr_(), ms: Date.now(), k: kind, by: by };
+    var w = {}; // 異常：和上一份比，少了什麼
+    var cur = null;
+    try { cur = bkRowsOf_(data[SHEETS.ORDERS], true); } catch (e) { w.b = 1; } // 「訂單」工作表壞了：內容照存，但標出來
+    rec.o = cur ? cur.length : 0;
+    rec.m = Math.max(data[SHEETS.MSG].length - 1, 0);
+    rec.l = Math.max(data[SHEETS.LOG].length - 1, 0);
+    if (prevSs) {
+      if (cur && !(prev.w && prev.w.b)) {
+        var d = bkDiff_(bkRowsOf_(bkRead_(prevSs.getSheetByName(SHEETS.ORDERS))), cur);
+        var lost = d.missing.length + d.reset.length + d.tampered.length + d.taken.length;
+        if (lost) w.o = lost;
+      }
+      if (rec.m < prev.m) w.m = prev.m - rec.m;
+      if (rec.l < prev.l) w.l = prev.l - rec.l;
+    }
+
+    // 各團的表單回應：讀不到（被刪、權限被拿掉）就沿用上一份，才不會 14 天後全部輪掉
+    var unread = [], fewer = [];
+    bkFormRefs_(data[SHEETS.SOURCES]).forEach(function (src) {
+      var name = BK_FORM + src.code;
+      var old = prevSs && prevSs.getSheetByName(name);
+      try {
+        data[name] = bkReadForm_(src);
+        if (old && data[name].length < old.getLastRow()) fewer.push(src.code);
+      } catch (e) {
+        unread.push(src.code);
+        data[name] = old ? bkRead_(old) : [];
+      }
+    });
+    if (fewer.length) w.f = fewer.join('、');
+    if (unread.length) rec.r = unread.join('、');
+    if (rec.r && rec.r !== (prev && prev.r)) w.r = rec.r;
+
+    var lostBefore = prev ? prev.i || 0 : 0;
+    var img = kind === 'before' ? { lost: lostBefore, left: 0 } : bkImages_();
+    if (img.lost) rec.i = img.lost;
+    if (img.lost > lostBefore) w.i = img.lost - lostBefore;
+    if (Object.keys(w).length) rec.w = w;
+
+    // 先把這一格標成「寫入中」：寫到一半當掉，就不會被當成可以用的備份
+    var key = bkPickSlot_(ix, kind, avoid);
+    var file = null;
+    if (ix.slots[key]) { try { file = SpreadsheetApp.openById(ix.slots[key].id); } catch (e) { file = null; } } // 備份檔被刪掉了就重建
+    if (!file) file = SpreadsheetApp.create('一滴成島 備份 ' + key);
+    rec.id = file.getId();
+    ix.slots[key] = { id: rec.id, s: 'busy' };
+    bkSaveIndex_(ix);
+    Object.keys(data).forEach(function (name) { bkWrite_(file, name, data[name]); });
+    bkWrite_(file, BK_INFO, [['項目', '內容'], ['備份時間', rec.t], ['種類', BK_KIND[kind]], ['誰', by], ['訂單筆數', String(rec.o)],
+      ['沿用上一份的表單', rec.r || '無'], ['說明', '系統用的備份，裡面有客人個資，請不要分享。還原請從後台「備份」按，不要直接改這裡。']]);
+    file.getSheets().forEach(function (sh) { if (!has_(data, sh.getName()) && sh.getName() !== BK_INFO) file.deleteSheet(sh); });
+    file.rename('一滴成島 備份 ' + key + '｜' + rec.t.slice(0, 16) + '（系統用，請勿分享）');
+
+    rec.s = 'ok';
+    ix = bkIndex_(); // 寫的時候可能有人按過「這是正常的」，重新拿一次目錄
+    ix.slots[key] = rec;
+    if (rec.w && kind !== 'before') {
+      if (!ix.keep && prevKey && prevKey !== key) ix.keep = prevKey; // 出事前最後一份：留住，等團主看過
+      ix.alert = { t: rec.t, w: w };
+    }
+    bkSaveIndex_(ix);
+    props.deleteProperty('BK_ERR');
+    if (rec.w && kind !== 'before') ntLost_(rec.t, w);
+    return { slot: key, t: rec.t, o: rec.o, w: rec.w || null, imgLeft: img.left };
+  } finally {
+    props.deleteProperty('BK_BUSY');
+  }
+}
+
+/** 每日觸發器呼叫。失敗會寄信給系統管理者，後台也會亮紅色；信寄不出去才丟出錯誤，讓 Google 寄「執行失敗」通知給安裝的人 */
+function autoBackup() {
+  try {
+    var made = makeBackup_('自動備份', 'auto');
+    ntClear_('bkfail');
+    ntClear_('late');
+    ntWeekly_(made);
+  } catch (e) {
+    PropertiesService.getScriptProperties().setProperty('BK_ERR', JSON.stringify({ t: nowStr_(), m: String(e.userMessage || e).slice(0, 200) }));
+    var told = e.code === 'MASTER' ? ntMaster_(1)
+      : ntProblem_('bkfail', 1, '今天的自動備份沒有成功', ['原因：' + String(e.userMessage || e).slice(0, 200), '之前的備份都還在。', '', '怎麼處理：排除原因（例如清出雲端硬碟空間）後，打開後台「備份」，按「現在備份一次」。']);
+    if (!told) throw e;
+  }
+}
+
+/** 產品來源裡有填回應試算表的每一團（停用的也備份） */
+function bkFormRefs_(v) {
+  if (!v.length) return [];
+  var head = v[0].map(function (h) { return String(h).trim(); });
+  var c = head.indexOf('產品代碼'), ref = head.indexOf('回應試算表ID或網址'), sn = head.indexOf('工作表名稱');
+  if (c < 0 || ref < 0) return [];
+  return v.slice(1).filter(function (r) { return String(r[c]).trim() && String(r[ref] || '').trim(); })
+    .map(function (r) { return { code: String(r[c]).trim().toUpperCase(), ref: r[ref], sheetName: sn < 0 ? '' : String(r[sn] || '').trim() }; });
+}
+function bkReadForm_(src) {
+  var ss = SpreadsheetApp.openById(extractId_(src.ref));
+  var sh = src.sheetName ? ss.getSheetByName(src.sheetName) : ss.getSheets()[0];
+  if (!sh) throw userErr_('CONFIG', '找不到工作表');
+  var rows = sh.getLastRow(), cols = sh.getLastColumn();
+  return rows && cols ? bkTrim_(sh.getRange(1, 1, rows, cols).getDisplayValues()) : [];
+}
+
+// ---------- 圖片 ----------
+
+function bkImgSheet_(create) {
+  var props = PropertiesService.getScriptProperties();
+  var id = props.getProperty('BK_IMG_ID');
+  if (id) { try { return ensureSheet_(SpreadsheetApp.openById(id), IMG_SHEET, IMG_HEAD, []); } catch (e) { id = null; } }
+  if (!create) return null;
+  var ss = SpreadsheetApp.create('一滴成島 圖片備份（系統用，請勿分享）');
+  props.setProperty('BK_IMG_ID', ss.getId());
+  return ensureSheet_(ss, IMG_SHEET, IMG_HEAD, []);
+}
+function bkImgIds_(sh) {
+  var last = sh ? sh.getLastRow() : 0;
+  return last < 2 ? [] : sh.getRange(2, 1, last - 1, 1).getValues().map(function (r) { return String(r[0]); }).filter(String);
+}
+
+/** 把 from 有、to 沒有的圖片補過去；圖片大，一次 5 張，時間到就停（下次接著補） */
+function bkCopyImgs_(from, to) {
+  var t0 = Date.now();
+  var have = {};
+  bkImgIds_(to).forEach(function (id) { have[id] = 1; });
+  var last = from.getLastRow();
+  var ids = last < 2 ? [] : from.getRange(2, 1, last - 1, 1).getValues();
+  var todo = [];
+  ids.forEach(function (r, i) { if (r[0] && !have[String(r[0])]) todo.push(i + 2); });
+  var done = 0;
+  while (done < todo.length && Date.now() - t0 < BK_IMG_MS) {
+    var rows = todo.slice(done, done + 5).map(function (r) {
+      return from.getRange(r, 1, 1, IMG_HEAD.length).getValues()[0].map(function (v) { return v instanceof Date ? fmtTime_(v) : v; });
+    });
+    var at = to.getLastRow() + 1;
+    ensureRows_(to, at + rows.length - 1);
+    to.getRange(at, 1, rows.length, IMG_HEAD.length).setValues(rows.map(safeRow_));
+    done += rows.length;
+  }
+  return { copied: done, left: todo.length - done };
+}
+
+/** 補存新的圖片，並數一下備份裡有、正在用的卻沒有的 */
+function bkImages_() {
+  var main = null;
+  try { main = imgSheet_(false); } catch (e) { return { lost: bkImgIds_(bkImgSheet_(false)).length, left: 0 }; } // 圖片試算表被刪了
+  if (!main) return { lost: 0, left: 0 }; // 還沒有人傳過圖片
+  var bk = bkImgSheet_(true);
+  var res = bkCopyImgs_(main, bk);
+  return { lost: bkLostImgs_(main, bk), left: res.left };
+}
+function bkLostImgs_(main, bk) {
+  var have = {};
+  bkImgIds_(main).forEach(function (id) { have[id] = 1; });
+  return bkImgIds_(bk).filter(function (id) { return !have[id]; }).length;
+}
+
+// ---------- 比對 ----------
+
+/**
+ * 工作表內容 → 訂單列（照現在的欄位順序，用標題名稱對，所以欄位多了、少了、換位置都讀得到）。
+ * strict＝標題要和現在一樣、編號不能重複，不然丟錯（用來判斷總表是不是壞了）。
+ */
+function bkRowsOf_(data, strict) {
+  var head = (data[0] || []).map(function (h) { return String(h).trim(); });
+  if (strict) {
+    ORDER_FIELDS.forEach(function (f, i) { if (head[i] !== f[1] && !(ADDED_FIELDS[f[0]] && !head[i])) throw userErr_('SCHEMA', '「訂單」工作表的欄位被改動了'); });
+    var seen = {};
+    data.slice(1).forEach(function (r) { var id = String(r[0]); if (id && seen[id]) throw userErr_('SCHEMA', '訂單編號重複：' + id); seen[id] = 1; });
+  }
+  var at = ORDER_FIELDS.map(function (f) { return head.indexOf(f[1]); });
+  if (at[F.orderId] < 0) throw userErr_('SCHEMA', '備份裡找不到「訂單編號」欄，請換一份');
+  return data.slice(1).filter(function (r) { return String(r[at[F.orderId]]).trim(); }).map(function (r) {
+    return normOrderRow_(at.map(function (c) { return c < 0 || r[c] === undefined ? '' : r[c]; }));
+  });
+}
+
+/**
+ * 備份和現在逐筆比，分成：
+ *   missing  備份有、現在沒有
+ *   reset    列被刪掉後又從表單重新匯入，對帳／門市／出貨變回最初
+ *   tampered 版本沒變、內容卻不同＝有人直接改試算表，沒走後台
+ *   taken    編號已經是另一個人的訂單，不能自動蓋回去
+ *   changed  備份之後照正常方式改過的（後台、消費者、同步）
+ */
+function bkDiff_(old, cur) {
+  var now = {};
+  cur.forEach(function (r) { if (r[F.orderId]) now[r[F.orderId]] = r; });
+  var out = { missing: [], reset: [], tampered: [], taken: [], changed: [] };
+  old.forEach(function (b) {
+    var c = now[b[F.orderId]];
+    if (!c) { out.missing.push({ b: b, c: null, d: [] }); return; }
+    var diff = ORDER_FIELDS.map(function (f) { return f[0]; }).filter(function (k) { return !BK_SKIP[k] && String(b[F[k]]) !== String(c[F[k]]); });
+    if (!diff.length) return;
+    var again = String(c[F.importedAt]) > String(b[F.importedAt]); // 匯入時間變晚＝不是原本那一列了
+    var kind = again && (b[F.origin] || c[F.origin] || normEmail_(b[F.rawEmail]) !== normEmail_(c[F.rawEmail])) ? 'taken'
+      : again || Number(c[F.version]) < Number(b[F.version]) ? 'reset'
+        : Number(c[F.version]) === Number(b[F.version]) ? 'tampered' : 'changed';
+    out[kind].push({ b: b, c: c, d: diff });
+  });
+  return out;
+}
+
+/** old 有、cur 沒有的列（一樣的列有兩筆就算兩筆） */
+function bkMissingRows_(old, cur, n) {
+  var key = function (r) { var x = r.slice(0, n).map(String); while (x.length < n) x.push(''); return x.join('\u0001'); };
+  var have = {};
+  cur.slice(1).forEach(function (r) { var k = key(r); have[k] = (have[k] || 0) + 1; });
+  return old.slice(1).filter(function (r) { var k = key(r); if (have[k]) { have[k]--; return false; } return true; });
+}
+
+function bkOpen_(slot) {
+  var ix = bkIndex_();
+  var rec = has_(ix.slots, String(slot || '')) ? ix.slots[String(slot)] : null;
+  if (!rec || rec.s !== 'ok') throw userErr_('NOT_FOUND', '找不到這份備份，請重新整理');
+  try { return { rec: rec, ss: SpreadsheetApp.openById(rec.id) }; } catch (e) { throw userErr_('NOT_FOUND', '這份備份的檔案打不開（可能被刪了），請選別份'); }
+}
+
+// ---------- 後台用的功能（只有團主／系統管理者）----------
+
+/** 後台最上面要不要提醒 */
+function backupHealth_() {
+  var ix = bkIndex_();
+  var good = bkGood_(ix);
+  var last = good.length ? ix.slots[good[0]] : null;
+  var auto = good.filter(function (k) { return ix.slots[k].k === 'auto'; })[0]; // 手動備份不算，才看得出自動的停了
+  var err = null;
+  try { err = JSON.parse(PropertiesService.getScriptProperties().getProperty('BK_ERR') || 'null'); } catch (e) { err = null; }
+  return {
+    last: last ? { slot: good[0], t: last.t, o: last.o } : null, count: good.length,
+    auto: auto ? ix.slots[auto].t : '', late: !auto || Date.now() - ix.slots[auto].ms > BK_LATE_MS, err: err, alert: ix.alert || null, keep: ix.keep || '',
+    dl: ix.dl ? fmtTime_(new Date(ix.dl)) : '', dlLate: !!last && Date.now() - Number(ix.dl || 0) > BK_DL_MS,
+  };
+}
+
+function apiBackupList_() {
+  var ix = bkIndex_();
+  return {
+    ok: true, health: backupHealth_(), mail: { to: ntTo_(), err: PropertiesService.getScriptProperties().getProperty('NT_ERR') ? 1 : 0 }, slots: bkGood_(ix).map(function (k) {
+      var x = ix.slots[k];
+      return { slot: k, t: x.t, kind: BK_KIND[x.k] || '', by: x.by, o: x.o, m: x.m, w: x.w || null, r: x.r || '', keep: ix.keep === k, url: 'https://docs.google.com/spreadsheets/d/' + x.id + '/edit' }; // 只有那個 Google 帳號打得開
+    }),
+  };
+}
+
+function apiBackupNow_(user) {
+  var ix = bkIndex_();
+  var recent = bkGood_(ix).some(function (k) { return ix.slots[k].k === 'hand' && Date.now() - ix.slots[k].ms < 2 * 60 * 1000; });
+  if (recent) throw userErr_('LIMIT', '剛剛才備份過，不用再按');
+  var made = makeBackup_(user, 'hand');
+  var res = apiBackupList_();
+  res.made = made;
+  return res;
+}
+
+/** 團主看過了：「這是正常的」 */
+function apiBackupAck_(user) {
+  return withLock_(function () {
+    var ix = bkIndex_();
+    if (ix.alert) appendLog_([[nowStr_(), user, '備份：確認異常沒問題', '', '', '', bkWarnText_(ix.alert.w)]]);
+    delete ix.alert;
+    delete ix.keep;
+    bkSaveIndex_(ix);
+    return apiBackupList_();
+  });
+}
+function bkWarnText_(w) {
+  return [w.b ? '「訂單」工作表壞了' : '', w.o ? w.o + ' 筆訂單不見或被洗掉' : '', w.m ? '少 ' + w.m + ' 則留言' : '', w.l ? '少 ' + w.l + ' 筆修改紀錄' : '',
+    w.i ? '少 ' + w.i + ' 張圖片' : '', w.f ? w.f + ' 團的表單回應變少' : '', w.r ? w.r + ' 團的表單讀不到' : ''].filter(String).join('、');
+}
+
+function apiBackupCompare_(slot) {
+  var bk = bkOpen_(slot);
+  var out = { ok: true, slot: slot, t: bk.rec.t, broken: '', badBackup: !!(bk.rec.w && bk.rec.w.b), missing: [], reset: [], tampered: [], taken: [], changed: [] };
+  var ss = ss_();
+  var t = null;
+  try { sheet_(SHEETS.LOG); t = readOrders_(); } catch (e) { if (!e.userMessage) throw e; out.broken = e.userMessage; }
+  if (t && !out.badBackup) {
+    var d = bkDiff_(bkRowsOf_(bkRead_(bk.ss.getSheetByName(SHEETS.ORDERS))), t.rows);
+    Object.keys(d).forEach(function (kind) {
+      out[kind] = d[kind].map(function (x) {
+        return {
+          id: x.b[F.orderId], p: x.b[F.product], name: x.b[F.name], was: x.b[F.payStatus] + '・' + x.b[F.shipStatus],
+          v: x.c ? x.c[F.version] : '', at: x.c ? x.c[F.updatedAt] : '', by: x.c ? x.c[F.updatedBy] : '',
+          // [欄位, 現在, 備份]
+          d: x.d.filter(function (k) { return !BK_HIDE[k]; }).map(function (k) { return [FIELD_LABEL[k], String(x.c[F[k]]).slice(0, 80), String(x.b[F[k]]).slice(0, 80)]; }),
+        };
+      });
+    });
+  }
+  var lines = function (name, n) {
+    var now = ss.getSheetByName(name), old = bk.ss.getSheetByName(name);
+    return old ? bkMissingRows_(bkRead_(old), now ? bkRead_(now) : [], n).length : 0;
+  };
+  out.msgs = lines(SHEETS.MSG, MSG_HEAD.length);
+  out.logs = out.broken ? 0 : lines(SHEETS.LOG, LOG_HEAD.length);
+  var bi = bkImgSheet_(false);
+  try { var main = imgSheet_(false); out.imgs = main ? bkLostImgs_(main, bi) : 0; } catch (e) { out.imgs = bkImgIds_(bi).length; }
+  return out;
+}
+
+/** 還原。what：orders 選的訂單／msgs 留言／log 修改紀錄／images 圖片／sheet 整張壞掉的「訂單」工作表 */
+function apiBackupRestore_(user, req) {
+  var bk = bkOpen_(req.slot);
+  var why = '從 ' + bk.rec.t.slice(0, 16) + ' 的備份還原';
+  var res;
+  if (req.what === 'orders') res = bkRestoreOrders_(user, bk, String(req.slot), req.items, why);
+  else if (req.what === 'sheet') res = bkRestoreSheet_(user, bk, why);
+  else if (req.what === 'images') res = bkRestoreImgs_(user, why);
+  else if (req.what === 'msgs' || req.what === 'log') res = bkRestoreLines_(user, bk, req.what === 'msgs', why);
+  else throw userErr_('BAD_REQUEST', '未知的操作');
+  bkSettle_(String(req.slot));
+  return res;
+}
+
+/** 和出事前那份比，少的都補齊了：自動收起提醒。表單的問題這裡看不出來，要團主自己按「這是正常的」 */
+function bkSettle_(slot) {
+  var ix = bkIndex_();
+  if (!ix.alert || ix.keep !== slot || ix.alert.w.f || ix.alert.w.r) return;
+  var c = apiBackupCompare_(slot);
+  if (c.broken || c.badBackup || c.missing.length + c.reset.length + c.tampered.length + c.taken.length + c.msgs + c.logs + c.imgs) return;
+  delete ix.alert;
+  delete ix.keep;
+  bkSaveIndex_(ix);
+}
+
+/** 補回不見的留言或修改紀錄；現在有的一列都不會動到 */
+function bkRestoreLines_(user, bk, isMsg, why) {
+  var old = bkRead_(bk.ss.getSheetByName(isMsg ? SHEETS.MSG : SHEETS.LOG));
+  return withLock_(function () {
+    var sh = isMsg ? msgSheet_() : sheet_(SHEETS.LOG);
+    var n = isMsg ? MSG_HEAD.length : LOG_HEAD.length;
+    var fit = function (r) { var x = r.slice(0, n); while (x.length < n) x.push(''); return x; };
+    var cur = bkRead_(sh);
+    var add = bkMissingRows_(old, cur, n).map(fit);
+    if (!add.length) return { ok: true, count: 0 };
+    // 留言接在最後面（讀的時候會照時間排，也不怕剛好有人在留言）；修改紀錄是從下面往上看的，所以照時間重排
+    var rows = add;
+    if (!isMsg) {
+      rows = cur.slice(1).map(fit).concat(add).map(function (r, i) { return { r: r, t: String(r[0]), i: i }; })
+        .sort(function (a, b) { return a.t < b.t ? -1 : a.t > b.t ? 1 : a.i - b.i; }).map(function (x) { return x.r; });
+    }
+    var at = isMsg ? sh.getLastRow() + 1 : 2;
+    ensureRows_(sh, at + rows.length - 1);
+    if (sh.getMaxColumns() < n) sh.insertColumnsAfter(sh.getMaxColumns(), n - sh.getMaxColumns());
+    sh.getRange(at, 1, rows.length, n).setValues(rows.map(safeRow_));
+    if (isMsg) PropertiesService.getScriptProperties().setProperty('MSG_VERSION', Date.now() + '_bk');
+    appendLog_([[nowStr_(), user, '備份還原', '', isMsg ? '留言' : '修改紀錄', '', '補回 ' + add.length + (isMsg ? ' 則' : ' 筆'), why]]);
+    return { ok: true, count: add.length };
+  });
+}
+
+/** 還原時，消費者後來確認過的（手機、取貨時間）以現在的為準，不用他再確認一次 */
+function bkKeepConfirm_(row, cur) {
+  if (!phoneOk_(row)) row[F.phoneCheck] = cur[F.phoneCheck];
+  if (String(cur[F.shipAsk]) && String(cur[F.batch]) === String(row[F.batch])) row[F.shipAsk] = cur[F.shipAsk];
+}
+/** 備份之後那一批已經解散（好賣+也取消了）：不能放回去，要重新分批。回傳原本的位置，沒事回空字串 */
+function bkLeaveGone_(row) {
+  var b = String(row[F.batch]);
+  if (!b || !(batchInfo_()[b] || {}).gone) return '';
+  var seat = b + '-' + row[F.seq];
+  leaveBatch_(row);
+  return seat;
+}
+
+/** 補回選的訂單。items：[{ id, v 畫面上看到的版本（不見的＝空白）}]；比對之後又被改過的跳過，不蓋掉 */
+function bkRestoreOrders_(user, bk, slot, items, why) {
+  if (!Array.isArray(items) || !items.length || items.length > 5000) throw userErr_('BAD_REQUEST', '請先選要還原的訂單');
+  var old = bkRowsOf_(bkRead_(bk.ss.getSheetByName(SHEETS.ORDERS)));
+  var want = {};
+  items.forEach(function (x) { want[String(x && x.id)] = String(x && x.v); });
+  makeBackup_(user, 'before', slot); // 還原前先存一份現在的，按錯也回得去
+  return withLock_(function () {
+    BATCHES_ = null;
+    var t = readOrders_();
+    var d = bkDiff_(old, t.rows);
+    var now = nowStr_();
+    var touched = {}, logs = [], skipped = [], moved = [], count = 0;
+    var seats = {};
+    t.rows.forEach(function (r) { if (r[F.batch]) seats[r[F.batch] + '-' + r[F.seq]] = r[F.orderId]; });
+    ['missing', 'reset', 'tampered', 'taken', 'changed'].forEach(function (kind) {
+      d[kind].forEach(function (x) {
+        var id = x.b[F.orderId];
+        if (!has_(want, id)) return;
+        var seen = want[id];
+        delete want[id];
+        if (kind === 'taken') { skipped.push({ id: id, why: '這個編號已經是別人的訂單' }); return; }
+        if (String(x.c ? x.c[F.version] : '') !== seen) { skipped.push({ id: id, why: '剛剛又有人改過' }); return; }
+        if (kind === 'changed' && x.c[F.shipNo] && !x.b[F.shipNo]) { skipped.push({ id: id, why: '已經有寄件編號，不能退回' }); return; }
+        var row = x.b.slice();
+        if (x.c) bkKeepConfirm_(row, x.c);
+        var was = bkLeaveGone_(row);
+        if (was) moved.push({ id: id, seat: was });
+        var seat = row[F.batch] ? row[F.batch] + '-' + row[F.seq] : '';
+        if (seat && seats[seat] && seats[seat] !== id) { // 批次的位置已經排給別人：不能兩包同一個序號
+          moved.push({ id: id, seat: seat });
+          ['batch', 'seq', 'packedAt', 'labeledAt'].forEach(function (k) { row[F[k]] = ''; });
+        } else if (seat) seats[seat] = id;
+        if (x.c) {
+          var shown = x.d.filter(function (k) { return !BK_HIDE[k]; });
+          shown.forEach(function (k) { logs.push([now, user, '備份還原', id, FIELD_LABEL[k], String(x.c[F[k]]), String(row[F[k]]), why]); });
+          if (!shown.length) logs.push([now, user, '備份還原', id, '系統欄位', '', '', why]);
+        } else logs.push([now, user, '備份還原', id, '', '（不見了）', '整筆補回', why]);
+        row[F.version] = Math.max(Number(x.b[F.version]) || 0, x.c ? Number(x.c[F.version]) || 0 : 0) + 1;
+        row[F.updatedAt] = now;
+        row[F.updatedBy] = user;
+        var i = x.c ? t.byId[id] : t.rows.length;
+        t.rows[i] = row;
+        t.byId[id] = i;
+        touched[i] = 1;
+        count++;
+      });
+    });
+    Object.keys(want).forEach(function (id) { skipped.push({ id: id, why: '現在和備份一樣，不用還原' }); });
+    if (logs.length) { writeLogged_(t, touched, logs); bumpDataVersion_(); }
+    return { ok: true, count: count, skipped: skipped, moved: moved };
+  });
+}
+
+/**
+ * 「訂單」工作表整張壞掉（欄位被插入／刪除、工作表被刪、編號重複）時重建。
+ * 先從壞的那張用標題名稱救回還讀得到的內容（比備份新），救不到的才用備份的；壞的那張改名留著，不刪。
+ */
+function bkRestoreSheet_(user, bk, why) {
+  var old = bkRowsOf_(bkRead_(bk.ss.getSheetByName(SHEETS.ORDERS)));
+  var oldLog = bkRead_(bk.ss.getSheetByName(SHEETS.LOG));
+  return withLock_(function () {
+    BATCHES_ = null;
+    var ss = ss_();
+    if (!ss.getSheetByName(SHEETS.LOG)) protect_(bkWrite_(ss, SHEETS.LOG, oldLog.length ? oldLog : [LOG_HEAD]));
+    var good = false;
+    try { readOrders_(); good = true; } catch (e) { if (!e.userMessage) throw e; }
+    if (good) return { ok: true, count: 0, saved: 0, kept: '', after: [] }; // 只有修改紀錄不見：上面已經補好
+    var bad = ss.getSheetByName(SHEETS.ORDERS);
+    var data = bad ? bkRead_(bad) : [];
+    var got = [];
+    try { got = bkRowsOf_(data); } catch (e) { got = []; }
+    var head = (data[0] || []).map(function (h) { return String(h).trim(); });
+    var lostCol = ORDER_FIELDS.filter(function (f) { return head.indexOf(f[1]) < 0; }).map(function (f) { return f[0]; });
+    var rows = old.map(function (r) { return r.slice(); });
+    var at = {}, saved = {};
+    rows.forEach(function (r, i) { at[r[F.orderId]] = i; });
+    got.forEach(function (r) {
+      var id = r[F.orderId];
+      if (at[id] === undefined) { at[id] = rows.length; rows.push(r); saved[id] = 1; return; }
+      var b = rows[at[id]];
+      lostCol.forEach(function (k) { r[F[k]] = b[F[k]]; }); // 整欄被刪掉的，用備份的補
+      if (Number(r[F.version]) < Number(b[F.version])) return;
+      rows[at[id]] = r;
+      saved[id] = 1;
+    });
+    rows.forEach(bkLeaveGone_);
+    var n = Object.keys(saved).length;
+    if (bad) bad.setName(SHEETS.ORDERS + '（壞掉的 ' + nowStr_().slice(5).replace(/:/g, '') + '）');
+    protect_(bkWrite_(ss, SHEETS.ORDERS, [ORDER_FIELDS.map(function (f) { return f[1]; })].concat(rows)));
+    readOrders_();
+    var after = n ? [] : bkLogAfter_(bk.rec.t);
+    appendLog_([[nowStr_(), user, '備份還原', '', '整張「訂單」工作表', '', rows.length + ' 筆（其中 ' + n + ' 筆從壞掉的工作表救回最新內容）', why]]);
+    bumpDataVersion_();
+    return { ok: true, count: rows.length, saved: n, kept: bad ? bad.getName() : '', after: after };
+  });
+}
+
+/** 備份之後的後台修改（救不回最新內容時，列出來讓團主照著重做） */
+function bkLogAfter_(t) {
+  return bkRead_(sheet_(SHEETS.LOG)).slice(1).filter(function (r) { return String(r[0]) > t && r[3] && !/^備份/.test(r[2]); })
+    .slice(-300).map(function (r) { return [r[0], r[1], r[3], r[4], r[6]].map(String); });
+}
+
+function bkRestoreImgs_(user, why) {
+  var from = bkImgSheet_(false);
+  if (!from) throw userErr_('NOT_FOUND', '沒有圖片備份');
+  var main = null;
+  try { main = imgSheet_(false); } catch (e) { PropertiesService.getScriptProperties().deleteProperty('IMG_SS_ID'); } // 原本的被刪了：開一份新的
+  if (!main) main = imgSheet_(true);
+  var res = bkCopyImgs_(from, main);
+  if (res.copied) withLock_(function () { appendLog_([[nowStr_(), user, '備份還原', '', '圖片', '', '補回 ' + res.copied + ' 張', why]]); });
+  return { ok: true, count: res.copied, left: res.left };
+}
+
+/** 下載到電腦：一次給一張工作表的一段。第一次呼叫會記一筆「誰下載了」，因為裡面是全部客人的個資 */
+function apiBackupRead_(user, req) {
+  var bk = bkOpen_(req.slot);
+  var names = bk.ss.getSheets().map(function (s) { return s.getName(); }).filter(function (n) { return n !== BK_INFO; });
+  var name = String(req.sheet || names[0]);
+  if (names.indexOf(name) < 0) throw userErr_('NOT_FOUND', '備份裡沒有「' + name + '」');
+  var from = Math.max(Math.floor(Number(req.from) || 1), 1);
+  if (!req.sheet) withLock_(function () { appendLog_([[nowStr_(), user, '備份：下載到電腦', '', '', '', bk.rec.t + ' 的備份（' + bk.rec.o + ' 筆訂單）']]); });
+  var sh = bk.ss.getSheetByName(name);
+  var last = sh.getLastRow(), cols = sh.getLastColumn();
+  var n = Math.min(BK_ROWS, last - from + 1);
+  var rows = n > 0 && cols > 0 ? sh.getRange(from, 1, n, cols).getValues().map(function (r) { return r.map(function (v) { return v instanceof Date ? fmtTime_(v) : v; }); }) : [];
+  return { ok: true, t: bk.rec.t, sheets: names, sheet: name, rows: rows, next: from + n <= last ? from + n : 0 };
+}
+function apiBackupSaved_() {
+  return withLock_(function () { var ix = bkIndex_(); ix.dl = Date.now(); bkSaveIndex_(ix); return apiBackupList_(); });
+}
+
+// ---------- 在 Apps Script 編輯器裡執行 ----------
+
+/** 開啟每日自動備份（凌晨 3～4 點），並馬上做第一份 */
+function installAutoBackup() {
+  removeAutoBackup();
+  ScriptApp.newTrigger('autoBackup').timeBased().everyDays(1).atHour(3).create();
+  var r = makeBackup_(Session.getEffectiveUser().getEmail(), 'auto');
+  ntWeekly_(r); // 第一封每週報告，順便確認信寄得到
+  Logger.log('已開啟每日自動備份。第一份已存好：' + r.o + ' 筆訂單。通知寄給 ' + ntTo_().length + ' 位系統管理者');
+}
+
+function removeAutoBackup() {
+  ScriptApp.getProjectTriggers().forEach(function (tr) {
+    if (tr.getHandlerFunction() === 'autoBackup') ScriptApp.deleteTrigger(tr);
+  });
+}
+
+/**
+ * 整份「團購管理總表」不見了：用備份重建一份新的，系統自動改用新的。
+ * 預設用最新而且沒有異常的那份。要用電腦裡的備份檔：先把 Excel 上傳雲端硬碟、另存成 Google 試算表，
+ * 再到「專案設定 → 指令碼屬性」新增 REBUILD_FROM＝那份的網址。
+ */
+function rebuildMaster() {
+  var props = PropertiesService.getScriptProperties();
+  var alive = false;
+  try { readOrders_(); alive = true; } catch (e) { alive = false; }
+  if (alive && props.getProperty('REBUILD_FORCE') !== '是') {
+    throw new Error('現在的總表還打得開，不用重建。如果它在垃圾桶裡，請先還原；少了訂單請用後台的「備份」補回。');
+  }
+  var from = props.getProperty('REBUILD_FROM');
+  var src = null, label = '';
+  if (from) {
+    src = SpreadsheetApp.openById(extractId_(from));
+    label = '指定的檔案';
+  } else {
+    var ix = bkIndex_();
+    var good = bkGood_(ix);
+    good = good.filter(function (k) { return !ix.slots[k].w; }).concat(good.filter(function (k) { return ix.slots[k].w; })); // 有異常的排後面
+    for (var i = 0; i < good.length && !src; i++) {
+      try { src = SpreadsheetApp.openById(ix.slots[good[i]].id); label = ix.slots[good[i]].t + ' 的備份'; } catch (e) { src = null; }
+    }
+    if (!src) throw new Error('找不到打得開的備份。有下載到電腦的備份檔，請照說明設定 REBUILD_FROM。');
+  }
+  [SHEETS.ORDERS, SHEETS.SETTINGS, SHEETS.ADMINS, SHEETS.SOURCES].forEach(function (n) { if (!src.getSheetByName(n)) throw new Error('這份備份缺少「' + n + '」，請換一份'); });
+  var orders = bkRowsOf_(bkRead_(src.getSheetByName(SHEETS.ORDERS)));
+  return withLock_(function () {
+    BATCHES_ = null;
+    orders.forEach(bkLeaveGone_);
+    var ss = SpreadsheetApp.create('一滴成島 團購管理總表（' + nowStr_().slice(0, 10) + ' 重建）');
+    var blank = ss.getSheets()[0];
+    bkSheets_().forEach(function (name) {
+      var sh = src.getSheetByName(name);
+      var data = name === SHEETS.ORDERS ? [ORDER_FIELDS.map(function (f) { return f[1]; })].concat(orders) : sh ? bkRead_(sh) : [];
+      if (!data.length) data = [name === SHEETS.LOG ? LOG_HEAD : MSG_HEAD];
+      var made = bkWrite_(ss, name, data);
+      if (name === SHEETS.ORDERS || name === SHEETS.LOG || name === SHEETS.MSG) protect_(made);
+    });
+    ss.deleteSheet(blank);
+    props.setProperty('OLD_SS_ID', props.getProperty('SS_ID') || '');
+    props.setProperty('SS_ID', ss.getId()); // 全部寫好、核對過才換過去
+    ['REBUILD_FROM', 'REBUILD_FORCE', 'SRC_ROWS', 'LAST_FULL_SYNC_MS'].forEach(function (k) { props.deleteProperty(k); }); // 下次自動同步會完整比對一次
+    var cache = CacheService.getScriptCache();
+    cache.remove('settings');
+    cache.remove('admins');
+    props.setProperty('MSG_VERSION', Date.now() + '_bk');
+    bumpDataVersion_();
+    var n = readOrders_().rows.length;
+    appendLog_([[nowStr_(), Session.getEffectiveUser().getEmail(), '備份還原', '', '整份總表', '', n + ' 筆訂單', '用' + label + '重建']]);
+    Logger.log('重建完成：' + n + ' 筆訂單，來源：' + label + '。新的總表：' + ss.getUrl());
+    return n;
+  });
+}
+
+/** 一團結束、刪完總表的個資之後執行：清空所有舊備份和圖片備份，再做一份新的。清掉就救不回來。 */
+function purgeBackups() {
+  var props = PropertiesService.getScriptProperties();
+  var ix = bkIndex_();
+  var ids = Object.keys(ix.slots).map(function (k) { return ix.slots[k].id; });
+  if (props.getProperty('BK_IMG_ID')) ids.push(props.getProperty('BK_IMG_ID'));
+  ids.forEach(function (id) {
+    var ss;
+    try { ss = SpreadsheetApp.openById(id); } catch (e) { return; } // 已經被刪了
+    ss.getSheets().forEach(function (sh) {
+      var from = sh.getName() === IMG_SHEET ? 2 : 1; // 圖片備份留著標題列
+      var last = sh.getLastRow();
+      if (last >= from) sh.getRange(from, 1, last - from + 1, sh.getLastColumn()).clearContent();
+    });
+  });
+  Object.keys(ix.slots).forEach(function (k) { ix.slots[k] = { id: ix.slots[k].id, s: 'empty' }; });
+  delete ix.keep;
+  delete ix.alert;
+  bkSaveIndex_(ix);
+  var r = makeBackup_(Session.getEffectiveUser().getEmail(), 'auto');
+  Logger.log('舊備份已清空，重新存了一份：' + r.o + ' 筆訂單。備份檔的「版本記錄」裡可能還有舊內容，要完全刪除請把備份檔丟進垃圾桶並清空，系統下次會自己建新的。');
+}
+
+// ============================================================
+// 寄信通知：只寄給「管理員」名單裡啟用的「系統管理者」
+//
+// 自動同步每 10 分鐘順便檢查一次；每天備份完再比對一次。
+// 信裡只寫發生什麼事、幾筆、怎麼處理，不放客人的姓名、電話、Email。
+// 寄信失敗不能影響同步和備份，所以這裡的函式都不會丟出錯誤。
+// ============================================================
+
+var NT_AGAIN_MS = 3 * 24 * 3600 * 1000;    // 同一件事還沒處理好：3 天後再提醒一次
+var NT_WEEK_MS = 6.5 * 24 * 3600 * 1000;   // 每週一封「一切正常」：哪週沒收到，就代表系統或帳號可能出事了
+var NT_BULK = 10;                          // 同一個人 1 小時內取消、退款或退回對帳這麼多筆，就寄信確認
+
+/** 收件人。順便記一份在指令碼屬性：總表打不開時，名單也讀不到 */
+function ntTo_() {
+  var props = PropertiesService.getScriptProperties();
+  var saved = props.getProperty('NT_TO') || '[]';
+  try {
+    var all = readAdmins_();
+    if (!all.length) return JSON.parse(saved); // 名單整張被清空
+    var to = all.filter(function (a) { return a.enabled && a.role === 'sysadmin' && /^[^\s@,;]+@[^\s@,;]+$/.test(a.email); }).map(function (a) { return a.email; });
+    if (JSON.stringify(to) !== saved) props.setProperty('NT_TO', JSON.stringify(to));
+    return to;
+  } catch (e) {
+    try { return JSON.parse(saved); } catch (e2) { return []; }
+  }
+}
+
+/** 寄信；一人一封，互相看不到 Email。回傳有沒有寄出去 */
+function ntSend_(subject, lines) {
+  var props = PropertiesService.getScriptProperties();
+  try {
+    var to = ntTo_();
+    if (!to.length) return false;
+    var body = lines.concat(['', '這封信由團購對帳系統自動寄出，只寄給系統管理者。']).join('\n');
+    to.forEach(function (x) { MailApp.sendEmail({ to: x, subject: '【一滴成島】' + subject, body: body, name: '一滴成島 系統通知' }); });
+    props.deleteProperty('NT_ERR');
+    return true;
+  } catch (e) {
+    console.error('通知信寄不出去：' + e);
+    try { props.setProperty('NT_ERR', JSON.stringify({ t: nowStr_(), m: String(e).slice(0, 150) })); } catch (e2) { /* 屬性也寫不進去就算了 */ }
+    return false;
+  }
+}
+
+function ntState_() {
+  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('NT_STATE') || '{}'); } catch (e) { return {}; }
+}
+function ntSave_(st) { PropertiesService.getScriptProperties().setProperty('NT_STATE', JSON.stringify(st)); }
+
+/**
+ * 持續中的問題：連續 need 次都看到才寄（Google 偶爾會打不開一下），寄過 3 天內不再寄。
+ * 回傳「系統管理者已經知道了」。
+ */
+function ntProblem_(key, need, subject, lines) {
+  var st = ntState_();
+  var x = st[key] || { n: 0, at: 0 };
+  x.n = Math.min(x.n + 1, need);
+  x.last = Date.now(); // 最後一次發生的時間
+  if (x.n >= need && Date.now() - x.at > NT_AGAIN_MS && ntSend_(subject, lines)) x.at = Date.now();
+  st[key] = x;
+  ntSave_(st);
+  return Date.now() - x.at <= NT_AGAIN_MS;
+}
+/** 問題好了：下次再發生會重新寄 */
+function ntClear_(key) {
+  var st = ntState_();
+  if (!has_(st, key)) return;
+  delete st[key];
+  ntSave_(st);
+}
+
+function ntMaster_(need) {
+  return ntProblem_('master', need, '團購管理總表打不開', ['系統打不開「團購管理總表」，可能被刪除了。消費者現在看到的是「系統維護中」。', '',
+    '怎麼處理：', '1. 到 Google 雲端硬碟的垃圾桶找「團購管理總表」，在裡面就按「還原」。', '2. 找不到的話，打開 Apps Script，執行 rebuildMaster，會用最新的備份重建。']);
+}
+
+/** 自動同步每 10 分鐘呼叫：總表打得開嗎、工作表有沒有壞、自動備份有沒有停、有沒有人一次改很多筆 */
+function watch_() {
+  try {
+    try { ss_(); ntClear_('master'); } catch (e) { if (e.code === 'MASTER') ntMaster_(2); return; }
+    ntTo_();
+    try {
+      sheet_(SHEETS.LOG);
+      checkOrderHeader_(sheet_(SHEETS.ORDERS));
+      ntClear_('sheet');
+    } catch (e) {
+      if (!e.userMessage) throw e;
+      ntProblem_('sheet', 2, '工作表被改壞了，系統已停止寫入', [e.userMessage, '', '怎麼處理：打開後台，按「用備份修好」。還讀得到的最新內容會先救回來。']);
+      return;
+    }
+    var h = backupHealth_();
+    var fail = ntState_().bkfail;
+    if (!h.auto || !h.late) ntClear_('late'); // 還沒開啟自動備份的不寄
+    else if (!fail || Date.now() - fail.last > BK_LATE_MS) ntProblem_( // 這兩天失敗過＝排程還在，另外寄過了
+      'late', 1, '自動備份停了', ['上次自動備份是 ' + h.auto + '，已經超過 36 小時。', '', '怎麼處理：到 Apps Script 執行 installAutoBackup，會重新開啟並馬上備份一次。']);
+    if (h.alert) ntLostMail_(h.alert); // 上次沒寄成功就補寄；一直沒處理，3 天後再提醒
+    else ntClear_('lost');
+    ntBulk_();
+  } catch (e) { console.error('檢查時發生錯誤：' + e); }
+}
+
+/** 同一個人 1 小時內把很多筆改成取消、退款，或把已對好帳的退回去：可能是按錯。馬上復原的不算 */
+function ntBulk_() {
+  var props = PropertiesService.getScriptProperties();
+  var sh = sheet_(SHEETS.LOG);
+  var last = sh.getLastRow();
+  if (last < 2 || props.getProperty('NT_LOG') === String(last)) return; // 沒有新的紀錄
+  var told = true;
+  var from = Math.max(2, last - 2999);
+  var since = fmtTime_(new Date(Date.now() - 3600 * 1000));
+  var who = {};
+  sh.getRange(from, 1, last - from + 1, 7).getValues().forEach(function (r) {
+    var t = r[0] instanceof Date ? fmtTime_(r[0]) : String(r[0]);
+    if (t < since || r[2] !== '後台修改' || r[4] !== FIELD_LABEL.payStatus) return;
+    var u = String(r[1]);
+    if (!has_(who, u)) who[u] = {};
+    if (r[6] === '已取消' || r[6] === '已退款' || r[5] === '下單成功') who[u][r[3]] = r[6];
+    else delete who[u][r[3]];
+  });
+  Object.keys(who).forEach(function (u) {
+    var ids = Object.keys(who[u]);
+    var key = 'bulk|' + u;
+    var x = ntState_()[key];
+    if (x && Date.now() - x.at > 3600 * 1000) ntClear_(key); // 上一批寄過超過 1 小時：現在這些是新的一批
+    if (ids.length < NT_BULK) return;
+    var kinds = {};
+    ids.forEach(function (id) { kinds[who[u][id]] = (kinds[who[u][id]] || 0) + 1; });
+    var a = readAdmins_().filter(function (x) { return x.email === u.toLowerCase(); })[0];
+    var sent = ntProblem_(key, 1, '有人一次改了 ' + ids.length + ' 筆訂單，請確認', [
+      (a ? ROLE_TEXT[a.role] + (a.name ? ' ' + a.name : '') : u) + ' 在 1 小時內改了 ' + ids.length + ' 筆：' + Object.keys(kinds).map(function (k) { return '改成「' + k + '」' + kinds[k] + ' 筆'; }).join('、') + '。', '',
+      '是正常處理的話，不用理會。', '按錯的話：後台「備份」→「全部備份」→「和現在比」→「備份之後改過的」，可以整組退回。']);
+    if (!sent) told = false;
+  });
+  if (told) props.setProperty('NT_LOG', String(last)); // 信沒寄出去：下次再看一次
+}
+
+/** 自動同步跑完：哪幾團的表單讀不到，或因為列被刪、被排序而暫停 */
+function ntForms_(report) {
+  var bad = report.filter(function (r) { return !r.ok; });
+  if (!bad.length) { ntClear_('form'); return; }
+  ntProblem_('form', bad.some(function (r) { return r.blocked; }) ? 1 : 2, bad.length + ' 團的表單有問題，已暫停更新', [
+    '這幾團的 Google 表單回應讀不到，或有人刪除、排序了裡面的列：' + bad.map(function (r) { return r.productName; }).join('、'),
+    '已經匯入的訂單不受影響，但新訂單暫時進不來。', '', '怎麼處理：打開後台的「要處理」看原因。通常到那份回應試算表按「檔案 → 版本記錄」還原就好。']);
+}
+
+/** 備份比對發現少了東西：每次新發現都馬上寄 */
+function ntLost_(t, w) {
+  ntClear_('lost');
+  ntLostMail_({ t: t, w: w });
+}
+function ntLostMail_(al) {
+  ntProblem_('lost', 1, '備份發現資料少了', [al.t.slice(0, 16) + ' 的備份和上一份比：' + bkWarnText_(al.w) + '。', '出事前那份備份已經留住，不會被蓋掉。', '',
+    '怎麼處理：打開後台「備份」，按「看是哪些，補回來」。', '是你自己清掉的話，按「這是正常的，不用提醒」。']);
+}
+
+/** 每週一封。沒收到＝排程停了、授權失效，或 Google 帳號出事 */
+function ntWeekly_(made) {
+  var props = PropertiesService.getScriptProperties();
+  if (Date.now() - Number(props.getProperty('NT_WEEK') || 0) < NT_WEEK_MS) return;
+  var h = backupHealth_();
+  var ok = ntSend_(h.alert ? '每週報告：有事情還沒處理' : '每週報告：一切正常', [
+    h.alert ? '還沒處理：' + bkWarnText_(h.alert.w) + '。請打開後台「備份」。' : '備份正常，資料都在。',
+    '今天存了 ' + made.o + ' 筆訂單，現在有 ' + h.count + ' 份備份。',
+    h.dlLate ? '這週還沒下載備份到電腦：後台「備份」→「下載 Excel」。' : '上次下載到電腦：' + h.dl.slice(0, 10) + '。', '',
+    '這封信每週寄一次。哪一週沒收到，請打開後台看看，可能是系統停了，或 Google 帳號出問題。']);
+  if (ok) props.setProperty('NT_WEEK', String(Date.now()));
+}
+
+/** 後台「寄一封測試信」 */
+function apiTestMail_() {
+  var cache = CacheService.getScriptCache();
+  if (cache.get('nt_test')) throw userErr_('LIMIT', '剛剛才寄過，請先看信箱（也看一下垃圾信）');
+  if (!ntTo_().length) throw userErr_('BAD_REQUEST', '名單裡還沒有啟用的系統管理者');
+  if (!ntSend_('測試信', ['收到這封，代表通知設定好了。'])) throw userErr_('MAIL', '信寄不出去，請到 Apps Script 執行 testNotify，照畫面允許寄信');
+  cache.put('nt_test', '1', 300);
+  return apiBackupList_();
+}
+
+/** 在 Apps Script 編輯器執行：第一次會要求允許「以你的名義寄信」，然後寄一封測試信給系統管理者 */
+function testNotify() {
+  var left = MailApp.getRemainingDailyQuota(); // 沒有授權時在這裡就會停下來，跳出授權畫面
+  var to = ntTo_();
+  if (!to.length) throw new Error('「管理員」工作表裡沒有啟用的「系統管理者」，不知道要寄給誰');
+  if (!ntSend_('測試信', ['收到這封，代表通知設定好了。'])) throw new Error('信寄不出去：' + PropertiesService.getScriptProperties().getProperty('NT_ERR'));
+  Logger.log('已寄給 ' + to.length + ' 位系統管理者。今天還能寄 ' + (left - to.length) + ' 封');
+}
+
+// ============================================================
 // 安裝與維護（在 Apps Script 編輯器中手動執行）
 // ============================================================
 
@@ -3241,11 +4156,7 @@ function setup() {
   var log = ensureSheet_(ss, SHEETS.LOG, LOG_HEAD, []);
   var msg = ensureSheet_(ss, SHEETS.MSG, MSG_HEAD, []);
 
-  [orders, log, msg].forEach(function (sh) {
-    if (!sh.getProtections(SpreadsheetApp.ProtectionType.SHEET).length) {
-      sh.protect().setDescription('請從後台網頁修改，不要直接編輯').setWarningOnly(true);
-    }
-  });
+  [orders, log, msg].forEach(function (sh) { protect_(sh); });
 
   ['工作表1', 'Sheet1'].forEach(function (n) {
     var s = ss.getSheetByName(n);
@@ -3254,6 +4165,13 @@ function setup() {
 
   readOrders_(); // 檢查「訂單」欄位正確
   Logger.log('setup 完成。總表：' + ss.getUrl() + '　管理員：' + owner);
+}
+
+/** 直接改這張工作表時，試算表會跳出提醒 */
+function protect_(sh) {
+  if (!sh.getProtections(SpreadsheetApp.ProtectionType.SHEET).length) {
+    sh.protect().setDescription('請從後台網頁修改，不要直接編輯').setWarningOnly(true);
+  }
 }
 
 function ensureSheet_(ss, name, header, rows) {

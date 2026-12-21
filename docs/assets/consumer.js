@@ -308,7 +308,7 @@
         say.append(h('p', { class: 'pc-why' }, '打錯的話重打就好。如果你剛剛打對了：', pc.res.why.replace(/，?請?在「訂單問題聯絡」留言給團主$/, '').replace(/，要改手機請留言給團主$/, ''), '，要請團主幫你改。'));
       }
       say.append(h('div', { class: 'pc-two' },
-        h('button', { class: 'btn big', type: 'button', onclick: () => { pc.val = ''; pc.res = null; draw(); input.focus(); } }, '打錯了，重打'),
+        h('button', { class: 'btn big', type: 'button', onclick: () => { pc.val = input.value = ''; pc.res = null; draw(); input.focus(); } }, '打錯了，重打'),
         pc.res.why
           ? h('button', { class: 'btn big go', type: 'button', onclick: () => askChange(o, pc.val) }, '請團主改')
           : h('button', { class: 'btn big go', type: 'button', onclick: change }, '對，改成這支')));
@@ -792,7 +792,7 @@
     const wrong = orders.filter((o) => o.storeBad && alive(o) && o.shipStatus !== '缺貨');
     if (wrong.length) return { at: 1, orders: [wrong[0]], title: '門市要再確認一次', sub: '店號和店名不是同一間', body: () => storeBox(wrong[0], progress(wrong[0])) };
     const need = needStore(orders);
-    if (need.length) return { at: 1, orders: need, title: '填取貨門市', sub: '包裹會寄到這間全家', body: () => storeForm(need[0], progress(need[0]), true) };
+    if (need.length) return { at: 1, orders: need, title: '填取貨門市', body: () => storeForm(need[0], progress(need[0]), true) };
     const time = needTime(orders);
     if (time.length) return { at: 2, orders: time, title: tc.no ? '這次不方便取貨' : '這幾天能去取貨嗎？', sub: '包裹會寄到 ' + Array.from(new Set(time.map((o) => storeLabel(o.storeCode, o.storeName).replace(/（.*$/, '')))).join('、'), body: () => timeCard(time) };
     return null;
@@ -808,7 +808,7 @@
       h('div', { class: 'track', role: 'group', 'aria-label': '都完成就能看訂單' }, (needTime(last.orders).length ? ['手機', '門市', '取貨時間', '看訂單'] : ['手機', '門市', '看訂單']).map(step)),
       isCard ? body : h('section', { class: 'card' },
         g.title ? h('h2', null, g.title) : null,
-        g.title ? h('p', { class: 'gate-sub' }, g.sub) : null,
+        g.sub ? h('p', { class: 'gate-sub' }, g.sub) : null,
         body,
         h('p', { class: 'fine gate-for' }, '要寄的訂單：' + names),
         g.at === 1 && g.orders.length > 1 ? h('p', { class: 'fine' }, '想寄到不同門市？先填一間，進去後可以分開改') : null),

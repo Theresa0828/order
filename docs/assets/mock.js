@@ -350,7 +350,7 @@
       const x = db.log[i];
       const e = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => String(x[k] === undefined ? '' : x[k])).concat(role(x[1]));
       if (req.orderId && e[3] !== req.orderId) continue;
-      if (req.kind === 'manual' && !/^手動|^寫入失敗/.test(e[2])) continue;
+      if (req.kind === 'manual' && !/^手動|^寫入失敗|^備份/.test(e[2])) continue;
       if (req.who && e[1] !== req.who) continue;
       if (q && !(req.ids || []).includes(e[3]) && !e.join(' ').toLowerCase().includes(q)) continue;
       out.push(e);
@@ -705,8 +705,164 @@
     return null;
   }
 
+  // ---------- 備份（和 Code.gs 一樣的規則，簡化版；「假裝出事」只有試用版有）----------
+  const BK_SKIP = { storeCheck: 1, importedAt: 1, updatedAt: 1, updatedBy: 1, version: 1, phoneCheck: 1, shipAsk: 1 };
+  const BK_HIDE = { edited: 1, amountCheck: 1, sourceRow: 1 };
+  const copy = (x) => JSON.parse(JSON.stringify(x));
+  const ago = (hours) => new Date(Date.now() + (8 - hours) * 3600000).toISOString().slice(0, 19).replace('T', ' ');
+  function bkOf(db) {
+    if (!db.bk) { // 一開始就有昨天和今天凌晨的兩份
+      db.bk = { slots: {}, alert: null, keep: '', dl: '', err: null, late: false, broken: '', master: false, imgLost: 0 };
+      bkMake(db, 'd01', '每日自動', '自動備份', 26);
+      bkMake(db, 'd02', '每日自動', '自動備份', 2);
+      save(db);
+    }
+    return db.bk;
+  }
+  function bkMake(db, slot, kind, by, hours, w) {
+    db.bk.slots[slot] = { slot, t: ago(hours || 0), kind, by, rows: copy(db.rows), msgs: copy(db.msgs || []), log: copy(db.log), w: w || null, r: (w && w.r) || '' };
+  }
+  const bkOrder = (db) => Object.values(db.bk.slots).sort((a, b) => (a.t < b.t ? 1 : a.t > b.t ? -1 : a.slot < b.slot ? 1 : -1));
+  function bkNext(db, pre, max, avoid) { // 試用版只留幾份，瀏覽器才放得下
+    for (let i = 1; i <= max; i++) if (!db.bk.slots[pre + '0' + i]) return pre + '0' + i;
+    return bkOrder(db).filter((x) => x.slot[0] === pre && x.slot !== db.bk.keep && x.slot !== avoid).pop().slot;
+  }
+  function bkHealth(db) {
+    const b = bkOf(db);
+    const all = bkOrder(db);
+    return { last: all[0] ? { slot: all[0].slot, t: all[0].t, o: all[0].rows.length } : null, count: all.length, auto: all[0] ? all.find((x) => x.kind === '每日自動').t : '', late: b.late, err: b.err, alert: b.alert, keep: b.keep, dl: b.dl, dlLate: !b.dl };
+  }
+  const bkList = (db) => ({ ok: true, health: bkHealth(db), mail: { to: STAFF.filter((x) => x.role === '系統管理者').map((x) => x.email), err: 0 }, slots: bkOrder(db).map((x) => ({ slot: x.slot, t: x.t, kind: x.kind, by: x.by, o: x.rows.length, m: x.msgs.length, w: x.w, r: x.r, keep: db.bk.keep === x.slot })) });
+  function bkDiff(old, cur) {
+    const m = new Map(cur.map((r) => [r[F.orderId], r]));
+    const out = { missing: [], reset: [], tampered: [], taken: [], changed: [] };
+    old.forEach((b) => {
+      const c = m.get(b[F.orderId]);
+      if (!c) { out.missing.push({ b, c: null, d: [] }); return; }
+      const d = FIELDS.filter((k) => !BK_SKIP[k] && String(b[F[k]]) !== String(c[F[k]]));
+      if (!d.length) return;
+      const again = String(c[F.importedAt]) > String(b[F.importedAt]);
+      out[again && (b[F.origin] || normEmail(b[F.rawEmail]) !== normEmail(c[F.rawEmail])) ? 'taken' : again || c[F.version] < b[F.version] ? 'reset' : c[F.version] === b[F.version] ? 'tampered' : 'changed'].push({ b, c, d });
+    });
+    return out;
+  }
+  function lostLines(old, cur) {
+    const have = new Map();
+    cur.forEach((r) => { const k = JSON.stringify(r); have.set(k, (have.get(k) || 0) + 1); });
+    return old.filter((r) => { const k = JSON.stringify(r); if (have.get(k)) { have.set(k, have.get(k) - 1); return false; } return true; });
+  }
+  const LABEL_ALL = Object.assign({ product: '產品代碼', productName: '產品名稱', formTime: '表單時間', rawEmail: '表單Email', store: '全家門市', storeAt: '門市填寫時間', haomaiAt: '好賣+回報時間', exportedAt: '匯出好賣+時間', payRaw: '匯款填寫原文', origin: '訂單來源', sourceMissing: '來源已消失' }, LABELS);
+  function bkApi(db, req, email) {
+    const b = bkOf(db);
+    const x = b.slots[req.slot];
+    if (/Compare|Restore|Read$/.test(req.action) && !x) return err('NOT_FOUND', '找不到這份備份，請重新整理');
+    if (req.action === 'backupList') return bkList(db);
+    if (req.action === 'backupNow') {
+      bkMake(db, bkNext(db, 'h', 2), '手動', email);
+      b.err = null; b.late = false;
+      save(db);
+      return Object.assign(bkList(db), { made: { o: db.rows.length } });
+    }
+    if (req.action === 'backupAck') { b.alert = null; b.keep = ''; save(db); return bkList(db); }
+    if (req.action === 'backupSaved') { b.dl = now(); save(db); return bkList(db); }
+    if (req.action === 'backupRead') {
+      const sheets = { 訂單: [FIELDS.map((k) => LABEL_ALL[k] || k)].concat(x.rows), 修改紀錄: [['時間', '操作者', '動作', '訂單編號', '欄位', '舊值', '新值', '原因']].concat(x.log), 訂單問題: [['時間', '訂單編號', '角色', '誰', '內容', '圖片']].concat(x.msgs) };
+      const name = req.sheet || '訂單';
+      if (!req.sheet) { db.log.push([now(), email, '備份：下載到電腦', '', '', '', x.t + ' 的備份（' + x.rows.length + ' 筆訂單）']); save(db); }
+      return { ok: true, t: x.t, sheets: Object.keys(sheets), sheet: name, rows: sheets[name], next: 0 };
+    }
+    if (req.action === 'backupCompare') {
+      const out = { ok: true, slot: x.slot, t: x.t, broken: b.broken, badBackup: false, missing: [], reset: [], tampered: [], taken: [], changed: [] };
+      if (!b.broken) {
+        const d = bkDiff(x.rows, db.rows);
+        Object.keys(d).forEach((k) => { out[k] = d[k].map((y) => ({ id: y.b[F.orderId], p: y.b[F.product], name: y.b[F.name], was: y.b[F.payStatus] + '・' + y.b[F.shipStatus], v: y.c ? y.c[F.version] : '', at: y.c ? y.c[F.updatedAt] : '', by: y.c ? y.c[F.updatedBy] : '',
+          d: y.d.filter((f) => !BK_HIDE[f]).map((f) => [LABEL_ALL[f] || f, String(y.c[F[f]]), String(y.b[F[f]])]) })); });
+      }
+      return Object.assign(out, { msgs: lostLines(x.msgs, db.msgs || []).length, logs: b.broken ? 0 : lostLines(x.log, db.log).length, imgs: b.imgLost });
+    }
+    // backupRestore
+    const why = '從 ' + x.t.slice(0, 16) + ' 的備份還原';
+    const log = (...a) => db.log.push([now(), email, '備份還原', ...a, why]);
+    if (req.what === 'sheet') { b.broken = ''; log('', '整張「訂單」工作表', '', db.rows.length + ' 筆'); save(db); return { ok: true, count: db.rows.length, saved: db.rows.length, kept: '訂單（壞掉的）', after: [] }; }
+    if (req.what === 'images') { const n = b.imgLost; b.imgLost = 0; log('', '圖片', '', '補回 ' + n + ' 張'); save(db); return { ok: true, count: n, left: 0 }; }
+    if (req.what === 'msgs' || req.what === 'log') {
+      const k = req.what === 'msgs' ? 'msgs' : 'log';
+      const add = lostLines(x[k], db[k]);
+      db[k] = db[k].concat(copy(add)).map((r, i) => [r, i]).sort((p, q) => (p[0][0] < q[0][0] ? -1 : p[0][0] > q[0][0] ? 1 : p[1] - q[1])).map((p) => p[0]);
+      log('', k === 'msgs' ? '留言' : '修改紀錄', '', '補回 ' + add.length + (k === 'msgs' ? ' 則' : ' 筆'));
+      save(db);
+      return { ok: true, count: add.length };
+    }
+    const want = new Map((req.items || []).map((i) => [i.id, String(i.v)]));
+    if (!want.size) return err('BAD_REQUEST', '請先選要還原的訂單');
+    bkMake(db, bkNext(db, 'h', 2, x.slot), '還原前', email);
+    const d = bkDiff(x.rows, db.rows);
+    const skipped = [], moved = [];
+    let count = 0;
+    Object.keys(d).forEach((k) => d[k].forEach((y) => {
+      const id = y.b[F.orderId];
+      if (!want.has(id)) return;
+      if (k === 'taken') { skipped.push({ id, why: '這個編號已經是別人的訂單' }); return; }
+      if (String(y.c ? y.c[F.version] : '') !== want.get(id)) { skipped.push({ id, why: '剛剛又有人改過' }); return; }
+      if (k === 'changed' && y.c[F.shipNo] && !y.b[F.shipNo]) { skipped.push({ id, why: '已經有寄件編號，不能退回' }); return; }
+      const row = copy(y.b);
+      if (y.c) { row[F.phoneCheck] = y.c[F.phoneCheck] || row[F.phoneCheck]; if (y.c[F.shipAsk] && y.c[F.batch] === row[F.batch]) row[F.shipAsk] = y.c[F.shipAsk]; }
+      if (row[F.batch] && ((db.binfo || {})[row[F.batch]] || {}).gone) { moved.push({ id, seat: row[F.batch] + '-' + row[F.seq] }); leaveBatch(row); }
+      if (y.c) y.d.filter((f) => !BK_HIDE[f]).forEach((f) => log(id, LABEL_ALL[f] || f, String(y.c[F[f]]), String(row[F[f]])));
+      else log(id, '', '（不見了）', '整筆補回');
+      row[F.version] = Math.max(row[F.version], y.c ? y.c[F.version] : 0) + 1;
+      row[F.updatedAt] = now(); row[F.updatedBy] = email;
+      if (y.c) db.rows[db.rows.indexOf(y.c)] = row; else db.rows.push(row);
+      count++;
+    }));
+    save(db);
+    return { ok: true, count, skipped, moved };
+  }
+  /** 假裝出事（n＝1～10，和後台「假裝出事」的順序一樣） */
+  function bkBreak(n, email) {
+    const db = seedDb(); // 每次都從乾淨的狀態開始，才不會幾種狀況混在一起
+    const b = bkOf(db);
+    const some = (k, f) => db.rows.filter((r) => r[F.product] === k && f(r));
+    const found = (w) => { b.keep = 'd02'; b.alert = { t: ago(0), w }; bkMake(db, 'd03', '每日自動', '自動備份', 0, w); };
+    if (n === 1) b.master = true;
+    if (n === 2) { const ids = some('A', (r) => r[F.payStatus] === '下單成功').slice(0, 2).map((r) => r[F.orderId]).concat('E-9001'); db.rows = db.rows.filter((r) => !ids.includes(r[F.orderId])); found({ o: ids.length }); }
+    if (n === 3) {
+      const hit = some('E', (r) => r[F.storeCode] && r[F.payStatus] === '下單成功').slice(0, 3);
+      hit.forEach((r) => { Object.assign(r, { [F.payStatus]: '待對帳', [F.importedAt]: '2099-01-01 00:00:00', [F.version]: 1 }); ['storeCode', 'storeName', 'storeAt', 'storeCheck', 'noteInternal', 'noteCustomer', 'batch', 'seq'].forEach((k) => { r[F[k]] = ''; }); });
+      found({ o: hit.length });
+    }
+    if (n === 4) { const r = some('B', (o) => o[F.payStatus] === '下單成功')[0]; r[F.name] = '貼錯的人'; r[F.phone] = '0900000000'; found({ o: 1 }); }
+    if (n === 5) {
+      const t = ago(0);
+      some('D', (r) => r[F.payStatus] !== '已取消' && !r[F.batch]).slice(0, 12).forEach((r) => { db.log.push([t, 'admin@demo.tw', '後台修改', r[F.orderId], '對帳狀態', r[F.payStatus], '已取消']); r[F.payStatus] = '已取消'; r[F.version]++; r[F.updatedAt] = t; r[F.updatedBy] = 'admin@demo.tw'; });
+    }
+    if (n === 6) b.broken = '「訂單」工作表的欄位被改動了（第 4 欄應該是「來源列號」），為避免資料錯亂已停止。';
+    if (n === 7) found({ f: 'A', r: 'B' });
+    if (n === 8) { const k = db.msgs.length; db.msgs = db.msgs.slice(0, 2); b.imgLost = 1; found({ m: k - 2, i: 1 }); }
+    if (n === 9) { b.late = true; b.err = { t: ago(2), m: '雲端硬碟空間滿了，備份寫不進去' }; Object.values(b.slots).forEach((x, i) => { x.t = ago(74 - i * 24); }); }
+    save(db);
+    return { ok: true, mail: BK_MAIL[n] };
+  }
+  // 各種狀況會寄的信（和 Code.gs 一樣的意思）：[什麼時候寄, 主旨, ...內容]
+  const lostMail = (what) => ['隔天凌晨備份完', '備份發現資料少了', '和上一份備份比：' + what + '。出事前那份已經留住。', '打開後台「備份」，按「看是哪些，補回來」。'];
+  const BK_MAIL = {
+    1: ['20 分鐘內', '團購管理總表打不開', '可能被刪除了。消費者現在看到的是「系統維護中」。', '先到雲端硬碟垃圾桶找；找不到就到 Apps Script 執行 rebuildMaster。'],
+    2: lostMail('3 筆訂單不見或被洗掉'),
+    3: lostMail('3 筆訂單不見或被洗掉'),
+    4: lostMail('1 筆訂單不見或被洗掉'),
+    5: ['10 分鐘內', '有人一次改了 12 筆訂單，請確認', '團主 小主 在 1 小時內改了 12 筆：改成「已取消」12 筆。', '是正常處理的話，不用理會。按錯的話，到後台「備份」整組退回。'],
+    6: ['20 分鐘內', '工作表被改壞了，系統已停止寫入', '「訂單」工作表的欄位被改動了。', '打開後台，按「用備份修好」。'],
+    7: ['大約 20 分鐘內', '2 團的表單有問題，已暫停更新', '讀不到，或有人刪除、排序了裡面的列。已經匯入的訂單不受影響。', '打開後台的「要處理」看原因。'],
+    8: lostMail('少 6 則留言、少 1 張圖片'),
+    9: ['備份失敗時馬上', '今天的自動備份沒有成功', '原因：雲端硬碟空間滿了。之前的備份都還在。', '清出空間後，到後台「備份」按「現在備份一次」。'],
+  };
+
   async function handle(req) {
     await new Promise((r) => setTimeout(r, 200));
+    if (req.action === 'mockReset') { save(seedDb()); return { ok: true }; }
+    if (req.action === 'mockBreak') return bkBreak(Number(req.n));
+    if (req.action === 'mockRebuild') { const x = load(); bkOf(x).master = false; save(x); return { ok: true }; }
+    if (bkOf(load()).master) return err('MASTER', '系統維護中，請稍後再試');
     const settings0 = Object.assign({ title: '一滴成島', notice: '', contact: 'Threads @xiii__y' }, HM);
     if (req.action === 'lookup') {
       const p = String(req.phone || '').replace(/\D/g, '');
@@ -885,11 +1041,22 @@
         phoneOrders: okPhone ? db.rows.filter((r) => String(r[F.phone]).replace(/\D/g, '') === p).map((r) => publicOrder(r, db)) : [],
       };
     }
+    if (req.action === 'testMail') return bkList(db); // 試用版不會真的寄信
+    if (/^backup/.test(req.action)) {
+      const res = bkApi(db, req, email);
+      const k = db.bk.slots[db.bk.keep];
+      if (req.action === 'backupRestore' && res.ok && k && req.slot === k.slot && !db.bk.alert.w.f && !db.bk.alert.w.r) { // 少的都補齊了：收起提醒
+        const c = bkApi(db, { action: 'backupCompare', slot: k.slot }, email);
+        if (!c.broken && !(c.missing.length + c.reset.length + c.tampered.length + c.taken.length + c.msgs + c.logs + c.imgs)) { db.bk.alert = null; db.bk.keep = ''; save(db); }
+      }
+      return res;
+    }
+    if (bkOf(db).broken) return err('SCHEMA', db.bk.broken);
     if (req.action === 'adminList') {
       return {
         ok: true, user: email, fields: FIELDS, labels: LABELS, rows: db.rows,
         products: PRODUCTS.map((p) => ({ code: p.code, name: p.name, enabled: true, adjust: ADJUST })), staff: STAFF,
-        payStatus: PAY, shipStatus: SHIP, lastSync: db.lastSync || null, settings, messages: allMsgs(db), plans: db.plans || {}, batchInfo: db.binfo || {},
+        payStatus: PAY, shipStatus: SHIP, lastSync: db.lastSync || null, settings, messages: allMsgs(db), plans: db.plans || {}, batchInfo: db.binfo || {}, backup: bkHealth(db),
       };
     }
     if (req.action === 'reply') {

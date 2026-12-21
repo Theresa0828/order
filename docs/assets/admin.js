@@ -129,13 +129,18 @@
       if (e.code === 'HELPER') { location.replace(SHIP_PAGE); return; } // 出貨幫手：同一個後台網址，直接進出貨幫手頁
       if (e.code === 'FORBIDDEN') return showNotAdmin();
       if (e.code === 'AUTH') return showSignIn(e.message);
-      clear(root).appendChild(h('div', { class: 'card done-state' }, h('div', { class: 'big' }, '載入失敗'), h('p', null, e.message),
-        h('button', { class: 'btn go', onclick: () => loadAll() }, '再試一次')));
+      if (e.code === 'MASTER') return showMasterGone();
+      const broken = e.code === 'SCHEMA' || e.code === 'SETUP'; // 工作表被改壞或刪掉：備份頁還是能用
+      if (broken) topBtns(false);
+      clear(root).appendChild(h('div', { class: 'card done-state' }, h('div', { class: 'big' }, broken ? '工作表被改壞了' : '載入失敗'), h('p', null, e.message),
+        broken ? h('button', { class: 'btn go big full', onclick: async (ev) => slow(ev.currentTarget, '打開備份中…', async () => { const r = await GB.api('backupList'); openBackup(r.slots.length ? r.slots[0].slot : ''); }) }, '用備份修好') : null,
+        h('button', { class: 'btn' + (broken ? ' ghost' : ' go'), onclick: () => loadAll() }, '再試一次')));
       return;
     }
     S.fields = res.fields; S.products = res.products.filter((p) => p.enabled !== false);
     S.pay = res.payStatus; S.ship = res.shipStatus; S.user = res.user; S.staff = res.staff || []; S.lastSync = res.lastSync; S.settings = res.settings || {}; S.plans = res.plans || null; S.info = res.batchInfo || {};
     S.rows = res.rows.map(toObj);
+    BK.health = res.backup || null; // 舊版後端沒有備份功能
     setMsgs(res.messages || []);
     reindex();
     GB.pile.learnAll(S.rows); // 用整團的訂單判斷哪些字只是產品名稱
@@ -374,7 +379,7 @@
     const all = mine();
     const count = (fn) => all.filter((o) => !closed(o) && fn(o)).length;
 
-    root.appendChild(h('div', { class: 'prod-tabs', role: 'tablist' },
+    if (S.view !== 'backup') root.appendChild(h('div', { class: 'prod-tabs', role: 'tablist' },
       [{ code: '', name: '全部' }].concat(S.products).map((p) => h('button', {
         class: S.product === p.code ? 'on' : '', role: 'tab', 'aria-selected': S.product === p.code ? 'true' : 'false',
         onclick: () => { S.product = p.code; S.limit = PAGE; render(); },
@@ -393,6 +398,17 @@
       body = h('div');
       root.appendChild(body);
       renderBody();
+      return;
+    }
+    if (S.view === 'backup') { // 備份也是獨立的畫面：一次只看一件事
+      doneBox = null; filterBar = null; dateUI = null;
+      root.appendChild(h('div', { class: 'ib-head' },
+        BK.cmp ? h('button', { class: 'btn', onclick: () => { BK.cmp = null; render(); } }, '‹ 備份')
+          : h('button', { class: 'btn', onclick: () => { S.view = 'pay'; if (S.rows.length) go('pay'); else loadAll(); } }, '‹ 回訂單'),
+        h('h2', null, '💾 備份')));
+      body = h('div');
+      root.appendChild(body);
+      viewBackup();
       return;
     }
     if (S.view === 'log') { // 更動紀錄也是獨立的畫面
@@ -424,6 +440,10 @@
         due.map((x) => h('button', { class: 'due-i' + (x.late ? ' late' : ''), type: 'button', onclick: x.go },
           h('span', { class: 'pill ' + (x.late ? 'red' : x.soon ? 'gray' : 'o') }, x.when), h('span', { class: 'grow' }, x.text), '›'))));
     }
+    const bkBad = backupTrouble(BK.health);
+    if (bkBad) {
+      root.appendChild(h('button', { class: 'alert', onclick: () => openBackup() }, h('span', null, '💾 備份：' + bkBad[0]), '›'));
+    }
 
     const nw = threads('待回覆').length;
     const nd = threads('處理中').length;
@@ -449,8 +469,10 @@
       h('button', { class: 'btn filter-btn' + (S.view === 'filter' ? ' on' : ''), onclick: () => go('filter') }, '🔎 備註・多匯・少匯'),
       h('button', { class: 'btn closed-btn' + (S.view === 'closed' ? ' on' : ''), onclick: () => go('closed') }, '🚫 已取消（' + closedN + '）'),
       h('button', { class: 'btn add-btn', onclick: () => openAdd() }, '➕ 補單'),
-      h('button', { class: 'btn log-btn', onclick: () => { LOG.key = null; go('log'); } }, '📜 更動紀錄'));
-    if (S.view !== 'batch') root.appendChild(tools); // ③ 分批：要做的事先看到，工具放下面
+      h('button', { class: 'btn log-btn', onclick: () => { LOG.key = null; go('log'); } }, '📜 更動紀錄'),
+      BK.health ? h('button', { class: 'btn bk-btn', onclick: () => openBackup() }, '💾 備份') : null);
+    const toolsLast = S.view === 'batch' || S.view === 'ship'; // ③ 分批、④ 出貨：要做的事先看到，工具放下面
+    if (!toolsLast) root.appendChild(tools);
 
     const view = S.view;
     filterBar = view === 'filter' ? h('div', { class: 'prod-tabs filter-tabs', role: 'tablist', 'aria-label': '篩選條件' }) : null;
@@ -460,7 +482,7 @@
     if (view !== 'todo' && view !== 'batch') root.appendChild(searchBox(view));
     body = h('div');
     root.appendChild(body);
-    if (view === 'batch') root.appendChild(tools);
+    if (toolsLast) root.appendChild(tools);
     renderBody();
   }
 
@@ -485,6 +507,7 @@
 
   function renderBody() {
     if (!body) return;
+    if (S.view === 'backup') { render(); return; }
     clear(body);
     // 重新算上方數字
     const all = mine();
@@ -2599,6 +2622,328 @@
     }
     LOG.busy = false;
     if (S.view === 'log') renderBody();
+  }
+
+  // ============ 💾 備份：看狀態 → 和備份比 → 補回 ============
+  // health 後台最上面的提醒；list 全部備份；cmp 正在看哪一份的比對
+  const BK = { health: null, list: null, cmp: null, busy: false, err: '', open: false, run: 0 };
+  const day = (t) => {
+    const d = String(t).slice(0, 10);
+    const at = (n) => new Date(Date.now() + (8 + 24 * n) * 3600000).toISOString().slice(0, 10); // 台灣日期
+    return (d === at(0) ? '今天' : d === at(-1) ? '昨天' : d.slice(5).replace('-', '/')) + ' ' + String(t).slice(11, 16);
+  };
+  const bkNum = (n) => Number(n || 0).toLocaleString('en-US');
+  const teams = (codes) => String(codes).split('、').map((c) => '「' + pname(c) + '」').join('、');
+  function warnText(w) {
+    return [w.b ? '「訂單」工作表壞了' : '', w.o ? w.o + ' 筆訂單不見或被改掉' : '', w.m ? '少了 ' + w.m + ' 則留言' : '', w.l ? '少了 ' + w.l + ' 筆修改紀錄' : '',
+      w.i ? '少了 ' + w.i + ' 張圖片' : '', w.f ? teams(w.f) + '的表單回應變少' : '', w.r ? teams(w.r) + '的表單打不開' : ''].filter(Boolean).join('，');
+  }
+  /** 備份有沒有要團主看的事：[標題, 說明]；沒有＝null */
+  function backupTrouble(b) {
+    if (!b) return null;
+    if (b.alert) return [warnText(b.alert.w), day(b.alert.t) + ' 備份時發現的。出事前的那份已經留住，不會被蓋掉。'];
+    if (!b.last) return ['還沒有備份', '按下面的按鈕做第一份。每天自動備份要另外開啟，做法在 README。'];
+    if (b.err) return ['備份沒有成功', b.err.m + '（' + day(b.err.t) + '）'];
+    if (b.late) return [b.auto ? '自動備份停了' : '還沒開啟每天自動備份', (b.auto ? '上次自動備份是 ' + day(b.auto) + '。' : '') + '請在 Apps Script 執行一次 installAutoBackup。'];
+    return null;
+  }
+
+  // 整份總表打不開：網頁救不了，要到 Apps Script 執行
+  function showMasterGone() {
+    topBtns(false);
+    clear(root).appendChild(h('div', { class: 'card bk-gone' },
+      h('h2', null, '「團購管理總表」打不開'),
+      h('p', null, '可能被刪除了。訂單有備份，照下面做就能救回來。消費者現在看到的是「系統維護中」。'),
+      h('ol', null,
+        h('li', null, '先到 Google 雲端硬碟的', h('b', null, '垃圾桶'), '找「團購管理總表」。在裡面就按「還原」，這樣就好了。'),
+        h('li', null, '找不到的話，打開 Apps Script，上方函式選 ', h('b', { class: 'mono' }, 'rebuildMaster'), '，按「執行」。系統會用最新的備份重建一份。'),
+        h('li', null, '回來按「再試一次」。')),
+      GB.MOCK ? h('button', { class: 'btn full', onclick: () => demoDo('mockRebuild', {}, '總表用備份重建好了') }, '（試用）假裝執行 rebuildMaster') : null,
+      h('button', { class: 'btn go big full', style: 'margin-top:10px', onclick: () => loadAll() }, '再試一次')));
+  }
+
+  function openBackup(slot) {
+    BK.cmp = null; BK.err = '';
+    go('backup');
+    loadBackups(slot);
+  }
+  async function bkCall(action, payload) {
+    try { return await GB.api(action, payload || {}); } catch (e) {
+      if (e.code === 'AUTH') { showSignIn(e.message); return null; }
+      if (e.code === 'MASTER') { showMasterGone(); return null; }
+      throw e;
+    }
+  }
+  function setBackups(res) { BK.list = res.slots; BK.health = res.health; BK.mail = res.mail; }
+  async function loadBackups(slot) {
+    const run = ++BK.run;
+    BK.busy = true; BK.err = '';
+    renderBackup();
+    try {
+      const res = await bkCall('backupList');
+      if (!res || run !== BK.run) return;
+      setBackups(res);
+      if (slot) {
+        const cmp = await bkCall('backupCompare', { slot });
+        if (!cmp || run !== BK.run) return;
+        BK.cmp = cmp;
+      }
+    } catch (e) { if (run !== BK.run) return; BK.err = e.message; }
+    BK.busy = false;
+    renderBackup();
+  }
+  function renderBackup() { if (S.view === 'backup') render(); }
+
+  /** 按下去要等一陣子的按鈕：換字、鎖住，失敗時說明並恢復 */
+  async function slow(btn, text, fn) {
+    const old = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = text;
+    try { await fn(); } catch (e) { toast(e.message, true); }
+    btn.disabled = false;
+    btn.textContent = old;
+  }
+
+  function viewBackup() {
+    if (BK.err) { body.appendChild(h('div', { class: 'card' }, h('p', null, BK.err), h('button', { class: 'btn', onclick: () => loadBackups(BK.cmp && BK.cmp.slot) }, '再試一次'))); return; }
+    if (BK.busy || !BK.list) { body.appendChild(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), '載入中')); return; }
+    if (BK.cmp) { viewCompare(BK.cmp); return; }
+    const b = BK.health;
+    const bad = backupTrouble(b);
+    const kept = BK.list.find((x) => x.slot === b.keep) || BK.list[0];
+    const lostRows = b.alert && ['b', 'o', 'm', 'l', 'i'].some((k) => b.alert.w[k]); // 後台補得回來的
+    const nowBtn = h('button', { class: 'btn big full' + (bad ? ' go' : ''), onclick: (e) => slow(e.currentTarget, '備份中，約 1 分鐘…', async () => {
+      const res = await bkCall('backupNow');
+      if (!res) return;
+      setBackups(res);
+      renderBackup();
+      toast('備份好了：' + bkNum(res.made.o) + ' 筆訂單');
+    }) }, '現在備份一次');
+    body.appendChild(h('div', { class: 'card bk-main' + (bad ? ' bad' : '') },
+      h('h2', null, bad ? '⚠ ' + bad[0] : '✓ 備份正常'),
+      h('p', null, bad ? bad[1] : '上次是 ' + day(b.last.t) + '，存了 ' + bkNum(b.last.o) + ' 筆訂單。每天凌晨會自動備份，保留 14 份。'),
+      b.alert ? [
+        b.alert.w.f || b.alert.w.r ? formHelp(kept) : null,
+        lostRows ? h('button', { class: 'btn go big full', onclick: () => loadBackups(b.keep || BK.list[0].slot) }, '看是哪些，補回來') : null,
+        h('button', { class: 'btn ghost full', onclick: ackBackup }, '這是正常的，不用提醒')] : nowBtn));
+
+    if (BK.list.length) {
+      body.appendChild(h('div', { class: 'card' },
+        h('h2', null, '每週下載一份到電腦'),
+        h('p', null, 'Google 帳號出問題時，只剩這份救得回來。', b.dl ? '上次下載：' + day(b.dl) + '。' : '還沒有下載過。', b.dlLate && b.dl ? h('b', null, '超過一週了。') : ''),
+        h('button', { class: 'btn full' + (!bad && b.dlLate ? ' go big' : ''), onclick: (e) => downloadBackup(BK.list[0], e.currentTarget) }, '⬇ 下載 Excel')));
+      body.appendChild(h('details', { class: 'more', open: BK.open, ontoggle: (e) => { BK.open = e.currentTarget.open; } },
+        h('summary', { class: 'btn' }, '全部備份（' + BK.list.length + ' 份）'),
+        h('div', { class: 'card bk-list' }, BK.list.map((x) => h('div', { class: 'bk-row' },
+          h('div', { class: 'grow' }, h('b', null, day(x.t)), ' ', x.keep ? h('span', { class: 'pill o' }, '留住') : null,
+            h('div', { class: 'fine' }, x.kind + '・' + bkNum(x.o) + ' 筆' + (x.w ? '・' + warnText(x.w) : ''))),
+          h('button', { class: 'btn sm', onclick: () => loadBackups(x.slot) }, '和現在比'))))));
+    }
+    if (BK.mail) body.appendChild(mailCard(BK.mail));
+    if (GB.MOCK) body.appendChild(demoBox());
+  }
+
+  /** 出事時寄信給誰（只有系統管理者） */
+  function mailCard(m) {
+    const names = m.to.map((e) => { const p = staffOf(e); return (p && p.name ? p.name + '（' + e + '）' : e); }).join('、');
+    return h('div', { class: 'card' },
+      h('h2', null, '出事時寄信通知'),
+      h('p', null, m.to.length ? '寄給系統管理者：' + names + '。平常每週也會寄一封「一切正常」。' : '還沒有人會收到。請到總表的「管理員」工作表，把角色改成「系統管理者」。'),
+      m.err ? h('p', null, h('b', null, '⚠ 上次的信沒有寄出去。'), '請到 Apps Script 執行 testNotify，照畫面允許寄信。') : null,
+      m.to.length ? h('button', { class: 'btn full', onclick: (e) => slow(e.currentTarget, '寄送中…', async () => {
+        const res = await bkCall('testMail');
+        if (res) { setBackups(res); renderBackup(); toast('寄出了，請看信箱'); }
+      }) }, '寄一封測試信') : null);
+  }
+
+  /** 表單是 Google 表單自己的檔案，後台不能改，教他去哪裡救 */
+  function formHelp(kept) {
+    return h('div', null,
+      h('p', null, '系統裡的訂單不受影響。要救表單回應：'),
+      h('ol', { class: 'bk-steps' },
+        h('li', null, '打開那團的回應試算表，按「檔案 → 版本記錄」還原。'),
+        h('li', null, '整份被刪的話，到雲端硬碟的垃圾桶找。'),
+        h('li', null, '都沒有，就打開出事前的備份檔，看「表單」那幾頁。', kept && kept.url ? [' ', h('a', { href: kept.url, target: '_blank', rel: 'noopener noreferrer' }, '打開備份檔 ↗')] : null)));
+  }
+
+  async function ackBackup() {
+    if (!(await GB.ask('確定是正常的嗎？\n例如你自己清掉了結束的團。\n按下去後，出事前那份備份就不再特別留住，14 天後會被蓋掉。', '是正常的'))) return;
+    try { const res = await bkCall('backupAck'); if (!res) return; setBackups(res); renderBackup(); toast('好，不再提醒這次'); } catch (e) { toast(e.message, true); }
+  }
+
+  async function downloadBackup(x, btn) {
+    if (!(await GB.ask('下載 ' + day(x.t) + ' 的備份？\n裡面有全部客人的姓名和電話，請存在自己的電腦，不要傳到群組。', '下載'))) return;
+    await slow(btn, '下載中…', async () => {
+      const X = await loadXlsx();
+      const first = await bkCall('backupRead', { slot: x.slot });
+      if (!first) return;
+      const wb = X.utils.book_new();
+      for (const name of first.sheets) {
+        const rows = [];
+        for (let from = 1; from;) {
+          const p = await bkCall('backupRead', { slot: x.slot, sheet: name, from });
+          if (!p) return;
+          p.rows.forEach((r) => rows.push(r.map((v) => (typeof v === 'string' ? v.slice(0, 32767) : v)))); // Excel 一格的上限
+          from = p.next;
+        }
+        X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet(rows), name);
+      }
+      X.writeFile(wb, '一滴成島_備份_' + String(x.t).slice(0, 10) + '.xlsx');
+      const res = await bkCall('backupSaved');
+      if (res) { setBackups(res); renderBackup(); toast('下載好了，請確認檔案有在電腦裡'); }
+    });
+  }
+
+  // ---------- 和某一份備份比 ----------
+  function viewCompare(c) {
+    const t = day(c.t);
+    body.appendChild(h('div', { class: 'count-line' }, '拿 ' + t + ' 的備份和現在比'));
+    if (c.badBackup) { body.appendChild(h('div', { class: 'card' }, h('p', null, '這份備份當時「訂單」工作表就已經壞了，請回上一頁選更早的一份。'))); return; }
+    if (c.broken) {
+      body.appendChild(h('div', { class: 'card bk-main bad' },
+        h('h2', null, '⚠ 「訂單」工作表壞了'),
+        h('p', null, c.broken),
+        h('p', null, '按下面的按鈕重建。還讀得到的最新內容會先救回來，讀不到的才用備份。壞掉的那張會改名留著。'),
+        h('button', { class: 'btn go big full', onclick: (e) => fixSheet(c, e.currentTarget) }, '修好「訂單」工作表')));
+    }
+    diffCard(c, c.missing, c.missing.length + ' 筆訂單不見了', '備份裡有，現在沒有。', '補回');
+    diffCard(c, c.reset, c.reset.length + ' 筆訂單被洗掉', '訂單被刪掉後又從表單重新匯入，對帳和門市都不見了。', '還原');
+    diffCard(c, c.tampered, c.tampered.length + ' 筆被人直接改了試算表', '沒有從後台改，所以更動紀錄裡查不到是誰。', '還原');
+    [['msgs', '則留言不見了'], ['imgs', '張圖片不見了'], ['logs', '筆修改紀錄不見了']].forEach(([k, name]) => {
+      if (!c[k]) return;
+      body.appendChild(h('div', { class: 'card' }, h('h2', null, c[k] + ' ' + name), h('p', null, '只會補回少掉的，現在有的不會動。'),
+        h('button', { class: 'btn go full', onclick: (e) => restoreLines(c, k, e.currentTarget) }, '補回這 ' + c[k] + ' ' + name[0])));
+    });
+    if (c.taken.length) {
+      body.appendChild(h('div', { class: 'card' }, h('h2', null, c.taken.length + ' 筆的編號被別人用了'),
+        h('p', null, '原本的訂單不見後，編號給了另一位客人，所以不能自動蓋回去。請用「➕ 補單」重新加一筆。'),
+        c.taken.map((x) => h('div', { class: 'bk-item' }, h('b', null, x.id + ' ' + x.name), h('div', { class: 'fine' }, '原本：' + x.was)))));
+    }
+    const lost = c.missing.length + c.reset.length + c.tampered.length + c.taken.length + c.msgs + c.imgs + c.logs;
+    if (!lost && !c.broken) body.appendChild(h('div', { class: 'card done-state' }, GB.drop('drop-big'), h('div', { class: 'big' }, '資料都在，沒有少'), h('p', null, '和 ' + t + ' 的備份逐筆比過了。')));
+    if (c.changed.length) body.appendChild(changedBox(c));
+  }
+
+  function diffLine(x) {
+    return h('div', { class: 'fine' }, x.d.length
+      ? x.d.slice(0, 6).map(([k, now, old], i) => [i ? '、' : '', k + ' ', h('s', null, now || '空白'), ' → ', h('b', null, old || '空白')]).concat(x.d.length > 6 ? ['…等 ' + x.d.length + ' 項'] : [])
+      : x.was);
+  }
+  /** 一種狀況一張卡片：預設全選，可以取消不要的 */
+  function diffCard(c, list, title, why, verb) {
+    if (!list.length) return;
+    const off = new Set();
+    const btn = h('button', { class: 'btn go big full', onclick: (e) => restoreOrders(c, list.filter((x) => !off.has(x.id)), e.currentTarget) }, '');
+    const count = () => { const n = list.length - off.size; btn.textContent = verb + '這 ' + n + ' 筆'; btn.disabled = !n; };
+    const item = (x) => h('label', { class: 'bk-item pick' },
+      h('input', { type: 'checkbox', checked: true, onchange: (e) => { off[e.target.checked ? 'delete' : 'add'](x.id); count(); } }),
+      h('div', { class: 'grow' }, h('b', null, x.id + ' ' + x.name), diffLine(x)));
+    const more = h('div');
+    count();
+    body.appendChild(h('div', { class: 'card' }, h('h2', null, title), h('p', null, why),
+      list.slice(0, 5).map(item), more,
+      list.length > 5 ? h('button', { class: 'btn ghost full', onclick: (e) => { list.slice(5).forEach((x) => more.appendChild(item(x))); e.currentTarget.remove(); } }, '看其他 ' + (list.length - 5) + ' 筆') : null,
+      btn));
+  }
+  /** 備份之後正常改過的：同一次改的放一組，一次按錯一大批時可以整組退回 */
+  function changedBox(c) {
+    const groups = new Map();
+    c.changed.forEach((x) => { const k = x.at + '|' + x.by; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); });
+    const list = [...groups.values()].sort((a, b) => b.length - a.length || (a[0].at < b[0].at ? 1 : -1));
+    const PER = 20;
+    return h('details', { class: 'more' },
+      h('summary', { class: 'btn' }, '備份之後改過的 ' + bkNum(c.changed.length) + ' 筆'),
+      h('p', { class: 'fine pad' }, '這些是照正常方式改的，通常不用動。只有「一次按錯一大批」時才需要退回。'),
+      list.slice(0, PER).map((g) => h('div', { class: 'card' },
+        h('b', null, day(g[0].at) + ' 改了 ' + g.length + ' 筆'), h('div', { class: 'fine' }, whoText(g[0].by)),
+        g.slice(0, 3).map((x) => h('div', { class: 'bk-item' }, h('b', null, x.id + ' ' + x.name), diffLine(x))),
+        g.length > 3 ? h('div', { class: 'fine' }, '還有 ' + (g.length - 3) + ' 筆') : null,
+        h('button', { class: 'btn full', onclick: (e) => restoreOrders(c, g, e.currentTarget, true) }, '按錯了，退回這 ' + g.length + ' 筆'))),
+      list.length > PER ? h('p', { class: 'fine pad' }, '只列出筆數最多的 ' + PER + ' 組。單筆改錯請到「📜 更動紀錄」查原本的內容。') : null);
+  }
+
+  async function restoreOrders(c, list, btn, back) {
+    if (!(await GB.ask((back ? '把這 ' + list.length + ' 筆退回 ' + day(c.t) + ' 的樣子？\n那之後對這幾筆做的修改都會不見。' : '用 ' + day(c.t) + ' 的備份處理這 ' + list.length + ' 筆？\n其他訂單不會動。') + '\n系統會先自動備份現在的狀態，按錯也救得回來。', back ? '退回' : '確定'))) return;
+    await slow(btn, '處理中，約 1 分鐘…', async () => {
+      const res = await bkCall('backupRestore', { slot: c.slot, what: 'orders', items: list.map((x) => ({ id: x.id, v: x.v })) });
+      if (!res) return;
+      const say = ['處理好了 ' + res.count + ' 筆。'];
+      if (res.skipped.length) say.push('跳過 ' + res.skipped.length + ' 筆：' + res.skipped.slice(0, 5).map((x) => x.id + '（' + x.why + '）').join('、'));
+      if (res.moved.length) say.push('這幾筆原本的包裹序號已經給別人，請重新分批：' + res.moved.map((x) => x.id + '（原本 ' + x.seat + '）').join('、'));
+      await afterRestore(c.slot);
+      if (say.length > 1) await GB.tell(say.join('\n\n')); else toast(say[0]);
+    });
+  }
+  async function restoreLines(c, k, btn) {
+    await slow(btn, '補回中…', async () => {
+      let n = 0;
+      for (let i = 0; i < 20; i++) { // 圖片很大，一次補不完會分幾次
+        const res = await bkCall('backupRestore', { slot: c.slot, what: { msgs: 'msgs', logs: 'log', imgs: 'images' }[k] });
+        if (!res) return;
+        n += res.count;
+        if (!res.left || !res.count) break;
+      }
+      await afterRestore(c.slot);
+      toast('補回 ' + n + { msgs: ' 則留言', logs: ' 筆修改紀錄', imgs: ' 張圖片' }[k]);
+    });
+  }
+  async function fixSheet(c, btn) {
+    if (!(await GB.ask('重建「訂單」工作表？\n壞掉的那張會改名留在總表裡，不會刪掉。', '重建'))) return;
+    await slow(btn, '重建中，約 1 分鐘…', async () => {
+      const res = await bkCall('backupRestore', { slot: c.slot, what: 'sheet' });
+      if (!res) return;
+      await afterRestore(c.slot);
+      if (res.after && res.after.length) {
+        await GB.tell(h('div', null, h('p', null, '重建好了，' + bkNum(res.count) + ' 筆訂單回到 ' + day(c.t) + '。備份之後的這 ' + res.after.length + ' 項修改要重做：'),
+          h('div', { class: 'bk-after' }, res.after.map((r) => h('div', { class: 'fine' }, day(r[0]) + '　' + r[2] + '　' + r[3] + ' → ' + (r[4] || '空白'))))));
+      } else await GB.tell('重建好了，' + bkNum(res.count) + ' 筆訂單' + (res.saved ? '，其中 ' + bkNum(res.saved) + ' 筆是壞掉前的最新內容。' : '。') + '\n系統現在可以正常使用。');
+    });
+  }
+  /** 還原後：訂單重新載入，再比一次讓他看到結果 */
+  async function afterRestore(slot) {
+    BK.cmp = null;
+    S.view = 'backup';
+    await loadAll(true);
+    if (S.view === 'backup') await loadBackups(slot);
+  }
+
+  // ---------- 試用版：假裝出事 ----------
+  const DEMO_BREAK = [
+    ['整份總表被刪掉', '後台打不開，會說明怎麼重建'],
+    ['訂單被刪掉幾列', '隔天備份發現少了 3 筆，提醒並留住前一份'],
+    ['刪掉後又被自動匯入', '筆數沒少，但對帳和門市被洗掉'],
+    ['有人直接改試算表', '沒從後台改，更動紀錄查不到'],
+    ['一次按錯一大批', '12 筆被按成「已取消」，會寄信確認，可以整組退回'],
+    ['「訂單」工作表被插入欄位', '系統停住不寫入，按一下重建'],
+    ['Google 表單的回應被刪', '訂單不受影響，表單備份沿用上一份'],
+    ['留言和圖片被清掉', '只補回少掉的'],
+    ['自動備份悄悄停了', '例如雲端硬碟滿了，後台會亮紅色'],
+    ['Google 帳號不能用', '用電腦裡的 Excel，在新帳號重建'],
+  ];
+  async function demoDo(action, payload, msg) {
+    let res;
+    try { res = await GB.api(action, payload); } catch (e) { toast(e.message, true); return; }
+    BK.cmp = null; BK.list = null;
+    await loadAll();
+    if (!res.mail) toast(msg); // 有信的話直接給他看信
+    else {
+      await GB.tell(h('div', { class: 'bk-mail' },
+        h('div', { class: 'fine' }, res.mail[0] + '，系統管理者會收到這封信：'),
+        h('b', null, '【一滴成島】' + res.mail[1]),
+        res.mail.slice(2).map((x) => h('p', null, x))));
+    }
+  }
+  function demoBox() {
+    return h('div', { class: 'card soft-b' },
+      h('h2', null, '試用：假裝出事'),
+      h('p', null, '選一種狀況，看系統會怎麼提醒、怎麼救回來。全部是假資料。'),
+      DEMO_BREAK.map(([t, d], i) => h('button', { class: 'bk-try', onclick: async () => {
+        if (i === 9) { await GB.tell('網頁上看不到這種狀況，因為整個 Google 帳號都進不去。\n\n這時候系統也寄不出信。但每週都會有一封「一切正常」，哪週沒收到就是警訊。\n\n救法：用另一個 Google 帳號，把下載到電腦的 Excel 上傳到雲端硬碟，照 README「換新帳號重建」做。\n\n所以要先按上面的「⬇ 下載 Excel」，每週一次。'); return; }
+        S.view = 'pay'; // 從平常的首頁開始看，才知道會怎麼被提醒
+        await demoDo('mockBreak', { n: i + 1 }, '已經假裝：' + t);
+        if (i === 4) openBackup(BK.health.last.slot);
+      } }, h('b', null, i + 1), h('span', { class: 'grow' }, t, h('span', { class: 'fine' }, d)), '›')),
+      h('button', { class: 'btn full', style: 'margin-top:12px', onclick: () => demoDo('mockReset', {}, '恢復原狀了') }, '↺ 恢復原狀'));
   }
 
   // ============ 更新訂單（同步表單）============
