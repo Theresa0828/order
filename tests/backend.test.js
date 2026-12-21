@@ -1813,6 +1813,68 @@ test('遮蔽規則', () => {
   assert.strictEqual(gas.maskPhone_('0912345678'), '0912-***-678');
 });
 
+// ---------- 2026-12-21 審核補測：批次、匯單 ----------
+test('審核：出貨幫手按「這批已寄出」拿不到 Email、完整電話、金額；重新匯出清舊編號；好賣+已取消的不寫入', () => {
+  const S0 = E.map.stores[0];
+  const hp = 'review.helper@gmail.com';
+  E.master.getSheetByName('管理員').appendRow([hp, '幫手', '是', '出貨幫手']);
+  E.cache.clear();
+  const upd = (id, fields) => { const r = call(owner, 'update', { changes: [{ orderId: id, version: byId(id)[F.version], fields }] }); assert.ok(r.ok && r.results[0].ok, JSON.stringify(r)); };
+  const ids = ['A-0061', 'A-0062', 'A-0063'];
+  ids.forEach((id) => { upd(id, { payStatus: '下單成功', storeCode: S0[0], storeName: S0[1], shipStatus: '未匯入' }); upd(id, { storeCheck: '人工' }); });
+  phoneSeen(ids);
+  const bt = call(owner, 'makeBatch', { product: 'A', orderIds: ids });
+  assert.ok(bt.ok, JSON.stringify(bt));
+  const b = byId(ids[0])[F.batch];
+  const item = (id, no, ship, o) => Object.assign({ orderId: id, haomaiNo: no, shipNo: ship, storeCode: S0[0], storeName: S0[1] }, o);
+  assert.strictEqual(call(owner, 'exportHaomai', { orderIds: ids }).rows.length, 3);
+  assert.ok(call(owner, 'importHaomai', { items: ids.map((id, i) => item(id, 'RV00' + i, '7000000' + i)) }).ok);
+
+  const r = call(hp, 'shipBatch', { batch: b, orderIds: [ids[0]] });
+  assert.ok(r.ok && r.count === 1);
+  assert.strictEqual(r.rows, undefined, '出貨幫手不能拿到整列');
+  const txt = JSON.stringify(r);
+  [F.email, F.phone].forEach((k) => assert.ok(!txt.includes(String(byId(ids[0])[k]))));
+  const back = call(hp, 'shipBatch', { batch: b, orderIds: [ids[0]], undo: true });
+  assert.ok(back.ok && back.rows === undefined);
+  assert.strictEqual(call(owner, 'shipBatch', { batch: b, orderIds: [ids[0]] }).rows.length, 1, '團主還是拿得到，畫面才會更新');
+
+  // 重新匯出：舊編號、舊標籤清掉，沒有新編號不能貼單
+  assert.ok(call(owner, 'labelPrint', { batch: b, on: true }).ok);
+  assert.ok(call(hp, 'shipMark', { orderId: ids[1], what: 'labeled', on: true }).ok);
+  upd(ids[1], { shipStatus: '未匯入' });
+  assert.strictEqual(call(owner, 'exportHaomai', { orderIds: [ids[1]] }).rows.length, 1);
+  ['haomaiNo', 'shipNo', 'hmStore', 'labeledAt'].forEach((k) => assert.strictEqual(String(byId(ids[1])[F[k]]), '', k));
+  assert.strictEqual(call(hp, 'shipMark', { orderId: ids[1], what: 'labeled', on: true }).error, 'STATE');
+  assert.ok(JSON.stringify(call(owner, 'log', { orderId: ids[1] })).includes('70000001'), '舊編號在紀錄裡找得到');
+
+  // 檔案裡新的在前、已取消的在後：要留新的
+  const im = call(owner, 'importHaomai', { items: [item(ids[1], 'NEW01', '90000001'), item(ids[1], 'RV001', '70000001', { cancelled: true })] });
+  assert.deepStrictEqual(im.cancelled, [], '有新的那筆，不用提醒');
+  assert.strictEqual(byId(ids[1])[F.haomaiNo], 'NEW01');
+  assert.strictEqual(String(byId(ids[1])[F.shipNo]), '90000001');
+  const only = call(owner, 'importHaomai', { items: [item(ids[2], 'BAD01', '60000001', { cancelled: true })] });
+  assert.deepStrictEqual(only.cancelled, [ids[2]]);
+  assert.strictEqual(byId(ids[2])[F.haomaiNo], 'RV002', '已取消的編號不寫進訂單');
+});
+
+test('審核：好賣+退件加上原因時，原本的長備註一個字都不能少', () => {
+  const S0 = E.map.stores[0];
+  const id = 'A-0064';
+  const upd = (fields) => { const r = call(owner, 'update', { changes: [{ orderId: id, version: byId(id)[F.version], fields }] }); assert.ok(r.ok && r.results[0].ok, JSON.stringify(r)); };
+  upd({ payStatus: '下單成功', storeCode: S0[0], storeName: S0[1], shipStatus: '未匯入' });
+  upd({ storeCheck: '人工' });
+  const long = '備'.repeat(495) + '尾巴不能丟';
+  upd({ noteInternal: long });
+  phoneSeen([id]);
+  assert.ok(call(owner, 'makeBatch', { product: 'A', orderIds: [id] }).ok);
+  assert.strictEqual(call(owner, 'exportHaomai', { orderIds: [id] }).rows.length, 1);
+  assert.ok(call(owner, 'rejectHaomai', { orderId: id, batch: byId(id)[F.batch], reason: '電話錯誤' }).ok);
+  assert.strictEqual(byId(id)[F.noteInternal], '【好賣+退件：電話錯誤】' + long);
+  upd({ noteInternal: long }); // 按「改好了」
+  assert.strictEqual(byId(id)[F.noteInternal], long);
+});
+
 // ---------- 結果 ----------
 let fail = 0;
 results.forEach(([mark, name, err]) => {

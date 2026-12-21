@@ -1582,9 +1582,28 @@
   const bySeq = (a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0);
   function sentFiles(batch) {
     const m = new Map();
-    S.rows.filter((o) => o.batch === batch && !closed(o) && o.shipStatus === '已匯入好賣+' && !o.haomaiNo && !o.shipNo)
-      .forEach((o) => { const k = String(o.exportedAt); if (!m.has(k)) m.set(k, []); m.get(k).push(o); });
-    return Array.from(m, ([at, rows]) => ({ at, rows: rows.sort(bySeq) })).sort((a, b) => b.at.localeCompare(a.at));
+    S.rows.filter((o) => o.batch === batch && o.shipStatus === '已匯入好賣+' && !o.haomaiNo && !o.shipNo).forEach((o) => {
+      const k = String(o.exportedAt);
+      if (!m.has(k)) m.set(k, { at: k, rows: [], gone: [] });
+      m.get(k)[closed(o) ? 'gone' : 'rows'].push(o);
+    });
+    return Array.from(m.values()).filter((f) => f.rows.length).map((f) => {
+      f.rows.sort(bySeq);
+      const had = lastFile(batch, f.at);
+      f.stale = had ? had !== idList(f.rows) : f.gone.length > 0; // 下載之後名單變過：舊檔的第幾行對不到人
+      return f;
+    }).sort((a, b) => b.at.localeCompare(a.at));
+  }
+  // 記住這台裝置最後下載的匯單檔裡有誰（只存訂單編號）
+  const FILE_KEY = 'gb_hmfile';
+  const idList = (rows) => rows.map((o) => o.orderId).join(',');
+  function fileMemo() { try { return JSON.parse(localStorage.getItem(FILE_KEY)) || {}; } catch (e) { return {}; } }
+  const lastFile = (batch, at) => fileMemo()[batch + '|' + at];
+  function rememberFile(batch, rows) {
+    if (!batch || !rows.length) return;
+    const k = batch + '|' + rows[0].exportedAt;
+    const all = Object.entries(fileMemo()).filter((x) => x[0] !== k).slice(-29).concat([[k, idList(rows)]]);
+    try { localStorage.setItem(FILE_KEY, JSON.stringify(Object.fromEntries(all))); } catch (e) { /* 存不了就當作沒下載過 */ }
   }
   /** 好賣+的紅字（或只打數字）→ 第幾行。例：「檔案內容有問題，第 20 行後無法處理! 常溫訂單價格錯誤，應於 $60 與 $20,000 之間」 */
   function hmLine(text) {
@@ -1612,6 +1631,11 @@
       btn.disabled = true;
       clear(out);
       if (!input.value.trim()) return;
+      if (file.stale) {
+        out.append(h('div', { class: 'edit-warn' }, '⚠ 下載檔案之後，這批的名單變過' + (file.gone.length ? '（' + file.gone.map((o) => seqLabel(o) + ' ' + (o.name || '')).join('、') + ' 取消了）' : '') + '，舊檔案的第幾行已經對不到人。先下載新檔案、重新上傳，還有紅字再回來。'),
+          h('button', { class: 'btn st st-hm full', type: 'button', onclick: (e) => { const rows = file.rows; redownload(rows, batch, e.currentTarget); close(); } }, '下載新檔案（' + file.rows.length + ' 筆）'));
+        return;
+      }
       const last = HM_FIRST + file.rows.length - 1;
       if (!line) { out.append(h('p', { class: 'fine' }, '找不到第幾行，請把紅字整句貼上，或只打數字')); return; }
       if (/價格|金額|運費/.test(why)) {
@@ -1771,6 +1795,7 @@
     const item = String((settings && settings.hmItem) || 21);
     const ship = String((settings && settings.hmShip) === 0 ? 0 : ((settings && settings.hmShip) || 39));
     const files = [];
+    rememberFile(batch, rows);
     for (let k = 0; k * 500 < rows.length; k++) {
       const part = rows.slice(k * 500, k * 500 + 500);
       const aoa = HM_HELP.map((t) => [t]).concat([HM_HEAD],
@@ -2114,7 +2139,10 @@
       }
       if (o.shipStatus === '缺貨') {
         flags.push(h('span', { class: 'pill red' }, '缺貨'));
-        actions.push(['✓ 到貨了', 'go', () => act(o, { shipStatus: '已匯入好賣+' }, (o.name || o.orderId) + ' 回到出貨')]);
+        // 還在批次裡、也匯出過的才回到「出貨」；其他的回到 ③ 分批，不然哪一步都找不到他
+        const back = !!o.batch && !!(o.exportedAt || o.haomaiNo);
+        actions.push(['✓ 到貨了', 'go', () => act(o, { shipStatus: back ? '已匯入好賣+' : '未匯入' }, (o.name || o.orderId) + (back ? ' 回到出貨'
+          : o.batch ? ' 回到第 ' + o.batch + ' 批，還沒匯出' : ' 可以再分批了' + (o.haomaiNo ? '。原本那筆好賣+訂單 ' + o.haomaiNo + ' 要先取消' : '')))]);
       }
       if (mismatch(o)) {
         flags.push(h('span', { class: 'pill red' }, '門市對不上'));
