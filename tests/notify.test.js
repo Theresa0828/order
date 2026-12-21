@@ -161,6 +161,63 @@ test('信寄不出去：同步和備份照常，後台看得到；備份失敗�
   W.E.env.SpreadsheetApp.create = create;
 });
 
+test('同一個人隔天又按錯一批：要再寄；沒寄成功的下次補寄', () => {
+  const W = world(); W.tick(); W.got();
+  W.set(ids('C', 2, 12), { payStatus: '已取消' }); W.tick();
+  assert.strictEqual(W.got().length, 1);
+  later(24 * HOUR);
+  W.E.mails.down = true;
+  W.set(ids('C', 20, 12), { payStatus: '已取消' }); W.tick();
+  W.E.mails.down = false; W.tick();
+  assert.deepStrictEqual(W.got(), ['有人一次改了 12 筆訂單，請確認']);
+  W.tick(8);
+  assert.deepStrictEqual(W.got(), []);
+});
+
+test('備份失敗後排程又不見：要寄「停了」；每天失敗、或失敗後手動備份過，不會誤報停了', () => {
+  const full = (W, fn) => { const c = W.E.env.SpreadsheetApp.create; W.E.env.SpreadsheetApp.create = () => { throw new Error('滿了'); }; fn(); W.E.env.SpreadsheetApp.create = c; };
+  const W = world(); W.tick(); W.got();
+  full(W, () => W.gas.autoBackup()); W.got();
+  later(37 * HOUR); W.tick(2);
+  assert.deepStrictEqual(W.got(), ['自動備份停了']);
+  const V = world(); V.tick(); V.got();
+  full(V, () => { for (let d = 0; d < 3; d++) { later(23 * HOUR); V.gas.autoBackup(); V.tick(); } });
+  assert.deepStrictEqual(V.got(), ['今天的自動備份沒有成功']);
+  assert.ok(V.call(V.owner, 'backupNow').ok);
+  later(20 * HOUR); V.tick();
+  assert.deepStrictEqual(V.got(), []);
+});
+
+test('資料少了：信沒寄成功會補寄；沒處理 3 天後再提醒；處理好就停', () => {
+  const W = world(); W.tick(); W.got();
+  W.sheet('訂單').data.splice(5, 1);
+  W.E.mails.down = true;
+  later(23 * HOUR); W.E.cache.clear(); W.gas.autoBackup();
+  W.E.mails.down = false; W.tick(3);
+  assert.deepStrictEqual(W.got(), ['備份發現資料少了']);
+  later(73 * HOUR); W.gas.autoBackup(); W.got(); W.tick();
+  const again = W.E.props.get('NT_STATE');
+  assert.match(again, /"lost"/);
+  later(73 * HOUR); W.gas.autoBackup(); W.tick();
+  assert.ok(W.got().includes('備份發現資料少了'));
+  assert.ok(W.call(W.owner, 'backupAck').ok); W.tick();
+  later(73 * HOUR); W.gas.autoBackup(); W.tick();
+  assert.ok(!W.got().includes('備份發現資料少了'));
+});
+
+test('怪輸入：空白、超長、特殊字、內建屬性名稱都只會回「找不到」或「請先選」，不會當掉', () => {
+  const W = world(); W.got();
+  const c = (a, p) => W.call(W.owner, a, p);
+  const slot = c('backupList').slots[0].slot;
+  const big = 'x'.repeat(50000);
+  ['', null, {}, [], '__proto__', 'constructor', '<img src=x onerror=1>', big].forEach((s) => {
+    ['backupCompare', 'backupRead', 'backupRestore'].forEach((a) => assert.strictEqual(c(a, { slot: s, what: 'orders' }).error, 'NOT_FOUND'));
+  });
+  [null, [], 'a', {}].forEach((items) => assert.strictEqual(c('backupRestore', { slot, what: 'orders', items }).error, 'BAD_REQUEST'));
+  [null, '', {}, '<b>'].forEach((what) => assert.strictEqual(c('backupRestore', { slot, what }).error, 'BAD_REQUEST'));
+  assert.strictEqual(c('backupRestore', { slot, what: 'orders', items: [null, {}, { id: '=1+1', v: big }] }).count, 0);
+});
+
 test('測試信：只有團主和系統管理者能按、5 分鐘一次；沒有系統管理者會說明；換人馬上生效', () => {
   const W = world(); W.got();
   assert.strictEqual(W.call(HELPER, 'testMail').error, 'FORBIDDEN');

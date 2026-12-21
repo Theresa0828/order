@@ -3446,6 +3446,7 @@ function ntProblem_(key, need, subject, lines) {
   var st = ntState_();
   var x = st[key] || { n: 0, at: 0 };
   x.n = Math.min(x.n + 1, need);
+  x.last = Date.now(); // 最後一次發生的時間
   if (x.n >= need && Date.now() - x.at > NT_AGAIN_MS && ntSend_(subject, lines)) x.at = Date.now();
   st[key] = x;
   ntSave_(st);
@@ -3479,8 +3480,12 @@ function watch_() {
       return;
     }
     var h = backupHealth_();
+    var fail = ntState_().bkfail;
     if (!h.auto || !h.late) ntClear_('late'); // 還沒開啟自動備份的不寄
-    else if (!has_(ntState_(), 'bkfail')) ntProblem_('late', 1, '自動備份停了', ['上次自動備份是 ' + h.auto + '，已經超過 36 小時。', '', '怎麼處理：到 Apps Script 執行 installAutoBackup，會重新開啟並馬上備份一次。']);
+    else if (!fail || Date.now() - fail.last > BK_LATE_MS) ntProblem_( // 這兩天失敗過＝排程還在，另外寄過了
+      'late', 1, '自動備份停了', ['上次自動備份是 ' + h.auto + '，已經超過 36 小時。', '', '怎麼處理：到 Apps Script 執行 installAutoBackup，會重新開啟並馬上備份一次。']);
+    if (h.alert) ntLostMail_(h.alert); // 上次沒寄成功就補寄；一直沒處理，3 天後再提醒
+    else ntClear_('lost');
     ntBulk_();
   } catch (e) { console.error('檢查時發生錯誤：' + e); }
 }
@@ -3491,7 +3496,7 @@ function ntBulk_() {
   var sh = sheet_(SHEETS.LOG);
   var last = sh.getLastRow();
   if (last < 2 || props.getProperty('NT_LOG') === String(last)) return; // 沒有新的紀錄
-  props.setProperty('NT_LOG', String(last));
+  var told = true;
   var from = Math.max(2, last - 2999);
   var since = fmtTime_(new Date(Date.now() - 3600 * 1000));
   var who = {};
@@ -3506,14 +3511,18 @@ function ntBulk_() {
   Object.keys(who).forEach(function (u) {
     var ids = Object.keys(who[u]);
     var key = 'bulk|' + u;
-    if (ids.length < NT_BULK) { var x = ntState_()[key]; if (x && Date.now() - x.at > 3600 * 1000) ntClear_(key); return; }
+    var x = ntState_()[key];
+    if (x && Date.now() - x.at > 3600 * 1000) ntClear_(key); // 上一批寄過超過 1 小時：現在這些是新的一批
+    if (ids.length < NT_BULK) return;
     var kinds = {};
     ids.forEach(function (id) { kinds[who[u][id]] = (kinds[who[u][id]] || 0) + 1; });
     var a = readAdmins_().filter(function (x) { return x.email === u.toLowerCase(); })[0];
-    ntProblem_(key, 1, '有人一次改了 ' + ids.length + ' 筆訂單，請確認', [
+    var sent = ntProblem_(key, 1, '有人一次改了 ' + ids.length + ' 筆訂單，請確認', [
       (a ? ROLE_TEXT[a.role] + (a.name ? ' ' + a.name : '') : u) + ' 在 1 小時內改了 ' + ids.length + ' 筆：' + Object.keys(kinds).map(function (k) { return '改成「' + k + '」' + kinds[k] + ' 筆'; }).join('、') + '。', '',
       '是正常處理的話，不用理會。', '按錯的話：後台「備份」→「全部備份」→「和現在比」→「備份之後改過的」，可以整組退回。']);
+    if (!sent) told = false;
   });
+  if (told) props.setProperty('NT_LOG', String(last)); // 信沒寄出去：下次再看一次
 }
 
 /** 自動同步跑完：哪幾團的表單讀不到，或因為列被刪、被排序而暫停 */
@@ -3525,9 +3534,13 @@ function ntForms_(report) {
     '已經匯入的訂單不受影響，但新訂單暫時進不來。', '', '怎麼處理：打開後台的「要處理」看原因。通常到那份回應試算表按「檔案 → 版本記錄」還原就好。']);
 }
 
-/** 備份比對發現少了東西 */
+/** 備份比對發現少了東西：每次新發現都馬上寄 */
 function ntLost_(t, w) {
-  ntSend_('備份發現資料少了', [t.slice(0, 16) + ' 的備份和上一份比：' + bkWarnText_(w) + '。', '出事前那份備份已經留住，不會被蓋掉。', '',
+  ntClear_('lost');
+  ntLostMail_({ t: t, w: w });
+}
+function ntLostMail_(al) {
+  ntProblem_('lost', 1, '備份發現資料少了', [al.t.slice(0, 16) + ' 的備份和上一份比：' + bkWarnText_(al.w) + '。', '出事前那份備份已經留住，不會被蓋掉。', '',
     '怎麼處理：打開後台「備份」，按「看是哪些，補回來」。', '是你自己清掉的話，按「這是正常的，不用提醒」。']);
 }
 

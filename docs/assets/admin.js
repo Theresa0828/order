@@ -2252,7 +2252,7 @@
     const bad = backupTrouble(b);
     const kept = BK.list.find((x) => x.slot === b.keep) || BK.list[0];
     const lostRows = b.alert && ['b', 'o', 'm', 'l', 'i'].some((k) => b.alert.w[k]); // 後台補得回來的
-    const nowBtn = h('button', { class: 'btn big full' + (b.alert ? '' : ' go'), onclick: (e) => slow(e.currentTarget, '備份中，約 1 分鐘…', async () => {
+    const nowBtn = h('button', { class: 'btn big full' + (bad ? ' go' : ''), onclick: (e) => slow(e.currentTarget, '備份中，約 1 分鐘…', async () => {
       const res = await bkCall('backupNow');
       if (!res) return;
       setBackups(res);
@@ -2271,7 +2271,7 @@
       body.appendChild(h('div', { class: 'card' },
         h('h2', null, '每週下載一份到電腦'),
         h('p', null, 'Google 帳號出問題時，只剩這份救得回來。', b.dl ? '上次下載：' + day(b.dl) + '。' : '還沒有下載過。', b.dlLate && b.dl ? h('b', null, '超過一週了。') : ''),
-        h('button', { class: 'btn full', onclick: (e) => downloadBackup(BK.list[0], e.currentTarget) }, '⬇ 下載 Excel')));
+        h('button', { class: 'btn full' + (!bad && b.dlLate ? ' go big' : ''), onclick: (e) => downloadBackup(BK.list[0], e.currentTarget) }, '⬇ 下載 Excel')));
       body.appendChild(h('details', { class: 'more', open: BK.open, ontoggle: (e) => { BK.open = e.currentTarget.open; } },
         h('summary', { class: 'btn' }, '全部備份（' + BK.list.length + ' 份）'),
         h('div', { class: 'card bk-list' }, BK.list.map((x) => h('div', { class: 'bk-row' },

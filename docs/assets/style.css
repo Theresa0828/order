@@ -966,10 +966,10 @@ body.cv-on .toast-wrap { bottom: auto; top: 76px; } /* 不要蓋住打字的地�
 .bk-main p, .bk-gone p { margin: 4px 0 12px; }
 .bk-gone ol, .bk-steps { padding-left: 22px; margin: 0 0 14px; }
 .bk-gone li, .bk-steps li { margin: 8px 0; }
-.bk-main .btn.ghost.full { margin-top: 10px; min-height: 44px; }
+.bk-main .btn.ghost.full { margin-top: 10px; min-height: 44px; color: var(--ink); }
 .bk-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px dashed var(--line); }
 .bk-row:first-child { border-top: 0; }
-.bk-row .btn { min-height: 40px; }
+.bk-row .btn { min-height: 44px; }
 .bk-item { padding: 8px 0; border-top: 1px dashed var(--line); overflow-wrap: anywhere; }
 .bk-item.pick { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
 .bk-item input { width: 22px; height: 22px; margin: 2px 0 0; flex: none; accent-color: var(--o); }

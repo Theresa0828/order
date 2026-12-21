@@ -13,7 +13,7 @@ window.APP_CONFIG = {
   // 隱私權政策頁（privacy.html）會顯示這些內容
   PRIVACY: {
     CONTACT: 'Threads @xiii__y', // 個資相關的聯絡方式
-    POLICY_DATE: '2026-12-15',    // 生效日期，例：2026-12-20
+    POLICY_DATE: '2026-12-21',    // 生效日期，例：2026-12-20
     RETENTION: '6 個月',  // 出貨完後多久刪除資料
   },
 };
