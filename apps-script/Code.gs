@@ -1384,7 +1384,7 @@ function publicOrder_(r) {
     shipNo: String(r[F.shipNo] || ''),
     packing: !!String(r[F.batch] || ''), // 排進出貨批次＝包貨理貨中（不給消費者看批次和序號）
     noteCustomer: r[F.noteCustomer],
-    haomaiNo: String(r[F.haomaiNo] || ''), // 消費者自己回報的好賣+訂單編號
+    haomaiNo: String(r[F.haomaiNo] || ''), // 好賣+訂單編號（匯入好賣+訂單檔後才有）
     name: maskName_(r[F.name]),
     phone: maskPhone_(r[F.phone]),
     updatedAt: r[F.updatedAt],
