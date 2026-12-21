@@ -1518,6 +1518,13 @@ function apiExportHaomai_(user, orderIds) {
       bumpRow_(r, now, user);
       touched[i] = 1;
       logs.push([now, user, '匯出好賣+匯單檔', id, FIELD_LABEL.shipStatus, '未匯入', '已匯入好賣+']);
+      // 重新匯出＝好賣+會給新的編號：舊編號、舊標籤要清掉，不然會照舊編號貼單，行數也會對錯人
+      if (String(r[F.shipNo])) r[F.labeledAt] = '';
+      ['haomaiNo', 'shipNo', 'hmStore'].forEach(function (k) {
+        if (!String(r[F[k]])) return;
+        logs.push([now, user, '匯出好賣+匯單檔', id, FIELD_LABEL[k], String(r[F[k]]), '']);
+        r[F[k]] = '';
+      });
     });
     writeOrders_(t, touched);
     appendLog_(logs);
@@ -1565,7 +1572,7 @@ function apiRejectHaomai_(user, req) {
     var now = nowStr_();
     var was = r[F.batch] + '-' + pad2_(r[F.seq]);
     var packed = !!String(r[F.packedAt]);
-    var note = ('【好賣+退件：' + why + '】' + String(r[F.noteInternal] || '').replace(HM_BACK_RE, '')).slice(0, 500);
+    var note = '【好賣+退件：' + why + '】' + String(r[F.noteInternal] || '').replace(HM_BACK_RE, ''); // 不截短：原本的備註一個字都不能少
     var logs = [
       [now, user, '好賣+退件', id, FIELD_LABEL.batch, was, '', why],
       [now, user, '好賣+退件', id, FIELD_LABEL.shipStatus, '已匯入好賣+', '未匯入', why],
@@ -1629,9 +1636,15 @@ function apiImportHaomai_(user, items) {
     var touched = {};
     var logs = [];
     var out = { updated: 0, same: 0, shipped: 0, unknown: [], mismatch: [], cancelled: [] };
+    var alive = {}; // 同一筆在好賣+取消後重匯，檔案裡會同時有舊的（已取消）和新的
+    clean.forEach(function (x) { if (!x.cancelled && x.haomaiNo) alive[x.orderId] = 1; });
     clean.forEach(function (x) {
       var i = /^[A-Z]-\d{1,6}$/.test(x.orderId) ? t.byId[x.orderId] : undefined;
       if (i === undefined || !x.haomaiNo) { out.unknown.push(x.orderId || '（沒有編號）'); return; }
+      if (x.cancelled) { // 已取消的編號不能用，只提醒、不寫進訂單
+        if (!alive[x.orderId]) out.cancelled.push(x.orderId);
+        return;
+      }
       var r = t.rows[i];
       var hm = [x.storeCode, x.storeName].filter(String).join(' ');
       var next = {};
@@ -1641,7 +1654,6 @@ function apiImportHaomai_(user, items) {
       var s0 = String(r[F.shipStatus]);
       if (x.shipped && (s0 === '未匯入' || s0 === '已匯入好賣+')) next.shipStatus = '已出貨';
       else if (s0 === '未匯入' && r[F.payStatus] === '下單成功') next.shipStatus = '已匯入好賣+';
-      if (x.cancelled) out.cancelled.push(x.orderId);
       if (x.storeCode && (x.storeCode !== String(r[F.storeCode]) ||
           (x.storeName && r[F.storeName] && !/^(ok|manual)$/.test(storeCheckOf_(r).state) && storeKey_(x.storeName) !== storeKey_(r[F.storeName])))) {
         out.mismatch.push(x.orderId);
@@ -1903,7 +1915,9 @@ function apiShipBatch_(user, batch, orderIds, undo) {
     appendLog_(logs);
     if (logs.length) bumpDataVersion_();
     var rows = Object.keys(touched).map(function (i) { return t.rows[Number(i)]; });
-    return { ok: true, count: rows.length, items: rows.map(shipItem_), rows: rows, skipped: skipped };
+    var out = { ok: true, count: rows.length, items: rows.map(shipItem_), skipped: skipped };
+    if (isAdmin_(user)) out.rows = rows; // 整列有 Email、完整電話、金額：只給團主，出貨幫手只拿 items
+    return out;
   });
 }
 

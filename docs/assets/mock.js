@@ -542,7 +542,7 @@
         bump(r, email); rows.push(r);
       });
       save(db);
-      return { ok: true, count: rows.length, items: rows.map(shipItem), rows, skipped };
+      return Object.assign({ ok: true, count: rows.length, items: rows.map(shipItem), skipped }, isAdmin ? { rows } : {});
     }
     return null;
   }
@@ -936,6 +936,12 @@
         if (why) { skipped.push({ orderId: id, reason: why }); return; }
         db.log.push([now(), email, '匯出好賣+匯單檔', id, LABELS.shipStatus, '未匯入', '已匯入好賣+']);
         r[F.shipStatus] = '已匯入好賣+'; r[F.exportedAt] = now(); r[F.version]++; r[F.updatedAt] = now(); r[F.updatedBy] = email;
+        if (String(r[F.shipNo])) r[F.labeledAt] = '';
+        ['haomaiNo', 'shipNo', 'hmStore'].forEach((k) => {
+          if (!String(r[F[k]])) return;
+          db.log.push([now(), email, '匯出好賣+匯單檔', id, LABELS[k] || k, String(r[F[k]]), '']);
+          r[F[k]] = '';
+        });
         rows.push(r);
       });
       save(db);
@@ -946,6 +952,7 @@
       if (!items.length) return err('BAD_REQUEST', '檔案裡沒有訂單');
       const out = { ok: true, updated: 0, same: 0, shipped: 0, unknown: [], mismatch: [], cancelled: [], rows: [] };
       const ok = (v, re) => (re.test(v) ? v : '');
+      const alive = new Set(items.filter((x) => x.cancelled !== true && x.haomaiNo).map((x) => String(x.orderId || '').trim().toUpperCase()));
       items.forEach((x0) => {
         const x = {
           orderId: String(x0.orderId || '').trim().toUpperCase(),
@@ -956,6 +963,7 @@
         };
         const r = /^[A-Z]-\d{1,6}$/.test(x.orderId) ? db.rows.find((y) => y[F.orderId] === x.orderId) : null;
         if (!r || !x.haomaiNo) { out.unknown.push(x.orderId || '（沒有編號）'); return; }
+        if (x0.cancelled === true) { if (!alive.has(x.orderId)) out.cancelled.push(x.orderId); return; }
         const next = {};
         const hm = [x.storeCode, x.storeName].filter(String).join(' ');
         if (String(r[F.haomaiNo]) !== x.haomaiNo) next.haomaiNo = x.haomaiNo;
@@ -964,7 +972,6 @@
         const s0 = String(r[F.shipStatus]);
         if (x0.shipped === true && (s0 === '未匯入' || s0 === '已匯入好賣+')) next.shipStatus = '已出貨';
         else if (s0 === '未匯入' && r[F.payStatus] === '下單成功') next.shipStatus = '已匯入好賣+';
-        if (x0.cancelled === true) out.cancelled.push(x.orderId);
         if (x.storeCode && (x.storeCode !== String(r[F.storeCode]) || (x.storeName && r[F.storeName] && !/^(ok|manual)$/.test(storeState(r).state) && storeKey(x.storeName) !== storeKey(r[F.storeName])))) out.mismatch.push(x.orderId);
         const keys = Object.keys(next);
         if (!keys.length) { out.same++; return; }
