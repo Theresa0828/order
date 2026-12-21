@@ -1532,6 +1532,27 @@ test('到店日：今天寄、後天到；國定假日不配送往後延，週�
   assert.deepStrictEqual([q.askBy, q.batchOn], ['2026-12-20', '2026-12-20'], '來不及就從今天算');
 });
 
+test('沒有人核對手機，也能選寄出日；大家都會被問，但手機核對好才能分批', () => {
+  const pool = ordersOf('D').filter((r) => r[F.shipStatus] === '未匯入' && !r[F.batch] && /^09\d{8}$/.test(r[F.phone])).slice(-2).map((r) => r[F.orderId]);
+  const [a, b] = pool;
+  const t = gas.readOrders_();
+  const before = pool.map((id) => t.rows[t.byId[id]].slice());
+  const put = (rows) => { const x = gas.readOrders_(); const w = {}; pool.forEach((id, n) => { x.rows[x.byId[id]] = rows[n](x.rows[x.byId[id]]); w[x.byId[id]] = 1; }); gas.writeOrders_(x, w); gas.bumpDataVersion_(); };
+  const set = (n, more) => (r) => Object.assign(r, { [F.payStatus]: '下單成功', [F.name]: '王測試', [F.storeCode]: '022130', [F.storeName]: '六張黎店', [F.storeCheck]: '✓人工｜022130｜六張黎店', [F.email]: 'no.tel' + n + '@gmail.com', [F.phoneCheck]: '', [F.shipAsk]: '' }, more);
+  put([set(0), set(1, { [F.payStatus]: '待對帳', [F.storeCode]: '', [F.storeName]: '' })]);
+  assert.ok(setPlan('D', 5).ok);
+  const see = (n, id) => call('no.tel' + n + '@gmail.com', 'myOrders').orders.find((o) => o.orderId === id);
+  assert.deepStrictEqual([see(0, a).phoneOk, see(0, a).ship.open, see(0, a).ship.ans], [false, true, ''], '手機還沒核對也會被問');
+  assert.strictEqual(see(1, b).ship, null, '還沒對帳成功的不會被問');
+  const s = see(0, a).ship;
+  assert.ok(call('no.tel0@gmail.com', 'shipAnswer', { ship: s.date, arrive: s.arrive, ok: true }).ok);
+  assert.match(call(owner, 'makeBatch', { product: 'D', orderIds: [a] }).message, /手機/, '說可以了，手機沒核對還是不能排');
+  assert.ok(call('no.tel0@gmail.com', 'checkPhone', { orderId: a, phone: byId(a)[F.phone] }).ok);
+  assert.strictEqual(call(owner, 'makeBatch', { product: 'D', orderIds: [a] }).rows.length, 1);
+  assert.ok(call(owner, 'setShipPlan', { product: 'D', clear: true }).ok);
+  put(before.map((x) => () => x));
+});
+
 test('出貨時間：選寄出日 → 本人確認才能分批；說不方便的等下一次；日期改了要重新確認', () => {
   const pool = ordersOf('D').filter((r) => r[F.shipStatus] === '未匯入' && !r[F.batch] && String(r[F.name]).trim() && /^09\d{8}$/.test(r[F.phone])).slice(0, 4).map((r) => r[F.orderId]);
   const [a, b, c, d] = pool;

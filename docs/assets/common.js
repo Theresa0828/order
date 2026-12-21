@@ -188,6 +188,13 @@
       m.askBy = p.askBy;
       return m;
     },
+    /** ③ 分批：這筆算哪一種。ans＝回答（yes／no／wait 沒回／none 沒選日期），held＝手機、門市等資料還沒好 */
+    kind: (ans, held) => (ans === 'no' ? 'no' : ans !== 'yes' ? 'wait' : held ? 'fix' : 'yes'), // fix＝說可以，但資料還沒好
+    /** ③ 分批：這一團在第幾步。0 選寄出日、1 等大家確認、2 可以分批。n＝整團（還沒分批的）每一種各幾筆 */
+    step(n, p, today, early) {
+      if (!p || p.ship < today || !(n.yes + n.wait + n.fix)) return 0;
+      return n.yes && (early || today >= p.batchOn || !n.wait) ? 2 : 1;
+    },
   };
 
   // ---------- 出貨各步驟的圖示（同一套線條、同粗細）----------

@@ -699,6 +699,7 @@ button.chip .n { margin-left: 6px; font-size: 12px; opacity: .8; }
 @keyframes bp-pop { 0% { transform: scale(.4); } 70% { transform: scale(1.2); } 100% { transform: none; } }
 .bp-bar { height: 12px; margin: 10px 0 8px; border: 2px solid var(--ink); border-radius: 99px; overflow: hidden; background: #fff; }
 .bp-bar i { display: block; height: 100%; background: var(--o); }
+.bp-n { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 15px; }
 .bp-day { display: flex; align-items: center; gap: 10px; margin-top: 16px; padding-top: 12px; border-top: 2px dashed var(--line); font-size: 15px; letter-spacing: -.3px; }
 .bp .btn, .bp .chip, .b-day .btn, .store-now .btn { min-height: 44px; } /* 手指按得到 */
 .bp-d > summary { display: flex; align-items: center; min-height: 44px; font-weight: 800; cursor: pointer; text-decoration: underline; text-underline-offset: 4px; list-style: none; }

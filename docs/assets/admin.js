@@ -19,7 +19,7 @@
     msgTab: '', thread: '', // 💬 訊息：目前的分頁、打開的對話（訂單編號）
     info: {}, // 每一批的期限：拿到寄件編號、標籤印好的時間，解散過的批次
     plans: null, early: {}, // 每一團選的寄出日；early＝不等還沒回的，先分批
-    bopen: undefined, bstep: {}, blist: '', bmore: '', // ③ 分批：展開哪一團（''＝都收起來）、上次看到它在第幾步、打開「看名單」「其他」的是哪一團
+    bopen: undefined, bstep: {}, blist: '', bmore: '', bshow: 100, // ③ 分批：展開哪一團（''＝都收起來）、上次看到它在第幾步、打開「看名單」「其他」的是哪一團
     bpick: {}, // 建批次：每一團選的分法（'max'＝條數最多的先，或某一堆）
   };
   const EDIT_KEYS = ['payStatus', 'shipStatus', 'noteCustomer', 'noteInternal', 'email', 'changed', 'haomaiNo', 'storeCode', 'storeName', 'shipNo'];
@@ -100,6 +100,8 @@
     shipped: (o) => o.shipStatus === '已出貨',
     todo: (o) => !closed(o) && (o.payStatus === '金額有誤' || o.changed === '是' || o.sourceMissing === '是' || o.shipStatus === '缺貨' || mismatch(o) || !!hmBack(o) || (storeBad(o) && inShip(o)) || (!!phoneBad(o) && !!o.batch && o.shipStatus === '未匯入')),
   };
+  // 還沒分批的整團（下單成功、還沒寄）：不管手機、門市好了沒，都可以先選寄出日、問能不能取貨（和後端 shipOpen_ 一樣）
+  const toShip = (o) => ok(o) && o.shipStatus === '未匯入' && !o.batch;
   function stageText(o) {
     if (closed(o)) return [o.payStatus, 'gray'];
     if (o.payStatus === '金額有誤') return ['金額有誤', 'red'];
@@ -917,16 +919,18 @@
   }
   /**
    * ③ 分批：一團一張卡，每張卡固定三步「選寄出日 → 大家確認 → 分批」，只給這一步的按鈕。
-   * 要你動手的排前面，只是在等回覆的排後面；一次只展開一張（206 手風琴）
+   * 整團都算進來：手機、門市還沒好的也可以先選日期、一起問，只是不會排進批次。
+   * 要你動手的排前面，再來是等回覆的，還沒選日期的（商品還沒到）放最後；一次只展開一張（206 手風琴）
    */
   function viewBatch() {
-    const rows = mine().filter((o) => !closed(o) && STAGE.batch(o)).sort(byTime);
+    const rows = mine().filter(S.plans ? toShip : STAGE.batch).sort(byTime);
     const all = new Map();
     rows.slice().sort((a, b) => String(a.product).localeCompare(String(b.product))).forEach((o) => { if (!all.has(o.product)) all.set(o.product, []); all.get(o.product).push(o); });
     const jobs = Array.from(all, ([code, os]) => batchJob(code, os));
-    const now = jobs.filter((j) => j.step !== 1).sort((a, b) => a.step - b.step); // 照步驟排：要選日期的先（選了大家才能開始回覆），再來是可以分批的
-    const wait = jobs.filter((j) => j.step === 1).sort((a, b) => a.p.batchOn.localeCompare(b.p.batchOn));
-    const first = (now[0] || wait[0] || {}).code;
+    const pick = jobs.filter((j) => !j.step && !j.p); // 從來沒選過日期：商品到了才要選
+    const wait = jobs.filter((j) => j.step === 1 && !j.stuck).sort((a, b) => a.p.batchOn.localeCompare(b.p.batchOn));
+    const now = jobs.filter((j) => !pick.includes(j) && !wait.includes(j)).sort((a, b) => a.step - b.step); // 照步驟排：要重選日期的先（選了大家才能開始回覆），再來是可以分批的
+    const first = (now[0] || wait[0] || pick[0] || {}).code;
     const open = S.bopen === '' || all.has(S.bopen) ? S.bopen : first;
     const part = (title, js) => {
       if (!js.length) return;
@@ -935,18 +939,19 @@
     };
     part(now.length > 1 ? '現在要做・' + now.length + ' 團' : '現在要做', now);
     part(now.length ? '等大家回覆・先不用做' : '現在不用做，等大家回覆', wait);
+    part('還沒選寄出日・商品到了再選', pick);
     if (!jobs.length) body.appendChild(h('p', { class: 'card' }, '沒有等分批的訂單'));
 
-    // 先不排的：一筆錯，好賣+會整個檔案退回，所以有問題的不會排進來
+    // 不能排的：一筆錯，好賣+會整個檔案退回，所以有問題的不會排進批次
     const why = new Map();
-    mine().filter((o) => ok(o) && o.shipStatus === '未匯入' && !o.batch && held(o)).forEach((o) => {
+    mine().filter((o) => toShip(o) && held(o)).forEach((o) => {
       const k = held(o).replace(/^電話.*/, '電話不對');
       why.set(k, (why.get(k) || 0) + 1);
     });
     if (why.size) {
       body.appendChild(h('details', { class: 'more bp-why' },
-        h('summary', null, '資料還沒好的 ' + Array.from(why.values()).reduce((a, b) => a + b, 0) + ' 筆，先不排'),
-        h('p', null, Array.from(why, ([k, n]) => k + ' ' + n + ' 筆').join('、') + '。處理好會自動出現在上面。'),
+        h('summary', null, '資料還沒好的 ' + Array.from(why.values()).reduce((a, b) => a + b, 0) + ' 筆，不能分批'),
+        h('p', null, Array.from(why, ([k, n]) => k + ' ' + n + ' 筆').join('、') + '。寄出日可以先選，他們會一起被問；資料弄好才排得進去。'),
         h('div', { class: 'acts' },
           Array.from(why.keys()).some((k) => k !== '好賣+退件') ? h('button', { class: 'btn sm', type: 'button', onclick: () => go('store') }, '到 ② 門市處理 ›') : null,
           why.has('好賣+退件') ? h('button', { class: 'btn sm', type: 'button', onclick: () => go('todo') }, '到「要處理」›') : null)));
@@ -964,18 +969,22 @@
   const calBtn = (label, title, d) => h('a', { class: 'btn sm', href: calUrl(title, d), target: '_blank', rel: 'noopener noreferrer' }, label);
 
   const BSTEPS = ['選寄出日', '大家確認', '分批'];
-  /** 這一團現在在第幾步：0 選寄出日、1 等大家確認、2 可以分批（後端還是舊版：沒有前兩步） */
+  /** 這一團現在在第幾步：0 選寄出日、1 等大家確認、2 可以分批（後端還是舊版：沒有前兩步）。規則在 GB.ship.kind、GB.ship.step */
   function batchJob(code, os) {
     const T = GB.ship.today();
     const p = S.plans ? S.plans[code] : null;
-    const by = { yes: [], wait: [], no: [], none: [] };
-    os.forEach((o) => by[timeState(o)].push(o));
-    const j = { code, os, p, by, T, step: 1 };
-    if (!S.plans) j.step = 2;
-    else if (!p || p.ship < T || by.no.length === os.length) j.step = 0;
-    else if (by.yes.length && (S.early[code] || T >= p.batchOn || !by.wait.length)) j.step = 2;
+    const by = { yes: [], wait: [], no: [], fix: [] };
+    os.forEach((o) => by[GB.ship.kind(timeState(o), !!held(o))].push(o));
+    const n = { yes: by.yes.length, wait: by.wait.length, no: by.no.length, fix: by.fix.length };
+    const j = { code, os, p, by, T, step: S.plans ? GB.ship.step(n, p, T, S.early[code]) : 2 };
+    j.made = p ? madeFor(code, p) : []; // 已經排過批次：剩下的是沒趕上的
+    j.stuck = j.step === 1 && !j.made.length && (T >= p.batchOn || !n.wait); // 該分批了卻一筆都不能排：要團主處理
     return j;
   }
+  /** 這一團、這個寄出日已經排好的批次 */
+  const madeFor = (code, p) => Array.from(new Set(S.rows.filter((o) => o.product === code && o.batch && !closed(o) && GB.ship.mark(o).ship === p.ship).map((o) => o.batch))).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+  /** 整團各幾筆：可以分批 1・還沒回覆 45・不方便 4 */
+  const batchTally = (by) => h('p', { class: 'bp-n' }, [['可以分批', by.yes], ['還沒回覆', by.wait], ['不方便', by.no], ['資料還沒好', by.fix]].filter(([, os], i) => i < 2 || os.length).map(([t, os]) => h('span', null, t + ' ', h('b', null, os.length))));
 
   /** 三步進度（309 步驟進度條）：剛往前一步時，線會延伸過去、上一步打勾 */
   function batchTrack(j) {
@@ -995,7 +1004,8 @@
     const { code, os, p, by, step } = j;
     const n = os.length;
     const brief = step === 2 ? (by.yes.length === n ? '都可以分批了' : by.yes.length + ' 筆可以分批') : step === 0 ? (!p ? '要選寄出日' : p.ship < j.T ? GB.ship.md(p.ship) + ' 已過，要重選寄出日' : '都不方便，要重選寄出日')
-      : j.T >= p.batchOn ? '今天要分批，還沒有人說可以' : '還有 ' + by.wait.length + ' 筆沒回・' + GB.ship.md(p.batchOn) + ' 分批';
+      : j.made.length ? '第 ' + j.made.join('、') + ' 批排好了，還有 ' + by.wait.length + ' 筆沒回'
+      : !by.wait.length || (j.stuck && by.fix.length) ? by.fix.length + ' 筆說可以，但資料還沒好' : j.stuck ? '該分批了，還沒有人可以排' : '還有 ' + by.wait.length + ' 筆沒回・' + GB.ship.md(p.batchOn) + ' 分批';
     const inner = h('div', { class: 'bp-in' }, S.plans ? batchTrack(j) : null, [batchPick, batchWait, batchMake][step](j), step && p ? h('div', { class: 'bp-day' },
       h('span', { class: 'grow' }, h('b', null, GB.ship.text(p.ship) + '寄'), ' → ' + GB.ship.text(p.arrive) + '到'),
       h('button', { class: 'btn sm', type: 'button', onclick: () => planSheet(code) }, '改日期')) : null,
@@ -1020,28 +1030,37 @@
   function batchPick(j) {
     const again = !!j.p;
     return [h('h3', null, again ? '選下一次的寄出日' : '先選哪天寄出'),
-      h('p', null, again ? '上次的日期不能用了，選好後請大家再確認一次。' : '商品到手了再選。選好後請大家確認能不能取貨，才能分批。'),
+      h('p', null, again ? '上次的日期不能用了，選好後請大家再確認一次。' : '商品到手了再選，不用等大家核對手機。選好後整團 ' + j.os.length + ' 筆一起問，回覆了才能分批。'),
       h('button', { class: 'btn go big full cue' + GB.once('cue-plan-' + j.code), type: 'button', onclick: () => planSheet(j.code) }, '📅 選寄出日')];
   }
   // 第 2 步
   function batchWait(j) {
     const { by, p, os } = j;
     const got = os.length - by.wait.length;
-    const late = j.T >= p.batchOn;
-    return [h('h3', null, late ? '今天要分批，但還沒有人說可以' : '等大家確認能不能取貨'),
+    const late = j.stuck;
+    const ask = (go1) => h('button', { class: 'btn big full' + (go1 ? ' go' : ''), type: 'button', onclick: () => copyPlan(j.code, p, by.wait) }, '📋 提醒還沒回的 ' + by.wait.length + ' 筆');
+    if (by.fix.length && (late || !by.wait.length)) { // 卡在資料：說可以的人，手機、門市還沒好
+      const back = by.fix.every(hmBack);
+      return [h('h3', null, j.made.length ? '第 ' + j.made.join('、') + ' 批排好了' : by.wait.length ? '該分批了，但資料還沒好' : '都回覆了，但資料還沒好'),
+        h('p', null, h('b', null, by.fix.length + ' 筆說可以取貨'), '，但手機或門市還沒好，處理好就能分批。'), batchTally(by),
+        h('button', { class: 'btn go big full', type: 'button', onclick: () => go(back ? 'todo' : 'store') }, back ? '到「要處理」›' : '到 ② 門市處理 ›'),
+        by.wait.length ? h('div', { style: 'margin-top:12px' }, ask(false)) : null];
+    }
+    return [h('h3', null, j.made.length ? '第 ' + j.made.join('、') + ' 批排好了' : late ? '該分批了，但還沒有人可以排' : '等大家確認能不能取貨'),
       h('div', { class: 'bp-bar', role: 'img', 'aria-label': os.length + ' 筆裡 ' + got + ' 筆回覆了' }, h('i', { style: 'width:' + got / os.length * 100 + '%' })),
-      h('p', null, h('b', null, got + ' / ' + os.length + ' 筆回覆了'), late ? '。提醒他們，或問過本人後在名單裡放行。' : '。' + GB.ship.text(p.batchOn) + '再來分批就好。'),
-      h('button', { class: 'btn big full' + (late ? ' go' : ''), type: 'button', onclick: () => copyPlan(j.code, p, by.wait) }, '📋 提醒還沒回的 ' + by.wait.length + ' 筆')];
+      h('p', null, h('b', null, got + ' / ' + os.length + ' 筆回覆了'), j.made.length ? '。剩下的有人回覆，就能再排一批；沒趕上的等下一次寄出日。' : late ? '。提醒他們，或問過本人後在名單裡放行。' : '。' + GB.ship.text(p.batchOn) + '再來分批。'),
+      batchTally(by),
+      ask(late)];
   }
   // 第 3 步
   function batchMake(j) {
     const { code, by } = j;
     const t = batchTake(code, by.yes);
     const id = nextBatch(code);
-    const left = [by.wait.length ? '還沒回 ' + by.wait.length + ' 筆' : '', by.no.length ? '不方便 ' + by.no.length + ' 筆' : ''].filter(Boolean);
+    const left = [by.wait.length ? '還沒回 ' + by.wait.length + ' 筆' : '', by.no.length ? '不方便 ' + by.no.length + ' 筆' : '', by.fix.length ? '資料還沒好 ' + by.fix.length + ' 筆' : ''].filter(Boolean);
     const n = [].concat(...t.take.map(inPack)).length;
     const later = parcels(by.yes).filter(GB.pile.last).length - t.take.filter(GB.pile.last).length;
-    return [h('h3', null, '可以分批了'),
+    return [h('h3', null, by.wait.length ? '可以先分批 ' + by.yes.length + ' 筆' : '可以分批了'),
       h('p', null, (S.plans ? '說可以取貨的 ' : '') + n + ' 筆' + (n > t.take.length ? '（' + t.take.length + ' 包）' : '') + '，排成第 ' + id + ' 批。' + (left.length ? left.join('、') + '，這次不排。' : '') + (n < by.yes.length ? '其他 ' + (by.yes.length - n) + ' 筆留到下一批。' : '')),
       joinBox(code, by.yes),
       refundBox(by.yes),
@@ -1159,18 +1178,26 @@
   function batchMore(j) {
     const { code, by, p, step } = j;
     const name = pname(code);
-    const let1 = (o) => [['問過本人，放行', 'sm', () => okTime(o)]];
+    const let1 = (o) => [telWait(o) ? ['手機問過了', 'sm', () => okPhone(o)] : null, ['問過本人，可以取貨', 'sm', () => okTime(o)]].filter(Boolean);
+    const lack = (o) => (held(o) ? [h('span', { class: 'pill o' }, held(o))] : []); // 手機、門市還缺什麼
     const keep = (k) => (e) => { if (e.target.open) S[k] = code; else if (S[k] === code && e.target.isConnected) S[k] = ''; }; // 重新整理後還是打開的
-    const part = (title, rows, opt) => (rows.length ? [h('h4', null, title + '・' + rows.length + ' 筆'), rows.map((o) => card(o, Object.assign({ key: 'name', showStore: true }, opt(o))))] : null);
-    const people = h('details', { class: 'bp-d', open: S.blist === code, ontoggle: keep('blist') }, h('summary', null, '看名單'),
-      part('還沒回', by.wait, (o) => ({ actions: let1(o) })),
-      part('這次不方便，等下次寄', by.no, (o) => ({ flags: [h('span', { class: 'pill gray' }, timeOf(o).extra ? GB.ship.text(timeOf(o).extra) + '以後可以' : '沒說哪天可以')], actions: let1(o) })),
-      part('可以取貨', by.yes, () => ({})));
+    const part = (title, rows, opt) => (rows.length ? [h('h4', null, title + '・' + rows.length + ' 筆'), rows.slice(0, S.bshow).map((o) => card(o, Object.assign({ key: 'name', showStore: true }, opt(o)))),
+      rows.length > S.bshow ? h('button', { class: 'btn full', type: 'button', onclick: () => { S.bshow += 100; clear(roll); fill(); } }, '再看 ' + Math.min(100, rows.length - S.bshow) + ' 筆') : null] : null); // 一團可能好幾百筆，先列 100 筆
+    const roll = h('div');
+    const fill = () => { // 打開才畫，不然整團的卡片會拖慢畫面
+      if (roll.firstChild) return;
+      [part('還沒回', by.wait, (o) => ({ flags: lack(o), actions: let1(o) })),
+        part('可以取貨，但資料還沒好', by.fix, (o) => ({ flags: lack(o), actions: telWait(o) ? [['手機問過了', 'sm', () => okPhone(o)]] : [] })),
+        part('這次不方便，等下次寄', by.no, (o) => ({ flags: [h('span', { class: 'pill gray' }, timeOf(o).extra ? GB.ship.text(timeOf(o).extra) + '以後可以' : '沒說哪天可以')].concat(lack(o)), actions: let1(o) })),
+        part('可以分批', by.yes, () => ({}))].flat(2).filter(Boolean).forEach((x) => roll.appendChild(x));
+    };
+    if (S.blist === code) fill();
+    const people = h('details', { class: 'bp-d', open: S.blist === code, ontoggle: (e) => { if (e.target.open) fill(); keep('blist')(e); } }, h('summary', null, '看名單'), roll);
     const t = step === 2 ? batchTake(code, by.yes) : null;
     const opts = [
       step === 2 && by.wait.length ? [h('h4', null, '還沒回的 ' + by.wait.length + ' 筆'),
         h('button', { class: 'btn', type: 'button', onclick: () => copyPlan(code, p, by.wait) }, '📋 再提醒一次')] : null,
-      step === 1 && by.yes.length ? [h('h4', null, '不想等了'), h('p', null, '先排說可以的 ' + by.yes.length + ' 筆，還沒回的這次不排。'),
+      step === 1 && by.yes.length ? [h('h4', null, '不想等了'), h('p', null, '先排可以分批的 ' + by.yes.length + ' 筆，還沒回的 ' + by.wait.length + ' 筆這次不排。'),
         h('button', { class: 'btn', type: 'button', onclick: () => { S.early[code] = true; S.bopen = code; render(); } }, '現在就分批')] : null,
       t && t.piles.length > 1 ? [h('h4', null, '這批要排哪些款式'),
         h('div', { class: 'chips' }, t.chip('max', '全部（條數多的先）'), t.piles.map((x) => t.chip(x.key, '只排 ' + x.name, x.items.length)))] : null,
@@ -1183,7 +1210,7 @@
   function planText(code, d, rows, moved) {
     return '📦【' + pname(code) + '】' + (moved ? '寄出時間改了，請再確認一次！' : '準備寄出，請確認能不能取貨！') + '\n\n'
       + GB.ship.text(d.ship) + '寄出\n' + GB.ship.text(d.arrive) + '左右到你的全家\n' + GB.ship.text(GB.ship.pickBy(d.arrive)) + '前要取貨，沒取會退回\n\n'
-      + '👉 請在 ' + GB.ship.text(d.askBy) + '前到訂單查詢頁，按「可以取貨」或「這次不方便」。\n沒確認的這次不會寄，等下一次。\n' + new URL(CONSUMER_URL, location.href).href
+      + '👉 請' + (d.askBy > GB.ship.today() ? '在 ' + GB.ship.text(d.askBy) + '前' : '今天') + '到訂單查詢頁，按「可以取貨」或「這次不方便」。\n還沒核對手機、填門市的，會先請你弄好，照畫面做就可以。\n沒確認的這次不會寄，等下一次。\n' + new URL(CONSUMER_URL, location.href).href
       + (rows && rows.length ? '\n\n還沒確認的人（名字第一個字＋手機末 3 碼）：\n' + whoList(rows) : '');
   }
   const copyPlan = (code, d, rows, moved) => copyText(planText(code, d, rows, moved));
@@ -1357,15 +1384,16 @@
     const out = [];
     const to = (view, code) => () => { if (S.product && S.product !== code) S.product = code; go(view); };
     const byP = new Map();
-    mine().filter((o) => !closed(o) && STAGE.batch(o)).forEach((o) => { if (!byP.has(o.product)) byP.set(o.product, []); byP.get(o.product).push(o); });
+    mine().filter(toShip).forEach((o) => { if (!byP.has(o.product)) byP.set(o.product, []); byP.get(o.product).push(o); });
     byP.forEach((os, code) => {
       const p = S.plans[code];
       if (!p) return;
-      const n = (s) => os.filter((o) => timeState(o) === s).length;
+      const kinds = os.map((o) => GB.ship.kind(timeState(o), !!held(o)));
+      const n = (s) => kinds.filter((k) => k === s).length;
       const on = '・' + GB.ship.md(p.ship) + ' 寄';
       if (p.ship < T) out.push({ d: p.ship, batch: true, late: true, when: '過期了', text: pname(code) + ' 還有 ' + os.length + ' 筆沒寄，選下一次寄出日', go: () => planSheet(code) });
       else if (T >= p.batchOn && n('yes')) out.push({ d: p.batchOn, batch: true, late: T > p.batchOn, when: T > p.batchOn ? '該分批了' : '今天分批', text: pname(code) + ' ' + n('yes') + ' 筆' + on, go: to('batch', code) });
-      else if (T >= p.askBy && n('wait')) out.push({ d: p.askBy, batch: true, when: '回覆截止', text: pname(code) + ' 還有 ' + n('wait') + ' 筆沒回' + on, go: to('batch', code) });
+      else if (T >= p.askBy && n('wait') + n('fix') && !madeFor(code, p).length) out.push({ d: p.askBy, batch: true, when: n('wait') ? '回覆截止' : '還不能分批', text: pname(code) + ' ' + [n('wait') ? '還有 ' + n('wait') + ' 筆沒回' : '', n('fix') ? n('fix') + ' 筆資料還沒好' : ''].filter(Boolean).join('、') + on, go: to('batch', code) }); // 排過批次的：剩下的等下一次，不用一直提醒
     });
     batches((x) => !isDone(x) && liveOf(x.os).length > 0).forEach((x) => {
       const i = batchInfo(x.b, x.os);
