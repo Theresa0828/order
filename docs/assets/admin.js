@@ -1270,7 +1270,7 @@
     const p = S.plans[code];
     const next = p && p.ship >= GB.ship.today() && !(m && p.ship === m.ship && p.arrive === m.arrive) ? p : null;
     const packed = live.filter((o) => !!o.packedAt).length;
-    if (!(await GB.ask('解散第 ' + b + ' 批？\n\n' + live.length + ' 筆回到 ③ 分批，' + (next ? '加入下一次（' + GB.ship.text(next.ship) + '寄），請他們確認日期。' : '選好新的寄出日後，和還沒分批的人一起重新問。')
+    if (!(await GB.ask('解散第 ' + b + ' 批？\n\n' + [].concat(...live.map(inPack)).length + ' 筆回到 ③ 分批，' + (next ? '加入下一次（' + GB.ship.text(next.ship) + '寄），請他們確認日期。' : '選好新的寄出日後，和還沒分批的人一起重新問。')
       + (packed ? '\n包好的 ' + packed + ' 包，會請出貨幫手先收著。' : ''), '解散', true))) return;
     try {
       const res = await GB.api('dissolveBatch', { batch: b, cancelled: sent.length > 0 });

@@ -1142,7 +1142,7 @@ body.cv-on .toast-wrap { bottom: auto; top: 76px; } /* 不要蓋住打字的地�
 .rf-pick small { font-size: 13px; color: var(--muted); }
 .rf-pick.no > label { cursor: default; }
 .rf-pick.no b { color: var(--muted); }
-.rf-pick small.no-why { color: var(--red); font-weight: 800; }
+.rf-pick small.no-why { color: #B5361B; font-weight: 800; }
 .rf-two { margin-top: 4px; font-size: 18px; font-weight: 800; overflow-wrap: anywhere; }
 .rf-two small { font-size: 14px; font-weight: 800; color: var(--muted); }
 .rf-in { display: flex; align-items: center; gap: 4px; font-weight: 800; white-space: nowrap; }
