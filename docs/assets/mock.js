@@ -459,7 +459,7 @@
     if (why) return why;
     if (!String(r[F.batch])) return '還沒排進出貨批次';
     const m = shipMark(r);
-    if (m.ship && m.ans !== '可以') return m.ans === '不行' ? '他說新的時間不方便取貨，請移出這批' : '寄出日改過，他還沒確認新的時間';
+    if (m.ship && m.ans !== '可以') return m.ans === '不行' ? '他說這天不方便取貨，請移出這批' : '寄出日改過，他還沒確認新的時間';
     return '';
   }
   function dataProblem(r) {
@@ -1048,7 +1048,7 @@
       if (!/^[A-Z]$/.test(product)) return err('BAD_REQUEST', '請先選一團');
       const ids = Array.isArray(req.orderIds) ? req.orderIds : [];
       if (!ids.length) return err('BAD_REQUEST', '請選要排進這一批的訂單');
-      if (ids.length > BATCH_MAX) return err('BAD_REQUEST', '一批最多 ' + BATCH_MAX + ' 筆');
+      if (ids.length > BATCH_MAX) return err('BAD_REQUEST', '一批最多 ' + BATCH_MAX + ' 包');
       const want = String(req.batch || '').trim().toUpperCase();
       if (want && !new RegExp('^' + product + '\\d{1,3}$').test(want)) return err('BAD_REQUEST', '批次編號不正確');
       let maxN = 0;

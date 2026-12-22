@@ -1553,6 +1553,31 @@ test('沒有人核對手機，也能選寄出日；大家都會被問，但手�
   put(before.map((x) => () => x));
 });
 
+test('建立批次按兩次（或兩個人同時按）：第二次不會重複排，序號不變', () => {
+  const pool = ordersOf('E').filter((r) => r[F.shipStatus] === '未匯入' && !String(r[F.batch]) && String(r[F.name]).trim() && /^09\d{8}$/.test(r[F.phone])).slice(0, 3).map((r) => r[F.orderId]);
+  assert.strictEqual(pool.length, 3);
+  const t = gas.readOrders_();
+  const before = pool.map((id) => t.rows[t.byId[id]].slice());
+  const w = {};
+  pool.forEach((id) => { const i = t.byId[id]; Object.assign(t.rows[i], { [F.payStatus]: '下單成功', [F.join]: '', [F.noteInternal]: '', [F.storeCode]: '022130', [F.storeName]: '六張黎店', [F.storeCheck]: '✓人工｜022130｜六張黎店' }); w[i] = 1; });
+  gas.writeOrders_(t, w);
+  phoneSeen(pool);
+  const one = call(owner, 'makeBatch', { product: 'E', orderIds: pool });
+  assert.ok(one.ok, JSON.stringify(one));
+  const seqs = pool.map((id) => byId(id)[F.batch] + '-' + byId(id)[F.seq]);
+  const two = call(owner, 'makeBatch', { product: 'E', orderIds: pool });
+  assert.strictEqual(two.ok, false);
+  assert.match(two.message, /已經在第/);
+  assert.deepStrictEqual(pool.map((id) => byId(id)[F.batch] + '-' + byId(id)[F.seq]), seqs, '序號沒變');
+  assert.strictEqual(new Set(seqs).size, 3, '沒有兩包同一個序號');
+  assert.ok(call(owner, 'unbatch', { orderIds: pool }).ok);
+  const x = gas.readOrders_();
+  const w2 = {};
+  pool.forEach((id, n) => { x.rows[x.byId[id]] = before[n]; w2[x.byId[id]] = 1; });
+  gas.writeOrders_(x, w2);
+  gas.bumpDataVersion_();
+});
+
 test('出貨時間：選寄出日 → 本人確認才能分批；說不方便的等下一次；日期改了要重新確認', () => {
   const pool = ordersOf('D').filter((r) => r[F.shipStatus] === '未匯入' && !r[F.batch] && String(r[F.name]).trim() && /^09\d{8}$/.test(r[F.phone])).slice(0, 4).map((r) => r[F.orderId]);
   const [a, b, c, d] = pool;

@@ -4,7 +4,7 @@
   const { h, clear, money } = window.GB;
   const $ = (s) => document.querySelector(s);
 
-  if (GB.handleInAppBrowser()) return;
+  if (GB.handleInAppBrowser('沒有辦法的話，直接用下面的「電話＋末五碼」查')) return;
   GB.mockBanner();
   $('#brand').prepend(GB.drop());
 

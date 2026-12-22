@@ -466,7 +466,8 @@
   }
 
   // ---------- App 內建瀏覽器（LINE / FB / IG）----------
-  function handleInAppBrowser() {
+  /** LINE、FB、IG 內建瀏覽器擋 Google 登入：LINE 自動改用手機瀏覽器開；其他的請他自己開。alt＝這一頁不用 Google 也能用的路（例：電話＋末五碼） */
+  function handleInAppBrowser(alt) {
     const ua = navigator.userAgent || '';
     if (/\bLine\//i.test(ua)) {
       const u = new URL(location.href);
@@ -477,7 +478,7 @@
       }
     }
     if (/FBAN|FBAV|Instagram|\bLine\//i.test(ua)) {
-      document.body.prepend(h('div', { class: 'banner' }, '請點右上角「⋯」→「在瀏覽器中開啟」，才能用 Google 登入'));
+      document.body.prepend(h('div', { class: 'banner' }, '請點右上角「⋯」→「在瀏覽器中開啟」，才能用 Google 登入' + (alt ? '。' + alt : '')));
     }
     return false;
   }
