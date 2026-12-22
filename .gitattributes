@@ -1,0 +1,4 @@
+# 兩個分支都加紀錄時，合併直接保留兩邊的行
+審核紀錄.md merge=union
+上線紀錄.md merge=union
+*.sh text eol=lf
