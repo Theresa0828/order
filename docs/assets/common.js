@@ -284,7 +284,10 @@
     refund: (x) => Number(x.refund) || 0,
     also: (x) => x.also || [], // 合成一包的其他筆
     all: (x) => [x].concat(pile.also(x)),
-    last: (x) => pile.refund(x) > 0 || pile.also(x).length > 0,
+    // 團主自己寫的備註提到多匯、要退錢：一定排最後包（和 Code.gs 的 noteOver_ 一樣）。出貨幫手拿到的只有 over 這個是或否
+    over: (x) => pile.all(x).some((y) => y.over === true || (y.noCut !== '是' && [y.noteInternal, y.noteCustomer].some((v) => /多匯|匯多|溢匯|多付|退款|要退/.test(half(String(v || '').replace(/【好賣\+退件[^】]*】\s*/g, '')).replace(/\s+/g, ''))))),
+    noMoney: (x) => pile.over(x) && !pile.refund(x), // 寫了多匯，還沒填要放多少錢
+    last: (x) => pile.refund(x) > 0 || pile.also(x).length > 0 || pile.over(x),
     LAST: 'last',
     /** 訂單 → 包裹：合成一包的併成一個，用第一筆代表，其他筆放在 also（後端的 shipParcel_ 也是這樣） */
     parcels(os) {

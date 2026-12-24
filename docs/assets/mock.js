@@ -3,7 +3,7 @@
   'use strict';
   if (window.APP_CONFIG && window.APP_CONFIG.API_URL) return;
 
-  const KEY = 'gb_mock_v31';
+  const KEY = 'gb_mock_v32';
   const STAFF = [{ email: 'sys@demo.tw', name: '小系', role: '系統管理者' }, { email: 'admin@demo.tw', name: '小主', role: '團主' }, { email: 'helper@demo.tw', name: '小幫', role: '出貨幫手' }];
   const ADMINS = ['sys@demo.tw', 'admin@demo.tw']; // 系統管理者和團主權限一樣
   const HELPERS = ['helper@demo.tw']; // 出貨幫手：只能用出貨幫手頁
@@ -201,6 +201,7 @@
     good('B-0020', Object.assign(who('唐小同', 9, 'Same_Person'), { buyerNote: '' }));
     good('B-0021', who('石留言', 10));
     good('B-0025', Object.assign({ noteInternal: '他私訊說要跟朋友那筆一起寄' }, who('溫私訊', 13)));
+    good('B-0026', Object.assign({ noteInternal: '他多匯 50，跟他說會放在包裹裡' }, who('邱備註', 14)));
     const picked = (o, n) => Object.assign(o, { deliver: '面交', wishSeen: ['面交', now(), 0, n].join('｜'), buyerNote: n });
     good('B-0022', picked(who('葉等交', 11), '想面交'), 21)[F.noCut] = '是';
     good('B-0023', Object.assign(picked(who('夏已交', 12), '面交，謝謝'), { shipStatus: '已出貨' }));
@@ -782,14 +783,14 @@
       orderId: r[F.orderId], product: r[F.product], productName: r[F.productName], variant: r[F.variant], qty: r[F.qty], name: String(r[F.name] || ''),
       last3: d.length >= 3 ? d.slice(-3) : '', storeCode: String(r[F.storeCode] || ''), storeName: String(r[F.storeName] || ''), hmStore: String(r[F.hmStore] || ''),
       haomaiNo: String(r[F.haomaiNo] || ''), shipNo: String(r[F.shipNo] || ''), batch: String(r[F.batch] || ''), seq: Number(r[F.seq]) || 0,
-      packed: !!String(r[F.packedAt] || ''), labeled: !!String(r[F.labeledAt] || ''), shipStatus: r[F.shipStatus], shipOn: shipMark(r).ship, arrive: shipMark(r).arrive, refund: Number(r[F.refund]) || 0, hold: r[F.payStatus] === '下單成功' ? shipHold(r) : '', cancelled: r[F.payStatus] !== '下單成功', also: [], updatedAt: r[F.updatedAt],
+      packed: !!String(r[F.packedAt] || ''), labeled: !!String(r[F.labeledAt] || ''), shipStatus: r[F.shipStatus], shipOn: shipMark(r).ship, arrive: shipMark(r).arrive, refund: Number(r[F.refund]) || 0, over: GB.pile.over(objOf(r)), hold: r[F.payStatus] === '下單成功' ? shipHold(r) : '', cancelled: r[F.payStatus] !== '下單成功', also: [], updatedAt: r[F.updatedAt],
     };
   }
   function shipParcel(db, r) {
     const all = parcelOf(db, r).map(shipItem);
     const x = all[0];
     if (all.length < 2) return x;
-    return Object.assign(x, { also: all.slice(1).map((y) => ({ orderId: y.orderId, product: y.product, variant: y.variant, qty: y.qty })), refund: all.reduce((n, y) => n + y.refund, 0),
+    return Object.assign(x, { also: all.slice(1).map((y) => ({ orderId: y.orderId, product: y.product, variant: y.variant, qty: y.qty })), refund: all.reduce((n, y) => n + y.refund, 0), over: all.some((y) => y.over),
       packed: all.every((y) => y.packed), labeled: all.every((y) => y.labeled), cancelled: all.some((y) => y.cancelled), hold: all.map((y) => y.hold).find(Boolean) || '' });
   }
   const shipItems = (db, rs) => { const seen = new Set(); return rs.map((r) => shipParcel(db, r)).filter((x) => !seen.has(x.orderId) && seen.add(x.orderId)); };

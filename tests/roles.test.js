@@ -46,7 +46,7 @@ const keysOf = (list) => Array.from(new Set([].concat(...list.map(keys)))).sort(
 const CONSUMER = ['amount', 'expected', 'formTime', 'haomaiNo', 'hmStore', 'meet', 'msgs', 'name', 'noteCustomer', 'orderId', 'packing', 'payLast5', 'payStatus', 'payUnits', 'phone', 'phoneBad', 'phoneOk',
   'productName', 'qty', 'ship', 'shipAgain', 'shipNo', 'shipStatus', 'storeBad', 'storeCode', 'storeHint', 'storeLocked', 'storeName', 'together', 'updatedAt', 'variant'].sort();
 // 出貨幫手看得到的一包：包貨、貼單要的；不給 Email、完整電話、金額、匯款資料
-const HELPER_ITEM = ['also', 'arrive', 'batch', 'cancelled', 'haomaiNo', 'hmStore', 'hold', 'labeled', 'last3', 'name', 'orderId', 'packed', 'product', 'productName', 'qty', 'refund', 'seq',
+const HELPER_ITEM = ['also', 'arrive', 'batch', 'cancelled', 'haomaiNo', 'hmStore', 'hold', 'labeled', 'last3', 'name', 'orderId', 'over', 'packed', 'product', 'productName', 'qty', 'refund', 'seq',
   'shipNo', 'shipOn', 'shipStatus', 'storeCode', 'storeName', 'updatedAt', 'variant'].sort();
 const fullPhone = /09\d{8}/;
 

@@ -351,14 +351,15 @@
   function lastPile(g, p, now) {
     const money = p.items.reduce((a, x) => a + x.refund, 0);
     const two = p.items.some((x) => inPack(x).length > 1);
-    const doIt = (x) => (x.refund && inPack(x).length > 1 ? '東西和錢放好，包好了' : x.refund ? '錢放好，包好了' : inPack(x).length + ' 樣都放好，包好了');
+    const ask = p.items.filter((x) => GB.pile.noMoney(x) && !x.packed).length; // 團主備註寫了多匯，還沒填放多少
+    const doIt = (x) => (GB.pile.noMoney(x) ? '問過團主，包好了' : x.refund && inPack(x).length > 1 ? '東西和錢放好，包好了' : x.refund ? '錢放好，包好了' : inPack(x).length + ' 樣都放好，包好了');
     const left = p.items.filter((x) => !x.packed);
     root.appendChild(h('div', { class: 'card rf-card st-pack' },
       h('div', { class: 'pile-name' }, h('small', null, left.length ? (now ? '最後包這一堆' : '上面的先包，最後再包這一堆') : '✓ 這堆包好了'), '最後包的 ' + p.items.length + ' 包'),
-      h('p', { class: 'rf-sum' }, money ? ['要準備退款 ', h('b', null, GB.money(money)), '。'] : null, two ? '寫「裝一包」的，全部放進同一包。' : null, '放好再封，外面寫序號。'),
+      h('p', { class: 'rf-sum' }, money ? ['要準備退款 ', h('b', null, GB.money(money)), '。'] : null, two ? '寫「裝一包」的，全部放進同一包。' : null, ask ? h('b', null, '有 ' + ask + ' 包多匯，團主還沒填放多少錢，先問他再封。') : null, '放好再封，外面寫序號。'),
       p.items.filter((x) => !S.todoOnly || !x.packed).map((x) => h('div', { class: 'rf-row' + (x.packed ? ' done' : '') },
         h('div', { class: 'grow' }, h('b', { class: 'mono' }, seqLabel(x)), ' ' + writeText(x), inPack(x).length > 1 ? h('div', { class: 'rf-two' }, h('small', null, inPack(x).length + ' 筆裝一包'), inPack(x).map((y) => h('div', null, GB.pile.one(y)))) : h('div', { class: 'fine' }, GB.pile.item(x))),
-        x.refund ? h('div', { class: 'rf-amt' }, h('small', null, '放'), GB.money(x.refund)) : null,
+        x.refund ? h('div', { class: 'rf-amt' }, h('small', null, '放'), GB.money(x.refund)) : GB.pile.noMoney(x) ? h('div', { class: 'rf-amt' }, h('small', null, '多匯'), '問團主') : null,
         x.packed ? h('button', { class: 'btn', type: 'button', 'aria-label': seqLabel(x) + ' 包好了，按一下取消', onclick: (e) => mark(x, 'packed', false, e.currentTarget) }, '✓ 包好了')
           : h('button', { class: 'btn st' + (now && x === left[0] ? ' cue' + GB.once('cue-pile-' + g.b) : ''), type: 'button', onclick: (e) => mark(x, 'packed', true, e.currentTarget, { msg: () => seqLabel(x) + ' 包好了' + (x.refund ? '，放了 ' + GB.money(x.refund) : '') }) }, doIt(x))))));
   }

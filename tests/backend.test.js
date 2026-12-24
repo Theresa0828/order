@@ -1175,7 +1175,7 @@ test('出貨幫手：只能用出貨幫手頁，看不到 Email、完整電話�
   const cs = list.products.find((p) => p.code === 'C').variants;
   assert.strictEqual(cs.reduce((n, x) => n + x[1], 0), orders().filter((r) => r[F.product] === 'C').length);
   const it = list.items.find((x) => x.orderId === ids[0]);
-  assert.deepStrictEqual(Object.keys(it).sort(), ['batch', 'cancelled', 'haomaiNo', 'hmStore', 'labeled', 'last3', 'name', 'orderId', 'packed', 'product', 'productName',
+  assert.deepStrictEqual(Object.keys(it).sort(), ['batch', 'cancelled', 'haomaiNo', 'hmStore', 'labeled', 'last3', 'name', 'orderId', 'over', 'packed', 'product', 'productName',
     'hold', 'qty', 'seq', 'shipNo', 'shipOn', 'arrive', 'refund', 'also', 'shipStatus', 'storeCode', 'storeName', 'updatedAt', 'variant'].sort(), '只有包貨、貼單要用的欄位');
   assert.strictEqual(it.last3, gas.normPhone_(byId(ids[0])[F.phone]).slice(-3));
   assert.strictEqual(it.batch, batch);

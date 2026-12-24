@@ -53,4 +53,12 @@ assert.strictEqual(pile.parcels(jo).length, 4);
 const two = [{ orderId: 'A-1', noCut: '是' }, { orderId: 'A-2', noCut: '是' }];
 assert.deepStrictEqual([pile.units(two), pile.extra(two, two[0], 21, 21), pile.extra(two, two[1], 21, 21)], [1, 0, 21], '兩筆都沒先扣：抵一份、退一份');
 assert.strictEqual(pile.units([{ orderId: 'A-1', deliver: '面交', noCut: '是' }]), 0, '面交沒有最低金額');
+// 團主自己備註寫到多匯：不用勾、不用填金額，一定排最後包
+const ov = many('A', [['一組20條', 5]]);
+ov[0].noteInternal = '他多匯 50'; ov[1].noteCustomer = '多 匯 100 元，出貨時退'; ov[2].noteInternal = '【好賣+退件：退款問題】 已聯絡'; ov[3].buyerNote = '我多匯了'; ov[4].noteInternal = '已私訊';
+assert.deepStrictEqual(Array.from(pile.group(ov), (g) => g.name + '=' + g.items.length), ['一組20條 ×1=3', '最後包的=2'], '客人自己寫的、好賣+退件的原因不算');
+assert.ok(ov.slice().sort(pile.cmp).slice(-2).every(pile.over), '序號也排最後');
+assert.deepStrictEqual([pile.noMoney(ov[0]), pile.noMoney(Object.assign({ refund: '50' }, ov[0]))], [true, false]);
+assert.strictEqual(pile.over({ noteInternal: '多匯 21', noCut: '是' }), false, '沒先扣的 21 已經抵掉，不用再退');
+assert.strictEqual(pile.last({ over: true, qty: 1 }), true, '出貨幫手只拿到是或否');
 console.log('分堆規則：通過');

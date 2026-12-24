@@ -95,7 +95,7 @@ const pay = async (B, email, id) => { const o = (await B.api(email, 'myOrders'))
       const r = FIELDS.map(() => '');
       const o = { orderId: 'A-' + (1000 + i), product: pick(['A', 'B'], i), email: pick(['a.b+x@gmail.com', 'ab@gmail.com', 'c@example.com', '', 'AB@googlemail.com', 'u' + i + '@example.com'], i * 7), phone: pick(['0900000001', '０９００００００01', '', '0900-000-002', '123', '09' + (30000000 + i)], i * 5 + (i >> 3)),
         name: pick(['王一', '王 一', '李', '', '人' + i], i * 3 + (i >> 2)), social: pick(['@Abc_1', 'abc_1', 'ab', '', 'user' + i], i * 11 + (i >> 4)), buyerNote: pick(['', '謝謝', '一起寄', ' 面交 ', '一起｜寄'], i + (i >> 3)),
-        noteInternal: pick(['', '', '已私訊確認', '約好面交', '【好賣+退件：姓名和別筆一起】', '【好賣+退件：x】 要併單'], i * 3 + (i >> 4)),
+        noteInternal: pick(['', '', '已私訊確認', '約好面交', '【好賣+退件：姓名和別筆一起】', '【好賣+退件：x】 要併單', '他多匯50', '【好賣+退件：退款】'], i * 3 + (i >> 4)), noteCustomer: pick(['', '', '', '要　退你 21'], i >> 2),
         payStatus: pick(['下單成功', '待對帳', '已取消', '已退款'], i >> 1), shipStatus: pick(['未匯入', '未匯入', '已匯入好賣+', '已出貨'], i >> 2), amountCheck: pick(['相符', '不符（多 21）', '不符（多 16）', '不符（多 50）', '不符（少 21）', '未填', ''], i),
         wishSeen: pick(['', '照常寄｜t｜0｜', '同一包｜t｜1｜一起寄', '面交｜t｜0｜面交', '照常寄｜t｜0｜一起｜寄', '｜t｜0｜', '照常寄｜t｜0｜｜🔒約好面交', '照常寄｜t｜0｜謝謝｜🔒要併單', '面交｜t｜0｜一起寄｜🔒約好面交'], i * 13 + (i >> 5)), noCut: pick(['', '是'], i >> 3), deliver: pick(['', '', '面交'], i) };
       Object.keys(o).forEach((k) => { r[F[k]] = o[k]; });
@@ -112,6 +112,7 @@ const pay = async (B, email, id) => { const o = (await B.api(email, 'myOrders'))
       assert.strictEqual(wish.seen(o, b), gas.wishSeen_(r, a), o.orderId);
       assert.strictEqual(wish.open(o, b), gas.wishOpen_(r, a), o.orderId);
       assert.strictEqual(wish.over(o), gas.overOf_(r));
+      assert.strictEqual(pile.over(o), gas.noteOver_(r), o.orderId);
       hits += why.length > 0;
     });
     assert.ok(hits > 100 && hits < 400, '有抓到也有沒抓到的：' + hits);
@@ -199,6 +200,23 @@ const pay = async (B, email, id) => { const o = (await B.api(email, 'myOrders'))
     assert.ok((await send('send', a)).ok);
     await note(a, '');
     assert.strictEqual((await batch(B, [a, b])).rows.length, 2, '刪掉備註、和怎麼寄無關的備註都能分批');
+  });
+
+  await both('團主備註寫了多匯：出貨幫手看得到「多匯」、排最後包，看不到備註內容；填了金額才算準備好', async (B) => {
+    await clean(B, { 3: { noteInternal: '他多匯 50 住內湖' }, 4: { buyerNote: '我好像多匯了' } });
+    const [a, b] = IDS.slice(3);
+    const m = await batch(B, [a, b]);
+    assert.strictEqual(m.ok && m.rows.length, 2, '只提醒，不擋分批 ' + JSON.stringify(m).slice(0, 200));
+    const list = async () => { const r = await B.api(B.helper, 'shipList'); assert.ok(r.ok, JSON.stringify(r).slice(0, 200)); return r; };
+    const r = await list();
+    const x = r.items.find((y) => y.orderId === a), y = r.items.find((z) => z.orderId === b);
+    assert.deepStrictEqual([x.over, pile.last(x), pile.noMoney(x), y.over, pile.last(y)], [true, true, true, false, false]);
+    assert.doesNotMatch(JSON.stringify(r), /內湖/);
+    const o = await B.get(a);
+    const u = await B.api(B.admin, 'update', { changes: [{ orderId: a, version: o.version, fields: { refund: '50' } }] });
+    assert.ok(u.results[0].ok, JSON.stringify(u));
+    const z = (await list()).items.find((q) => q.orderId === a);
+    assert.deepStrictEqual([z.refund, pile.last(z), pile.noMoney(z)], [50, true, false]);
   });
 
   await both('裝同一包：沒先扣的 21 抵掉、不再退；同序號；客人看到的筆數和金額一樣；按兩次不重複', async (B) => {
