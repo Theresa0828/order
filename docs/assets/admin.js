@@ -67,7 +67,7 @@
   const hmItem = () => Number(S.settings.hmItem) || 21;
   let WX = null; // 整張表看一遍的結果，資料一變就重看
   const wx = () => WX || (WX = GB.wish.index(S.rows, [].concat(...MSG.values()), hmItem()));
-  const wishOpen = (o) => hasWish() && GB.wish.open(o, wx());
+  const wishOpen = (o) => hasWish() && !isMeet(o) && GB.wish.open(o, wx()); // 已經選面交的，新留言在「🤝 面交」卡片上看
   const wishWait = (o) => ok(o) && o.shipStatus === '未匯入' && !o.batch && wishOpen(o); // 等團主選，選好才能分批
   // 已經分批才看到的：只提醒，不擋。多匯的已經放退款了就是處理過
   const wishLate = (o) => !!o.batch && o.shipStatus !== '已出貨' && wishOpen(o) && !(refundOf(o) && GB.wish.why(o, wx()).join() === 'over');
@@ -183,7 +183,7 @@
       return;
     }
     S.fields = res.fields; S.products = res.products.filter((p) => p.enabled !== false);
-    S.pay = res.payStatus; S.ship = res.shipStatus; S.user = res.user; S.staff = res.staff || []; S.lastSync = res.lastSync; S.settings = res.settings || {}; S.plans = res.plans || null; S.info = res.batchInfo || {};
+    S.pay = res.payStatus; S.ship = res.shipStatus; S.user = res.user; S.staff = res.staff || []; S.lastSync = res.lastSync; S.settings = res.settings || {}; GB.pile.hmItem = hmItem(); S.plans = res.plans || null; S.info = res.batchInfo || {};
     S.rows = res.rows.map(toObj);
     BK.health = res.backup || null; // 舊版後端沒有備份功能
     setMsgs(res.messages || []);
@@ -848,7 +848,14 @@
     const item = hmItem();
     const xs = os.map((o) => Object.assign({}, o, { deliver: how === 'meet' ? '面交' : '', noCut: how !== 'send' && cuts.includes(o.orderId) ? '是' : '' }));
     const sets = how === 'send' ? xs.map((x) => [x]) : [xs];
-    return { pay: sets.map((g) => item * GB.pile.units(g) + (how === 'meet' ? 0 : Number(S.settings.hmShip) || 0)), back: sets.reduce((n, g) => n + g.reduce((m, x) => m + GB.pile.extra(g, x, Math.max(0, payDiff(x)), item), 0), 0) };
+    const left = new Map();
+    sets.forEach((g) => g.forEach((x) => left.set(x.orderId, GB.pile.extra(g, x, Math.max(0, payDiff(x)), item))));
+    const sum = (list, fn) => list.reduce((n, x) => n + fn(x), 0);
+    const packs = new Map();
+    os.forEach((o) => { const k = o.join || o.orderId; if (!packs.has(k)) packs.set(k, []); packs.get(k).push(o); });
+    // 退款是團主自己填的（和系統算的不一樣）：照他填的
+    const back = sum(Array.from(packs.values()), (g) => { const r = sum(g, refundOf); return r && r !== sum(g, (o) => GB.pile.extra(mates(o), o, Math.max(0, payDiff(o)), item)) ? r : sum(g, (o) => left.get(o.orderId)); });
+    return { pay: sets.map((g) => item * GB.pile.units(g) + (how === 'meet' ? 0 : Number(S.settings.hmShip) || 0)), back };
   }
   let wishBusy = false;
   /** 存「怎麼寄」。os＝會動到的訂單；undo＝復原時要送的 [動作, 內容]，連同被拿掉的退款一起放回去 */
@@ -1363,7 +1370,7 @@
           const l = body.querySelector('.rf-list'); // 重畫後停在原本的地方
           if (l) { l.scrollTop = top; const c = l.querySelector('[data-id="' + o.orderId + '"]'); if (c) c.focus({ preventScroll: true }); }
         } }), h('span', null, h('b', null, o.name || o.orderId), h('small', null, (backOf(o) > 0 ? '多匯 ' + GB.money(backOf(o)) : noted(o) ? '你的備註有寫，一定排最後包' : '自己加的') + '・' + GB.pile.item(o)),
-          noted(o) ? inPack(o).filter((x) => GB.pile.over(x)).map((x) => h('small', null, '📝 ' + [x.noteInternal, x.noteCustomer].filter(Boolean).join('／'))) : null)),
+          noted(o) ? inPack(o).filter((x) => GB.pile.noteOver(x, inPack(o))).map((x) => h('small', null, '📝 ' + [x.noteInternal, x.noteCustomer].filter(Boolean).join('／'))) : null)),
         inp ? h('div', { class: 'rf-in' }, '放 $', inp) : null);
     }));
     const rest = os.filter((o) => !refundOf(o) && backOf(o) > 0);

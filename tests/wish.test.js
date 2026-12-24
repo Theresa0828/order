@@ -95,7 +95,7 @@ const pay = async (B, email, id) => { const o = (await B.api(email, 'myOrders'))
       const r = FIELDS.map(() => '');
       const o = { orderId: 'A-' + (1000 + i), product: pick(['A', 'B'], i), email: pick(['a.b+x@gmail.com', 'ab@gmail.com', 'c@example.com', '', 'AB@googlemail.com', 'u' + i + '@example.com'], i * 7), phone: pick(['0900000001', '０９００００００01', '', '0900-000-002', '123', '09' + (30000000 + i)], i * 5 + (i >> 3)),
         name: pick(['王一', '王 一', '李', '', '人' + i], i * 3 + (i >> 2)), social: pick(['@Abc_1', 'abc_1', 'ab', '', 'user' + i], i * 11 + (i >> 4)), buyerNote: pick(['', '謝謝', '一起寄', ' 面交 ', '一起｜寄'], i + (i >> 3)),
-        noteInternal: pick(['', '', '已私訊確認', '約好面交', '【好賣+退件：姓名和別筆一起】', '【好賣+退件：x】 要併單', '他多匯50', '【好賣+退件：退款】', '退他 ５０', '溢繳', '匯款多久了', '退 2 組'], i * 3 + (i >> 4)), noteCustomer: pick(['', '', '', '要　退你 21'], i >> 2),
+        noteInternal: pick(['', '', '已私訊確認', '約好面交', '【好賣+退件：姓名和別筆一起】', '【好賣+退件：x】 要併單', '他多匯50', '問他匯多少', '還要多付 21', '差不多 50 元', '【好賣+退件：退款】', '退他 ５０', '溢繳', '匯款多久了', '退 2 組'], i * 3 + (i >> 4)), noteCustomer: pick(['', '', '', '要　退你 21'], i >> 2),
         payStatus: pick(['下單成功', '待對帳', '已取消', '已退款'], i >> 1), shipStatus: pick(['未匯入', '未匯入', '已匯入好賣+', '已出貨'], i >> 2), amountCheck: pick(['相符', '不符（多 21）', '不符（多 16）', '不符（多 50）', '不符（少 21）', '未填', ''], i),
         wishSeen: pick(['', '照常寄｜t｜0｜', '同一包｜t｜1｜一起寄', '面交｜t｜0｜面交', '照常寄｜t｜0｜一起｜寄', '｜t｜0｜', '照常寄｜t｜0｜｜🔒約好面交', '照常寄｜t｜0｜謝謝｜🔒要併單', '面交｜t｜0｜一起寄｜🔒約好面交'], i * 13 + (i >> 5)), noCut: pick(['', '是'], i >> 3), deliver: pick(['', '', '面交'], i) };
       Object.keys(o).forEach((k) => { r[F[k]] = o[k]; });
@@ -298,6 +298,67 @@ const pay = async (B, email, id) => { const o = (await B.api(email, 'myOrders'))
     await B.api(B.admin, 'setWish', { act: 'undone', orderIds: [b] });
     assert.ok((await B.api(B.admin, 'setWish', { act: 'clear', orderIds: [a] })).ok);
     assert.deepStrictEqual([(await B.get(b)).deliver, (await B.get(b)).wishSeen], ['', '']);
+  });
+
+  await both('退款：整包的錢記在第一筆時，再按一次照常寄不會把還要退的錢拿掉；團主自己填的金額不動', async (B) => {
+    await clean(B, { 0: over(21), 1: Object.assign({}, same0, over(21)) });
+    const [a, b] = IDS;
+    const S = async () => see(B, [a, b]);
+    assert.ok((await B.api(B.admin, 'joinOrders', { groups: [[a, b]], on: true, noCut: [a, b], seen: await S() })).ok);
+    await B.put({ [a]: { refund: '21' } }); // 網頁把整包要退的 21 記在第一筆
+    const m = await batch(B, [a]);
+    assert.strictEqual(m.ok && m.rows.length, 2, JSON.stringify(m).slice(0, 200));
+    await B.put({ [a]: { packedAt: 'x' }, [b]: { packedAt: 'x' } });
+    assert.ok((await B.api(B.admin, 'setWish', { act: 'send', orderIds: [a, b], seen: { [a]: { note: '', msgs: 120 }, [b]: { note: '', msgs: 120 } } })).ok);
+    assert.deepStrictEqual([(await B.get(a)).refund, (await B.get(b)).refund, (await B.get(a)).packedAt], ['21', '', 'x'], '還要退的 21 還在，也不用重包');
+    // 自己填的 50（和系統算的不一樣）：改成面交也留著
+    await clean(B, { 0: Object.assign({ refund: '50' }, over(21)) });
+    assert.ok((await B.api(B.admin, 'setWish', { act: 'meet', orderIds: [a], noCut: [a], seen: await see(B, [a]) })).ok);
+    assert.strictEqual((await B.get(a)).refund, '50');
+  });
+
+  await both('退款變少時：已經包好的要重包、版本會加；貼好單的不動', async (B) => {
+    const [a, b] = IDS;
+    const two = async (more) => { await clean(B, { 0: Object.assign({ refund: '21' }, over(21), more), 1: Object.assign({}, same0, more) }); return B.api(B.admin, 'joinOrders', { groups: [[a, b]], on: true, noCut: [a], seen: await see(B, [a, b]) }); };
+    assert.ok((await two({ packedAt: 'x' })).ok);
+    let x = await B.get(a);
+    assert.deepStrictEqual([x.refund, x.packedAt], ['', ''], '錢變了，要打開重包');
+    assert.ok((await two({ packedAt: 'x', labeledAt: 'x' })).ok);
+    x = await B.get(a);
+    assert.deepStrictEqual([x.refund, x.packedAt], ['21', 'x'], '已經封起來的不改');
+    // 整包的錢記在第二筆沒動到的列：那一列的版本也要加
+    await clean(B, { 0: over(21), 1: Object.assign({}, same0, over(21)) });
+    assert.ok((await B.api(B.admin, 'joinOrders', { groups: [[a, b]], on: true, noCut: [a], seen: await see(B, [a, b]) })).ok);
+    await B.put({ [b]: { refund: '21' } });
+    const v = (await B.get(b)).version;
+    assert.ok((await B.api(B.admin, 'setWish', { act: 'meet', orderIds: [a], noCut: [a, b], seen: await see(B, [a, b]) })).ok);
+    x = await B.get(b);
+    assert.deepStrictEqual([x.refund, x.version], ['', v + 1], '見面都抵掉了，版本只加一次');
+  });
+
+  await both('兩筆一起面交：客人看到的是全部加起來的金額和筆數；一筆取消就只算自己', async (B) => {
+    await clean(B, { 1: same0 });
+    const [a, b] = IDS;
+    const seen = await see(B, [a, b]);
+    assert.ok((await B.api(B.admin, 'joinOrders', { groups: [[a, b]], on: true, seen })).ok);
+    assert.ok((await B.api(B.admin, 'setWish', { act: 'meet', orderIds: [a], seen })).ok);
+    assert.deepStrictEqual(await pay(B, 'wish0@example.com', a), [2, 2, 'wait']);
+    await B.put({ [b]: { payStatus: '已取消' } });
+    assert.deepStrictEqual(await pay(B, 'wish0@example.com', a), [1, 1, 'wait']);
+  });
+
+  await both('兩筆一起面交、其中一筆缺貨：可以自己按到貨；交貨還是要整包一起', async (B) => {
+    await clean(B, { 1: same0 });
+    const [a, b] = IDS;
+    const seen = await see(B, [a, b]);
+    const up = async (id, shipStatus) => (await B.api(B.admin, 'update', { changes: [{ orderId: id, version: (await B.get(id)).version, fields: { shipStatus } }] })).results[0];
+    assert.ok((await B.api(B.admin, 'joinOrders', { groups: [[a, b]], on: true, seen })).ok);
+    assert.ok((await up(a, '缺貨')).ok);
+    assert.ok((await B.api(B.admin, 'setWish', { act: 'meet', orderIds: [a], seen })).ok);
+    assert.ok((await up(a, '未匯入')).ok, '到貨了');
+    assert.strictEqual((await up(a, '已出貨')).reason, 'JOINED', '不能只交一筆');
+    assert.ok((await B.api(B.admin, 'setWish', { act: 'done', orderIds: [a] })).ok);
+    assert.strictEqual((await up(a, '未匯入')).reason, 'JOINED', '不能只改回一筆');
   });
 
   await both('只有團主和系統管理者能用；亂傳的內容不收', async (B) => {

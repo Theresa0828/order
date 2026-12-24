@@ -143,6 +143,8 @@
   // 面交時要付的錢：只有商品金額，沒有運費
   function meetPay(o) {
     const n = Number(((last && last.settings) || {}).hmItem) * (o.payUnits === undefined ? 1 : o.payUnits);
+    const k = o.together || 1; // 幾筆一起面交：金額是全部加起來的，要講清楚，不然他會以為每筆都要付
+    if (k > 1) return n > 0 ? '和你的另外 ' + (k - 1) + ' 筆一起，見面時一次付 ' + money(n) : n === 0 ? '和你的另外 ' + (k - 1) + ' 筆一起，錢都付清了，見面不用再付' : '';
     return n > 0 ? '見面時這筆要付 ' + money(n) : n === 0 ? '這筆的錢都付清了，見面不用再付' : '';
   }
 

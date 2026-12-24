@@ -1413,7 +1413,7 @@ function publicOrder_(r, t) {
     hmStore: String(r[F.hmStore] || ''), // 好賣+上的取件門市（匯入好賣+訂單檔後才有）
     shipNo: String(r[F.shipNo] || ''),
     packing: !!String(r[F.batch] || ''), // 排進出貨批次＝包貨理貨中（不給消費者看批次和序號）
-    together: r[F.join] ? joinIds_(r).length : 1, // 幾筆合成一包：取貨時付的錢、收到幾封簡訊都不一樣
+    together: packRows_(t, r).length, // 幾筆合成一包：取貨時付的錢、收到幾封簡訊都不一樣
     meet: !isMeet_(r) ? '' : r[F.shipStatus] === '已出貨' ? 'done' : 'wait', // 面交：不用填門市、不用確認取貨時間
     payUnits: payUnits_(packRows_(t, r)), // 取貨（或見面）時要付幾份商品金額（21）：匯款時沒先扣的不用再付
     noteCustomer: r[F.noteCustomer],
@@ -1499,6 +1499,8 @@ function apiUpdate_(user, changes) {
       if (!r || !r[F.join] || !(String(r[F.batch]) || isMeet_(r))) return;
       (isMeet_(r) ? ['shipStatus'] : ['payStatus', 'shipStatus', 'shipNo', 'haomaiNo']).forEach(function (k) {
         if (c.fields[k] === undefined || c.fields[k] === String(r[F[k]])) return;
+        // 面交：只有「交貨了」要整包一起；其中一筆缺貨、到貨可以自己改
+        if (isMeet_(r) && c.fields[k] !== '已出貨' && r[F.shipStatus] !== '已出貨') return;
         if (parcelOf_(t, r).some(function (j) { var q = ask[t.rows[j][F.orderId]]; return !q || q.fields[k] !== c.fields[k] || q.version !== Number(t.rows[j][F.version]); })) split[c.orderId] = 1;
       });
     });
@@ -2290,6 +2292,8 @@ function wishMark_(r, what, now, seen) {
 }
 /** 把算好的欄位寫進每一筆（沒變的不動、不加版本），並記更動紀錄 */
 function putWish_(t, rows, nexts, what, now, user, logs, touched) {
+  var before = refundPacks_(t, rows);
+  var bumped = {};
   rows.forEach(function (r, i) {
     var next = nexts[i];
     var show = Object.keys(next).filter(function (k) {
@@ -2304,18 +2308,40 @@ function putWish_(t, rows, nexts, what, now, user, logs, touched) {
       r[F[k]] = next[k];
     });
     bumpRow_(r, now, user);
+    bumped[r[F.orderId]] = 1;
     touched[t.byId[r[F.orderId]]] = 1;
   });
-  // 本來要把多匯的 21 放進包裹退他，現在直接抵掉了：不能又抵又退
-  rows.forEach(function (r) {
-    var over = overOf_(r);
-    if (!over || Number(r[F.refund]) !== over) return;
-    var left = overLeft_(packRows_(t, r), r);
-    if (left === over) return;
-    logs.push([now, user, what, r[F.orderId], FIELD_LABEL.refund, String(r[F.refund]), left ? String(left) : '', '多匯的已經抵掉，不用再退']);
-    r[F.refund] = left ? String(left) : '';
-    touched[t.byId[r[F.orderId]]] = 1;
+  // 本來要把多匯的 21 放進包裹退他，現在直接抵掉了：不能又抵又退。只有「要退的變少了」才改；團主自己填的金額不動
+  before.forEach(function (p) {
+    var left = p.rows.map(function (r) { return overLeft_(packRows_(t, r), r); });
+    if (left.reduce(function (a, b) { return a + b; }, 0) >= p.refund) return;
+    if (p.rows.some(function (r) { return String(r[F.labeledAt]) || r[F.shipStatus] === '已出貨'; })) return; // 包裹封起來了，錢已經在裡面
+    p.rows.forEach(function (r, i) {
+      var nv = left[i] ? String(left[i]) : '';
+      if (String(r[F.refund]) !== nv) {
+        logs.push([now, user, what, r[F.orderId], FIELD_LABEL.refund, String(r[F.refund]), nv, '多匯的已經抵掉，不用再退']);
+        r[F.refund] = nv;
+      }
+      if (String(r[F.packedAt])) { // 已經包好：錢變了要打開重包
+        logs.push([now, user, '退款改了，要重包', r[F.orderId], FIELD_LABEL.packedAt, String(r[F.packedAt]), '']);
+        r[F.packedAt] = '';
+      }
+      if (!bumped[r[F.orderId]]) bumpRow_(r, now, user);
+      touched[t.byId[r[F.orderId]]] = 1;
+    });
   });
+}
+/** 改之前先記下：退款剛好等於「多匯還要退的」的那幾包（整包的錢可能都記在第一筆，所以整包一起看） */
+function refundPacks_(t, rows) {
+  var seen = {};
+  return rows.map(function (r) {
+    if (seen[r[F.orderId]]) return null;
+    var pack = packRows_(t, r);
+    var p = { rows: pack, refund: 0 };
+    var left = 0;
+    pack.forEach(function (x) { seen[x[F.orderId]] = 1; p.refund += Number(x[F.refund]) || 0; left += overLeft_(pack, x); });
+    return p.refund && p.refund === left ? p : null;
+  }).filter(Boolean);
 }
 
 /** 和它同一包的每一筆（取消的不算） */
@@ -2332,11 +2358,14 @@ function payUnits_(rows) {
   var n = rows.filter(function (r) { return String(r[F.noCut]) !== '是'; }).length;
   return isMeet_(rows[0]) ? n : Math.max(1, n);
 }
+/** 這筆沒先扣的 21，有沒有真的抵掉一份（最少要收一份，所以不一定每筆都抵得掉）。和 common.js 的 GB.pile.cutUsed 一樣 */
+function cutUsed_(rows, r) {
+  var mine = rows.filter(function (x) { return String(x[F.noCut]) === '是'; }).map(function (x) { return String(x[F.orderId]); }).sort().indexOf(String(r[F.orderId]));
+  return mine >= 0 && mine < rows.length - payUnits_(rows);
+}
 /** 這筆多匯的錢，抵掉不用再收的 21 之後，還要退多少。和 common.js 的 GB.pile.extra 一樣 */
 function overLeft_(rows, r) {
-  var used = rows.length - payUnits_(rows);
-  var mine = rows.filter(function (x) { return String(x[F.noCut]) === '是'; }).map(function (x) { return String(x[F.orderId]); }).sort().indexOf(String(r[F.orderId]));
-  return Math.max(0, overOf_(r) - (mine >= 0 && mine < used ? Number(publicSettings_().hmItem) : 0));
+  return Math.max(0, overOf_(r) - (cutUsed_(rows, r) ? Number(publicSettings_().hmItem) : 0));
 }
 
 /**
@@ -2687,12 +2716,15 @@ function apiLabelPrint_(user, req) {
 }
 
 /** 團主自己寫的備註（內部、給消費者）提到多匯、要退錢：一定排最後包。沒先扣的 21 已經抵掉的不算。和 common.js 的 GB.pile.over 一樣 */
-var OVER_RE = /多[匯付繳轉]|匯多|溢[匯繳付收]|[匯轉付繳]款?多(?![久少次])|退款|要退|退[還回]?給?[他她]?(錢|差額)|(退[還回]?給?[他她]?|還給?[他她])(nt)?\$?\d+(?![\d組個條件筆張份包次\/月號日-])|多[給收]?了?(nt)?\$?\d+[元塊]/i;
-function noteOver_(r) {
-  return String(r[F.noCut]) !== '是' && [r[F.noteInternal], r[F.noteCustomer]].some(function (v) { return OVER_RE.test(toHalf_(String(v || '').replace(HM_BACK_RE, '')).replace(/\s+/g, '')); });
+var OVER_RE = /多[匯付繳轉]|溢[匯繳付收]|[匯轉付繳]款?多(?![久少次])|退款|要退|退[還回]?給?[他她]?(錢|差額)|(退[還回]?給?[他她]?|還給?[他她])(nt)?\$?\d+(?![\d組個條件筆張份包次\/月號日-])|多[給收]?了?(nt)?\$?\d+[元塊]/i;
+var NOT_OVER_RE = /差不多|[請要需][他她您你]?再?多[匯付繳轉收](?![了的到])/g; // 「差不多 50 元」「還要多付 21」「請他多匯 21」不是多匯
+/** pack＝同一包的每一筆（沒給＝只有自己）：這筆多匯的錢都拿去抵 21 了，就不用再退 */
+function noteOver_(r, pack) {
+  var says = [r[F.noteInternal], r[F.noteCustomer]].some(function (v) { return OVER_RE.test(toHalf_(String(v || '').replace(HM_BACK_RE, '')).replace(/\s+/g, '').replace(NOT_OVER_RE, '、')); });
+  return says && !(cutUsed_(pack || [r], r) && overOf_(r) <= Number(publicSettings_().hmItem));
 }
 /** 出貨幫手看到的一筆：只有包貨、貼單需要的資料（不給 Email、完整電話、金額、匯款資料） */
-function shipItem_(r) {
+function shipItem_(r, pack) {
   var d = normPhone_(r[F.phone]);
   return {
     orderId: r[F.orderId],
@@ -2715,7 +2747,7 @@ function shipItem_(r) {
     shipOn: readMark_(r).ship, // 預計哪天寄
     arrive: readMark_(r).arrive,
     refund: Number(r[F.refund]) || 0, // 要放進包裹退給他多少錢
-    over: noteOver_(r), // 團主備註寫了多匯：排最後包。只給有沒有，不給備註內容
+    over: noteOver_(r, pack), // 團主備註寫了多匯：排最後包。只給有沒有，不給備註內容
     hold: r[F.payStatus] === '下單成功' ? shipHold_(r) : '', // 改過寄出日、他還沒說可以：包裹先放旁邊
     cancelled: r[F.payStatus] !== '下單成功', // 排進批次後才取消的：要拿出來，不要寄
     also: [], // 合成一包的其他筆（見 shipItems_）
@@ -2724,7 +2756,7 @@ function shipItem_(r) {
 }
 /** 一包一個：合成一包的併成一個，用第一筆代表，其他筆的款式放在 also */
 function shipParcel_(t, r) {
-  var all = parcelOf_(t, r).map(function (i) { return shipItem_(t.rows[i]); });
+  var all = parcelOf_(t, r).map(function (i) { return shipItem_(t.rows[i], packRows_(t, t.rows[i])); });
   var x = all[0];
   if (all.length < 2) return x;
   x.also = all.slice(1).map(function (y) { return { orderId: y.orderId, product: y.product, variant: y.variant, qty: y.qty }; });

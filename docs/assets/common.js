@@ -277,16 +277,21 @@
     return name && p.length === 2 && (p[0] === name || BLANK_OPT.test(p[0])) ? p[1] : v;
   }
   const countStyles = (xs) => { const m = new Map(); xs.forEach((x) => { const v = String(x.variant || '').trim(); m.set(v, (m.get(v) || 0) + 1); }); return Array.from(m); };
-  const OVER_RE = /多[匯付繳轉]|匯多|溢[匯繳付收]|[匯轉付繳]款?多(?![久少次])|退款|要退|退[還回]?給?[他她]?(錢|差額)|(退[還回]?給?[他她]?|還給?[他她])(nt)?\$?\d+(?![\d組個條件筆張份包次\/月號日-])|多[給收]?了?(nt)?\$?\d+[元塊]/i; // 和 Code.gs 的 OVER_RE 一樣
+  const OVER_RE = /多[匯付繳轉]|溢[匯繳付收]|[匯轉付繳]款?多(?![久少次])|退款|要退|退[還回]?給?[他她]?(錢|差額)|(退[還回]?給?[他她]?|還給?[他她])(nt)?\$?\d+(?![\d組個條件筆張份包次\/月號日-])|多[給收]?了?(nt)?\$?\d+[元塊]/i; // 和 Code.gs 的 OVER_RE 一樣
+  const NOT_OVER_RE = /差不多|[請要需][他她您你]?再?多[匯付繳轉收](?![了的到])/g; // 「差不多 50 元」「還要多付 21」「請他多匯 21」不是多匯（和 Code.gs 一樣）
+  const saysOver = (o) => [o.noteInternal, o.noteCustomer].some((v) => OVER_RE.test(half(String(v || '').replace(/【好賣\+退件[^】]*】\s*/g, '')).replace(/\s+/g, '').replace(NOT_OVER_RE, '、')));
   const pile = {
     learn: learnNames,
+    hmItem: 21, // 開賣場的商品金額；後台載入設定後會換成設定的數字
     learnAll(orders) { new Set(orders.map((o) => o.product)).forEach((c) => learnNames(c, countStyles(orders.filter((o) => o.product === c)))); },
     // 要放退款的、兩筆合成一包的：每一包都不一樣，不能混著拿。自己一堆，排在最後面包
     refund: (x) => Number(x.refund) || 0,
     also: (x) => x.also || [], // 合成一包的其他筆
     all: (x) => [x].concat(pile.also(x)),
     // 團主自己寫的備註提到多匯、要退錢：一定排最後包（和 Code.gs 的 noteOver_ 一樣）。出貨幫手拿到的只有 over 這個是或否
-    over: (x) => pile.all(x).some((y) => y.over === true || (y.noCut !== '是' && [y.noteInternal, y.noteCustomer].some((v) => OVER_RE.test(half(String(v || '').replace(/【好賣\+退件[^】]*】\s*/g, '')).replace(/\s+/g, ''))))),
+    over: (x) => pile.all(x).some((y) => y.over === true || pile.noteOver(y, pile.all(x))),
+    /** 這一筆的備註寫了多匯。xs＝同一包的每一筆：多匯的錢都拿去抵 21 了，就不用再退 */
+    noteOver: (y, xs) => saysOver(y) && !(pile.cutUsed(xs || [y], y) && wish.over(y) <= pile.hmItem),
     noMoney: (x) => pile.over(x) && !pile.refund(x), // 寫了多匯，還沒填要放多少錢
     last: (x) => pile.refund(x) > 0 || pile.also(x).length > 0 || pile.over(x),
     LAST: 'last',
@@ -308,10 +313,12 @@
     live: (xs) => { const a = xs.filter((x) => x.payStatus !== '已取消' && x.payStatus !== '已退款'); return a.length ? a : xs; }, // 取消的不算
     units: (xs) => { const a = pile.live(xs); const n = a.filter((x) => x.noCut !== '是').length; return a[0].deliver === '面交' ? n : Math.max(1, n); },
     /** 這筆多匯的錢（over），抵掉不用再收的 21 之後還要退多少（和 Code.gs 的 overLeft_ 一樣） */
-    extra(xs, x, over, item) {
+    extra: (xs, x, over, item) => Math.max(0, over - (pile.cutUsed(xs, x) ? item : 0)),
+    /** 這筆沒先扣的 21，有沒有真的抵掉一份（和 Code.gs 的 cutUsed_ 一樣） */
+    cutUsed(xs, x) {
       const a = pile.live(xs);
       const i = a.filter((y) => y.noCut === '是').map((y) => y.orderId).sort().indexOf(x.orderId);
-      return Math.max(0, over - (i >= 0 && i < a.length - pile.units(a) ? item : 0));
+      return i >= 0 && i < a.length - pile.units(a);
     },
     key: (x) => (pile.last(x) ? pile.LAST : styleOf(x) + '|' + qtyOf(x)),
     one: (x) => [styleOf(x), '×' + qtyOf(x)].filter(Boolean).join(' '),

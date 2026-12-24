@@ -261,7 +261,7 @@
       storeHint: r[F.storeCode] ? null : (() => { const x = storeHint(r[F.store]); return x.code || x.name ? x : null; })(),
       storeBad: storeState(r).state === 'bad' && !storeLocked(r) ? { official: storeState(r).official, byName: storeState(r).byName } : null,
       storeLocked: !!storeLocked(r), phoneBad: phoneAsk(r), phoneOk: !!phoneChecked(r), ship: publicShip(r, db), shipAgain: r[F.payStatus] === '下單成功' && !isMeet(r) && r[F.shipStatus] === '未匯入' && !!shipMark(r).ship && !shipTime(r, db), hmStore: String(r[F.hmStore] || ''), shipNo: String(r[F.shipNo] || ''), packing: !!String(r[F.batch] || ''),
-      together: r[F.join] ? joinIds(r).length : 1, meet: !isMeet(r) ? '' : r[F.shipStatus] === '已出貨' ? 'done' : 'wait', payUnits: GB.pile.units(packRows(db, r).map(objOf)), noteCustomer: r[F.noteCustomer], haomaiNo: r[F.haomaiNo] || '', name: maskName(r[F.name]), phone: maskPhone(r[F.phone]), updatedAt: r[F.updatedAt],
+      together: packRows(db, r).length, meet: !isMeet(r) ? '' : r[F.shipStatus] === '已出貨' ? 'done' : 'wait', payUnits: GB.pile.units(packRows(db, r).map(objOf)), noteCustomer: r[F.noteCustomer], haomaiNo: r[F.haomaiNo] || '', name: maskName(r[F.name]), phone: maskPhone(r[F.phone]), updatedAt: r[F.updatedAt],
       msgs: (db.msgs || []).filter((m) => m[1] === r[F.orderId] && (m[2] === '消費者' || m[2] === '團主')).map((m) => Object.assign({ t: m[0], me: m[2] === '消費者', x: m[4] }, m[5] ? { img: m[5] } : {})),
     };
   }
@@ -699,23 +699,34 @@
   const wishMark = (r, what, seen) => { const x = seenOf(r, seen); return x ? [what, now(), Math.max(0, Math.floor(Number(x.msgs)) || 0), GB.wish.mark(objOf(r), String(x.note || '').trim(), String(x.own || '').trim())].join('｜') : ''; };
   function putWish(db, rs, nexts, what, email, out) {
     const cut = (v) => { const p = String(v || '').split('｜'); return [p[0]].concat(p.slice(2)).join('｜'); }; // 只差時間＝同一個決定按兩次
+    const owed = (r) => { const o = objOf(r); return GB.pile.extra(packRows(db, r).map(objOf), o, GB.wish.over(o), HM.hmItem); };
+    const total = (xs) => xs.reduce((a, b) => a + b, 0);
+    const met = new Set(); const bumped = new Set();
+    const before = rs.map((r) => { // 退款剛好等於「多匯還要退的」的那幾包
+      if (met.has(r)) return null;
+      const pack = packRows(db, r);
+      pack.forEach((x) => met.add(x));
+      const refund = total(pack.map((x) => Number(x[F.refund]) || 0));
+      return refund && refund === total(pack.map(owed)) ? { rows: pack, refund } : null;
+    }).filter(Boolean);
     rs.forEach((r, i) => {
       const next = nexts[i];
       const show = Object.keys(next).filter((k) => (k === 'wishSeen' ? cut(r[F[k]]) !== cut(next[k]) : String(r[F[k]] || '') !== next[k]));
       if (!show.length) return;
       const text = (k, v) => (k === 'wishSeen' ? String(v || '').split('｜')[0] : String(v || ''));
       show.forEach((k) => { db.log.push([now(), email, what, r[F.orderId], LABELS[k], text(k, r[F[k]]), text(k, next[k])]); r[F[k]] = next[k]; });
-      bump(r, email); out.add(r);
+      bump(r, email); bumped.add(r); out.add(r);
     });
-    rs.forEach((r) => { // 本來要退的多匯，現在抵掉了：不能又抵又退
-      const o = objOf(r);
-      const over = GB.wish.over(o);
-      if (!over || Number(o.refund) !== over) return;
-      const left = GB.pile.extra(packRows(db, r).map(objOf), o, over, HM.hmItem);
-      if (left === over) return;
-      db.log.push([now(), email, what, o.orderId, LABELS.refund, String(o.refund), left ? String(left) : '', '多匯的已經抵掉，不用再退']);
-      r[F.refund] = left ? String(left) : '';
-      out.add(r);
+    before.forEach((p) => { // 本來要退的多匯，現在抵掉了：不能又抵又退。團主自己填的金額不動
+      const left = p.rows.map(owed);
+      if (total(left) >= p.refund || p.rows.some((r) => r[F.labeledAt] || r[F.shipStatus] === '已出貨')) return;
+      p.rows.forEach((r, i) => {
+        const nv = left[i] ? String(left[i]) : '';
+        if (String(r[F.refund] || '') !== nv) { db.log.push([now(), email, what, r[F.orderId], LABELS.refund, String(r[F.refund] || ''), nv, '多匯的已經抵掉，不用再退']); r[F.refund] = nv; }
+        if (r[F.packedAt]) { db.log.push([now(), email, '退款改了，要重包', r[F.orderId], LABELS.packedAt, r[F.packedAt], '']); r[F.packedAt] = ''; }
+        if (!bumped.has(r)) bump(r, email);
+        out.add(r);
+      });
     });
   }
   const WISH_ACTS = { meet: '標成面交', send: '照常寄', done: '面交交貨了', undone: '改回還沒面交', clear: '重選怎麼寄' };
@@ -777,17 +788,17 @@
     const m = shipMark(r);
     return !b || (m.ship === b.ship && m.arrive === b.arrive && m.ans === '可以') ? '' : '還沒確認這一批的取貨時間（' + GB.ship.md(b.ship) + ' 寄）';
   }
-  function shipItem(r) {
+  function shipItem(r, pack) {
     const d = String(r[F.phone]).replace(/\D/g, '');
     return {
       orderId: r[F.orderId], product: r[F.product], productName: r[F.productName], variant: r[F.variant], qty: r[F.qty], name: String(r[F.name] || ''),
       last3: d.length >= 3 ? d.slice(-3) : '', storeCode: String(r[F.storeCode] || ''), storeName: String(r[F.storeName] || ''), hmStore: String(r[F.hmStore] || ''),
       haomaiNo: String(r[F.haomaiNo] || ''), shipNo: String(r[F.shipNo] || ''), batch: String(r[F.batch] || ''), seq: Number(r[F.seq]) || 0,
-      packed: !!String(r[F.packedAt] || ''), labeled: !!String(r[F.labeledAt] || ''), shipStatus: r[F.shipStatus], shipOn: shipMark(r).ship, arrive: shipMark(r).arrive, refund: Number(r[F.refund]) || 0, over: GB.pile.over(objOf(r)), hold: r[F.payStatus] === '下單成功' ? shipHold(r) : '', cancelled: r[F.payStatus] !== '下單成功', also: [], updatedAt: r[F.updatedAt],
+      packed: !!String(r[F.packedAt] || ''), labeled: !!String(r[F.labeledAt] || ''), shipStatus: r[F.shipStatus], shipOn: shipMark(r).ship, arrive: shipMark(r).arrive, refund: Number(r[F.refund]) || 0, over: GB.pile.noteOver(objOf(r), (pack || [r]).map(objOf)), hold: r[F.payStatus] === '下單成功' ? shipHold(r) : '', cancelled: r[F.payStatus] !== '下單成功', also: [], updatedAt: r[F.updatedAt],
     };
   }
   function shipParcel(db, r) {
-    const all = parcelOf(db, r).map(shipItem);
+    const all = parcelOf(db, r).map((x) => shipItem(x, packRows(db, x)));
     const x = all[0];
     if (all.length < 2) return x;
     return Object.assign(x, { also: all.slice(1).map((y) => ({ orderId: y.orderId, product: y.product, variant: y.variant, qty: y.qty })), refund: all.reduce((n, y) => n + y.refund, 0), over: all.some((y) => y.over),
@@ -1324,6 +1335,7 @@
         if (!r || !r[F.join] || !(r[F.batch] || isMeet(r))) return;
         (isMeet(r) ? ['shipStatus'] : ['payStatus', 'shipStatus', 'shipNo', 'haomaiNo']).forEach((k) => {
           if (!(k in c.fields) || c.fields[k] === String(r[F[k]])) return;
+          if (isMeet(r) && c.fields[k] !== '已出貨' && r[F.shipStatus] !== '已出貨') return; // 面交：只有交貨要整包一起
           if (parcelOf(db, r).some((x) => { const q = askOf[x[F.orderId]]; return !q || q.fields[k] !== c.fields[k] || q.version !== x[F.version]; })) split[c.orderId] = 1;
         });
       });

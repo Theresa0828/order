@@ -59,7 +59,17 @@ ov[0].noteInternal = '他多匯 50'; ov[1].noteCustomer = '多 匯 100 元，出
 assert.deepStrictEqual(Array.from(pile.group(ov), (g) => g.name + '=' + g.items.length), ['一組20條 ×1=3', '最後包的=2'], '客人自己寫的、好賣+退件的原因不算');
 assert.ok(ov.slice().sort(pile.cmp).slice(-2).every(pile.over), '序號也排最後');
 assert.deepStrictEqual([pile.noMoney(ov[0]), pile.noMoney(Object.assign({ refund: '50' }, ov[0]))], [true, false]);
-assert.strictEqual(pile.over({ noteInternal: '多匯 21', noCut: '是' }), false, '沒先扣的 21 已經抵掉，不用再退');
+assert.strictEqual(pile.over({ orderId: 'A-1', deliver: '面交', noteInternal: '多匯 21', noCut: '是' }), false, '沒先扣的 21 已經抵掉，不用再退');
+// 兩筆裝一包：抵得掉的不提醒；多匯超過 21、或兩筆都沒先扣（只抵得掉一筆）的，還有錢要退，要提醒
+const pk = (n1, more1, n2, more2) => pile.noMoney(Object.assign({ orderId: 'A-1', noteInternal: n1, also: [Object.assign({ orderId: 'A-2', noteInternal: n2 }, more2)] }, more1));
+const cutBy = (n) => ({ noCut: '是', amountCheck: '不符（多 ' + n + '）' });
+assert.strictEqual(pk('', {}, '多匯 21', cutBy(21)), false);
+assert.strictEqual(pk('', {}, '多匯 71', cutBy(71)), true, '抵掉 21，還要退 50');
+assert.strictEqual(pk('多匯 21', cutBy(21), '多匯 21', cutBy(21)), true, '兩筆都沒先扣，還要退 21');
+assert.strictEqual(pk('', {}, '多匯 71', Object.assign({ refund: '' }, cutBy(71))), true);
+// 在問、在估計、請他補錢的，不是多匯
+['問他匯多少', '匯多久了', '差不多 50 元到', '還要多付 21', '請多匯 21 補差額', '請他多匯 21', '要多收 50 元'].forEach((v) => assert.strictEqual(pile.over({ noteInternal: v }), false, v));
+['他匯多了', '匯多 50', '要多匯的錢放包裹', '多匯多少要問他', '差不多多匯 50', '多匯，要他給帳號'].forEach((v) => assert.strictEqual(pile.over({ noteInternal: v }), true, v));
 assert.strictEqual(pile.last({ over: true, qty: 1 }), true, '出貨幫手只拿到是或否');
 // 多匯的各種寫法；數字後面接「組、條、月」等的是在講數量或日期，不算
 const says = (v) => pile.over({ noteInternal: v });

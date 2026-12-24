@@ -2080,7 +2080,7 @@ test('合成一包：整條出貨流程都是一包（同序號、一列匯單�
   const hp = 'refund.helper@gmail.com';
   sameGuy([a, b]); sameGuy([c]);
   assert.ok(join([a, b]).ok);
-  assert.strictEqual(gas.publicOrder_(byId(b), {}, {}).together, 2, '消費者看得到是 2 筆一包');
+  assert.strictEqual(gas.publicOrder_(byId(b), gas.readOrders_()).together, 2, '消費者看得到是 2 筆一包');
   assert.strictEqual(gas.publicOrder_(byId(c), {}, {}).together, 1);
   // 只帶其中一筆，整組一起排、序號一樣
   const mk = call(owner, 'makeBatch', { product: 'A', orderIds: [c, b] });
