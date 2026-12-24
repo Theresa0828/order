@@ -2687,7 +2687,7 @@ function apiLabelPrint_(user, req) {
 }
 
 /** 團主自己寫的備註（內部、給消費者）提到多匯、要退錢：一定排最後包。沒先扣的 21 已經抵掉的不算。和 common.js 的 GB.pile.over 一樣 */
-var OVER_RE = /多匯|匯多|溢匯|多付|退款|要退/;
+var OVER_RE = /多[匯付繳轉]|匯多|溢[匯繳付收]|[匯轉付繳]款?多(?![久少次])|退款|要退|退[還回]?給?[他她]?(錢|差額)|(退[還回]?給?[他她]?|還給?[他她])(nt)?\$?\d+(?![\d組個條件筆張份包次\/月號日-])|多[給收]?了?(nt)?\$?\d+[元塊]/i;
 function noteOver_(r) {
   return String(r[F.noCut]) !== '是' && [r[F.noteInternal], r[F.noteCustomer]].some(function (v) { return OVER_RE.test(toHalf_(String(v || '').replace(HM_BACK_RE, '')).replace(/\s+/g, '')); });
 }

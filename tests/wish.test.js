@@ -95,7 +95,7 @@ const pay = async (B, email, id) => { const o = (await B.api(email, 'myOrders'))
       const r = FIELDS.map(() => '');
       const o = { orderId: 'A-' + (1000 + i), product: pick(['A', 'B'], i), email: pick(['a.b+x@gmail.com', 'ab@gmail.com', 'c@example.com', '', 'AB@googlemail.com', 'u' + i + '@example.com'], i * 7), phone: pick(['0900000001', '０９００００００01', '', '0900-000-002', '123', '09' + (30000000 + i)], i * 5 + (i >> 3)),
         name: pick(['王一', '王 一', '李', '', '人' + i], i * 3 + (i >> 2)), social: pick(['@Abc_1', 'abc_1', 'ab', '', 'user' + i], i * 11 + (i >> 4)), buyerNote: pick(['', '謝謝', '一起寄', ' 面交 ', '一起｜寄'], i + (i >> 3)),
-        noteInternal: pick(['', '', '已私訊確認', '約好面交', '【好賣+退件：姓名和別筆一起】', '【好賣+退件：x】 要併單', '他多匯50', '【好賣+退件：退款】'], i * 3 + (i >> 4)), noteCustomer: pick(['', '', '', '要　退你 21'], i >> 2),
+        noteInternal: pick(['', '', '已私訊確認', '約好面交', '【好賣+退件：姓名和別筆一起】', '【好賣+退件：x】 要併單', '他多匯50', '【好賣+退件：退款】', '退他 ５０', '溢繳', '匯款多久了', '退 2 組'], i * 3 + (i >> 4)), noteCustomer: pick(['', '', '', '要　退你 21'], i >> 2),
         payStatus: pick(['下單成功', '待對帳', '已取消', '已退款'], i >> 1), shipStatus: pick(['未匯入', '未匯入', '已匯入好賣+', '已出貨'], i >> 2), amountCheck: pick(['相符', '不符（多 21）', '不符（多 16）', '不符（多 50）', '不符（少 21）', '未填', ''], i),
         wishSeen: pick(['', '照常寄｜t｜0｜', '同一包｜t｜1｜一起寄', '面交｜t｜0｜面交', '照常寄｜t｜0｜一起｜寄', '｜t｜0｜', '照常寄｜t｜0｜｜🔒約好面交', '照常寄｜t｜0｜謝謝｜🔒要併單', '面交｜t｜0｜一起寄｜🔒約好面交'], i * 13 + (i >> 5)), noCut: pick(['', '是'], i >> 3), deliver: pick(['', '', '面交'], i) };
       Object.keys(o).forEach((k) => { r[F[k]] = o[k]; });

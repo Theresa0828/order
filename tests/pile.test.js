@@ -61,4 +61,10 @@ assert.ok(ov.slice().sort(pile.cmp).slice(-2).every(pile.over), '序號也排最
 assert.deepStrictEqual([pile.noMoney(ov[0]), pile.noMoney(Object.assign({ refund: '50' }, ov[0]))], [true, false]);
 assert.strictEqual(pile.over({ noteInternal: '多匯 21', noCut: '是' }), false, '沒先扣的 21 已經抵掉，不用再退');
 assert.strictEqual(pile.last({ over: true, qty: 1 }), true, '出貨幫手只拿到是或否');
+// 多匯的各種寫法；數字後面接「組、條、月」等的是在講數量或日期，不算
+const says = (v) => pile.over({ noteInternal: v });
+['多匯 50', '匯多了', '溢匯', '溢繳 50', '溢付', '多付', '多轉50', '多繳 50', '匯款多了 50', '轉多了', '退款', '要退', '退他 50', '退他 50 元', '退給她５０', '退還 50', '退 $50', '退NT$50', '還他 50', '退他錢', '退差額', '多 50 元', '多給 50 元', '多收了 21 塊']
+  .forEach((v) => assert.strictEqual(says(v), true, v));
+['', '已私訊', '匯款多久了', '匯款多少', '退 2 組', '退他 12 條', '退 12/25 再說', '還他 2 個', '還 50 筆沒對', '多 2 組', '多買 50', '多給一張貼紙', '少匯 50 元，請補匯', '少 21 元', '退貨', '12/25 還沒回', '他多久會到', '還沒匯 50 元']
+  .forEach((v) => assert.strictEqual(says(v), false, v));
 console.log('分堆規則：通過');

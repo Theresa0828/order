@@ -277,6 +277,7 @@
     return name && p.length === 2 && (p[0] === name || BLANK_OPT.test(p[0])) ? p[1] : v;
   }
   const countStyles = (xs) => { const m = new Map(); xs.forEach((x) => { const v = String(x.variant || '').trim(); m.set(v, (m.get(v) || 0) + 1); }); return Array.from(m); };
+  const OVER_RE = /多[匯付繳轉]|匯多|溢[匯繳付收]|[匯轉付繳]款?多(?![久少次])|退款|要退|退[還回]?給?[他她]?(錢|差額)|(退[還回]?給?[他她]?|還給?[他她])(nt)?\$?\d+(?![\d組個條件筆張份包次\/月號日-])|多[給收]?了?(nt)?\$?\d+[元塊]/i; // 和 Code.gs 的 OVER_RE 一樣
   const pile = {
     learn: learnNames,
     learnAll(orders) { new Set(orders.map((o) => o.product)).forEach((c) => learnNames(c, countStyles(orders.filter((o) => o.product === c)))); },
@@ -285,7 +286,7 @@
     also: (x) => x.also || [], // 合成一包的其他筆
     all: (x) => [x].concat(pile.also(x)),
     // 團主自己寫的備註提到多匯、要退錢：一定排最後包（和 Code.gs 的 noteOver_ 一樣）。出貨幫手拿到的只有 over 這個是或否
-    over: (x) => pile.all(x).some((y) => y.over === true || (y.noCut !== '是' && [y.noteInternal, y.noteCustomer].some((v) => /多匯|匯多|溢匯|多付|退款|要退/.test(half(String(v || '').replace(/【好賣\+退件[^】]*】\s*/g, '')).replace(/\s+/g, ''))))),
+    over: (x) => pile.all(x).some((y) => y.over === true || (y.noCut !== '是' && [y.noteInternal, y.noteCustomer].some((v) => OVER_RE.test(half(String(v || '').replace(/【好賣\+退件[^】]*】\s*/g, '')).replace(/\s+/g, ''))))),
     noMoney: (x) => pile.over(x) && !pile.refund(x), // 寫了多匯，還沒填要放多少錢
     last: (x) => pile.refund(x) > 0 || pile.also(x).length > 0 || pile.over(x),
     LAST: 'last',
