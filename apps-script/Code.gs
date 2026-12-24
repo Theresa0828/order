@@ -105,9 +105,13 @@ var ORDER_FIELDS = [
   ['shipAsk', '取貨時間確認'],    // 本人說這次寄出能不能取貨（格式見 shipMark_）；寄出日改了就自動失效、重新確認
   ['refund', '隨包裹退款'],       // 多匯的錢要放進包裹退給他多少元；空白＝沒有。有寫的放在「最後包」那一堆
   ['join', '合成一包'],           // 同一團下兩筆、要裝同一包：每一筆都寫同一串編號（A-0005+A-0012），第一筆代表這一包（見 parcelOf_）
+  ['deliver', '取貨方式'],        // 空白＝寄全家；「面交」＝不寄，離開門市、分批、出貨
+  ['noCut', '沒先扣21'],          // 「是」＝匯款時沒先扣商品金額（21）。合成一包或面交時，這 21 就不用再收（見 payUnits_）
+  ['wishSeen', '特別要求已看'],   // 團主看過備註後選的：決定｜時間｜當時相關留言幾則｜當時備註（見 wishSeen_）；之後改備註或又留言就失效
 ];
 var ADDED_FIELDS = { haomaiNo: 1, haomaiAt: 1, storeCode: 1, storeName: 1, storeAt: 1, exportedAt: 1, hmStore: 1, shipNo: 1,
-  batch: 1, seq: 1, packedAt: 1, labeledAt: 1, storeCheck: 1, origin: 1, edited: 1, phoneCheck: 1, shipAsk: 1, refund: 1, join: 1 };
+  batch: 1, seq: 1, packedAt: 1, labeledAt: 1, storeCheck: 1, origin: 1, edited: 1, phoneCheck: 1, shipAsk: 1, refund: 1, join: 1,
+  deliver: 1, noCut: 1, wishSeen: 1 };
 var BATCH_MAX = 50; // 一批最多幾包（好賣+一次取得寄件編號、出貨幫手一次包得完）
 // 好賣+匯單：商品金額＋運費＝消費者取貨時付的錢（設定可改）
 var HM_ITEM_DEFAULT = 21;
@@ -245,7 +249,8 @@ function route_(req) {
     case 'dissolveBatch': return apiDissolveBatch_(email, req);
     case 'delayBatch': return apiDelayBatch_(email, req);
     case 'holdShip': return apiHoldShip_(email, req.orderId);
-    case 'joinOrders': return apiJoinOrders_(email, req.groups, req.on === true);
+    case 'joinOrders': return apiJoinOrders_(email, req.groups, req.on === true, req);
+    case 'setWish': return apiSetWish_(email, req);
     case 'labelPrint': return apiLabelPrint_(email, req);
     case 'rejectHaomai': return apiRejectHaomai_(email, req);
     case 'checkStores': return apiCheckStores_(email);
@@ -382,7 +387,7 @@ function apiMyOrders_(email) {
 function myOrdersData_(email) {
   var ne = normEmail_(email);
   var cache = CacheService.getScriptCache();
-  var key = 'q7_' + getDataVersion_() + '_' + keyedHash_(ne).slice(0, 32);
+  var key = 'q8_' + getDataVersion_() + '_' + keyedHash_(ne).slice(0, 32);
   var hit = cache.get(key);
   if (hit) return JSON.parse(hit);
   var t = readOrders_();
@@ -394,7 +399,7 @@ function myOrdersData_(email) {
     return r[F.orderId] && phones[normPhone_(r[F.phone])] && normEmail_(r[F.email]) !== ne &&
       r[F.payStatus] !== '已取消' && r[F.payStatus] !== '已退款';
   }).length;
-  var got = { orders: mine.map(function (r) { return publicOrder_(r); }), otherPhoneOrders: others };
+  var got = { orders: mine.map(function (r) { return publicOrder_(r, t); }), otherPhoneOrders: others };
   var str = JSON.stringify(got);
   if (str.length < 90000) cache.put(key, str, 600);
   return got;
@@ -416,7 +421,7 @@ function apiLookup_(phone, last5) {
   if (fails >= 5) throw userErr_('LIMIT', '這支電話試太多次了，請 1 小時後再試，或私訊團主');
   if (gfails >= LOOKUP_FAIL_CAP) throw userErr_('LIMIT', '查詢的人太多，請 10 分鐘後再試，或改用 Gmail 登入');
 
-  var key = 'p7_' + getDataVersion_() + '_' + keyedHash_(p).slice(0, 32);
+  var key = 'p8_' + getDataVersion_() + '_' + keyedHash_(p).slice(0, 32);
   var hit = cache.get(key);
   var orders;
   if (hit) {
@@ -425,7 +430,7 @@ function apiLookup_(phone, last5) {
     var t = readOrders_();
     orders = t.rows
       .filter(function (r) { return r[F.orderId] && normPhone_(r[F.phone]) === p; })
-      .map(function (r) { return publicOrder_(r); });
+      .map(function (r) { return publicOrder_(r, t); });
     var s = JSON.stringify(orders);
     if (s.length < 90000) cache.put(key, s, 600);
   }
@@ -459,8 +464,8 @@ function apiPreviewAs_(orderId) {
     email: String(row[F.email] || '').trim(),
     phone: /^09\d{8}$/.test(p) ? maskPhone_(p) : '',
     settings: publicSettings_(),
-    emailOrders: attachMsgs_(ne ? live.filter(function (r) { return normEmail_(r[F.email]) === ne; }).map(function (r) { return publicOrder_(r); }) : []),
-    phoneOrders: attachMsgs_(/^09\d{8}$/.test(p) ? live.filter(function (r) { return normPhone_(r[F.phone]) === p; }).map(function (r) { return publicOrder_(r); }) : []),
+    emailOrders: attachMsgs_(ne ? live.filter(function (r) { return normEmail_(r[F.email]) === ne; }).map(function (r) { return publicOrder_(r, t); }) : []),
+    phoneOrders: attachMsgs_(/^09\d{8}$/.test(p) ? live.filter(function (r) { return normPhone_(r[F.phone]) === p; }).map(function (r) { return publicOrder_(r, t); }) : []),
   };
 }
 
@@ -537,7 +542,7 @@ function apiSetStore_(who, req) {
       bumpDataVersion_();
       cache.put(rk, String(tries + 1), 3600);
     }
-    var orders = targets.map(function (k) { return publicOrder_(t.rows[k]); });
+    var orders = targets.map(function (k) { return publicOrder_(t.rows[k], t); });
     return { ok: true, orders: attachMsgs_(orders), count: logs.length };
   });
 }
@@ -591,7 +596,7 @@ function apiSetPhone_(email, req) {
     });
     writeLogged_(t, touched, logs);
     bumpDataVersion_();
-    return { ok: true, orders: attachMsgs_(Object.keys(touched).map(function (k) { return publicOrder_(t.rows[Number(k)]); })), count: logs.length };
+    return { ok: true, orders: attachMsgs_(Object.keys(touched).map(function (k) { return publicOrder_(t.rows[Number(k)], t); })), count: logs.length };
   });
 }
 
@@ -647,7 +652,7 @@ function apiCheckPhone_(who, req) {
       });
       bumpDataVersion_();
     }
-    return { ok: true, same: true, count: hits.length, orders: attachMsgs_(hits.map(function (k) { return publicOrder_(t.rows[k]); })) };
+    return { ok: true, same: true, count: hits.length, orders: attachMsgs_(hits.map(function (k) { return publicOrder_(t.rows[k], t); })) };
   });
 }
 
@@ -661,6 +666,7 @@ function phoneOk_(r) {
 
 /** 核對後發現電話不對，為什麼不能自己改（空字串＝可以改）。開始包貨後，包裹上已經寫了手機末 3 碼，要團主一起改 */
 function phoneKeepText_(r) {
+  if (isMeet_(r)) return '這筆是面交，要改手機請留言給團主';
   if (storeLocked_(r)) return '團主已經交給好賣+寄送，要改手機請留言給團主';
   return r[F.batch] ? '團主已經開始包貨，要改手機請留言給團主' : '';
 }
@@ -808,7 +814,7 @@ function shipTime_(r) {
 }
 /** 現在能不能回答（下單成功、還沒寄出；分批後就固定了，除非團主晚幾天寄） */
 function shipOpen_(r, t) {
-  if (!t || r[F.payStatus] !== '下單成功') return false;
+  if (!t || r[F.payStatus] !== '下單成功' || isMeet_(r)) return false;
   if (r[F.shipStatus] !== '未匯入' && r[F.shipStatus] !== '已匯入好賣+') return false;
   return String(r[F.batch]) ? (t.ans === '' || t.extra === '延後') && t.ship >= today_() : r[F.shipStatus] === '未匯入';
 }
@@ -908,7 +914,7 @@ function apiShipAnswer_(who, req) {
       t.sh.getRange(k + 2, F.shipAsk + 1, 1, 1).setValues([[safeCell_(t.rows[k][F.shipAsk])]]);
     });
     bumpDataVersion_();
-    return { ok: true, count: hits.length, orders: attachMsgs_(hits.map(function (k) { return publicOrder_(t.rows[k]); })) };
+    return { ok: true, count: hits.length, orders: attachMsgs_(hits.map(function (k) { return publicOrder_(t.rows[k], t); })) };
   });
 }
 
@@ -916,6 +922,7 @@ function apiShipAnswer_(who, req) {
 function storeLocked_(r) {
   var p = r[F.payStatus];
   if (p === '已取消' || p === '已退款') return '這筆訂單' + p + '，不用填門市';
+  if (isMeet_(r)) return '這筆是面交，不用填門市';
   var s = r[F.shipStatus];
   if (s === '已匯入好賣+' || s === '已出貨' || s === '已在好賣+下單') return '團主已經交給好賣+寄送，要改門市請在「訂單問題聯絡」留言給團主';
   return '';
@@ -1373,12 +1380,13 @@ function apiMsgStatus_(user, orderId, status) {
 }
 
 function publicShip_(r) {
-  var t = r[F.payStatus] === '下單成功' && r[F.shipStatus] !== '缺貨' ? shipTime_(r) : null;
+  var t = r[F.payStatus] === '下單成功' && !isMeet_(r) && r[F.shipStatus] !== '缺貨' ? shipTime_(r) : null;
   if (!t) return null;
   return { date: t.ship, arrive: t.arrive, pickBy: addDays_(t.arrive, PICK_DAYS - 1), askBy: t.askBy || '', ans: t.ans === '可以' ? 'yes' : t.ans === '不行' ? 'no' : '', after: t.ans === '不行' ? t.extra : '', open: shipOpen_(r, t), late: !!String(r[F.batch]) && t.extra === '延後' };
 }
 
-function publicOrder_(r) {
+/** 消費者看得到的一筆訂單。t＝整張訂單表（合成一包的要看另一筆，才知道取貨收多少） */
+function publicOrder_(r, t) {
   var sc = storeCheckOf_(r);
   var hint = r[F.storeCode] ? null : storeHint_(r[F.store]);
   return {
@@ -1400,12 +1408,14 @@ function publicOrder_(r) {
     storeBad: sc.state === 'bad' && !storeLocked_(r) ? { official: sc.official, byName: sc.byName } : null, // 店號和店名對不起來，請他改
     phoneBad: phoneAskText_(r), // 電話哪裡不對（例：少 1 碼），請他更正；空字串＝沒問題
     phoneOk: phoneOk_(r), // 本人核對過手機了
-    shipAgain: r[F.payStatus] === '下單成功' && r[F.shipStatus] === '未匯入' && !!readMark_(r).ship && !shipTime_(r), // 問過、但那個日期不算了：等團主重選
+    shipAgain: r[F.payStatus] === '下單成功' && !isMeet_(r) && r[F.shipStatus] === '未匯入' && !!readMark_(r).ship && !shipTime_(r), // 問過、但那個日期不算了：等團主重選
     ship: publicShip_(r), // 預計哪天寄、哪天到店、他回答了沒；null＝團主還沒選寄出日
     hmStore: String(r[F.hmStore] || ''), // 好賣+上的取件門市（匯入好賣+訂單檔後才有）
     shipNo: String(r[F.shipNo] || ''),
     packing: !!String(r[F.batch] || ''), // 排進出貨批次＝包貨理貨中（不給消費者看批次和序號）
     together: r[F.join] ? joinIds_(r).length : 1, // 幾筆合成一包：取貨時付的錢、收到幾封簡訊都不一樣
+    meet: !isMeet_(r) ? '' : r[F.shipStatus] === '已出貨' ? 'done' : 'wait', // 面交：不用填門市、不用確認取貨時間
+    payUnits: payUnits_(packRows_(t, r)), // 取貨（或見面）時要付幾份商品金額（21）：匯款時沒先扣的不用再付
     noteCustomer: r[F.noteCustomer],
     haomaiNo: String(r[F.haomaiNo] || ''), // 好賣+訂單編號（匯入好賣+訂單檔後才有）
     name: maskName_(r[F.name]),
@@ -1486,8 +1496,8 @@ function apiUpdate_(user, changes) {
     clean.forEach(function (c) { ask[c.orderId] = c; });
     clean.forEach(function (c) {
       var r = t.byId[c.orderId] === undefined ? null : t.rows[t.byId[c.orderId]];
-      if (!r || !r[F.join] || !String(r[F.batch])) return;
-      ['payStatus', 'shipStatus', 'shipNo', 'haomaiNo'].forEach(function (k) {
+      if (!r || !r[F.join] || !(String(r[F.batch]) || isMeet_(r))) return;
+      (isMeet_(r) ? ['shipStatus'] : ['payStatus', 'shipStatus', 'shipNo', 'haomaiNo']).forEach(function (k) {
         if (c.fields[k] === undefined || c.fields[k] === String(r[F[k]])) return;
         if (parcelOf_(t, r).some(function (j) { var q = ask[t.rows[j][F.orderId]]; return !q || q.fields[k] !== c.fields[k] || q.version !== Number(t.rows[j][F.version]); })) split[c.orderId] = 1;
       });
@@ -1512,15 +1522,18 @@ function apiUpdate_(user, changes) {
         results.push({ orderId: c.orderId, ok: false, reason: 'NOT_PAID' });
         return;
       }
+      // 面交的不進好賣+；「已出貨」＝已經交貨，不用核對手機和取貨時間
+      var meet = isMeet_(row);
+      if (meet && c.fields.shipStatus === '已匯入好賣+') { results.push({ orderId: c.orderId, ok: false, reason: 'MEET' }); return; }
       // 手機沒核對就不能出貨：在詳細資料直接改出貨狀態也一樣擋（已經交給好賣+過的不擋，例：缺貨後到貨）
-      if ((c.fields.shipStatus === '已匯入好賣+' || c.fields.shipStatus === '已出貨') && !phoneOk_(row) &&
+      if (!meet && (c.fields.shipStatus === '已匯入好賣+' || c.fields.shipStatus === '已出貨') && !phoneOk_(row) &&
           (row[F.shipStatus] === '未匯入' || (row[F.shipStatus] === '缺貨' && !String(row[F.exportedAt])))) {
         results.push({ orderId: c.orderId, ok: false, reason: 'PHONE_WAIT' });
         return;
       }
       // 取貨時間也一樣：沒說可以的不能直接改（這個功能上線前就排好的批次沒有日期，不擋）
       var mk = readMark_(row);
-      if ((c.fields.shipStatus === '已匯入好賣+' || c.fields.shipStatus === '已出貨') && mk.ans !== '可以' && !(String(row[F.batch]) && !mk.ship) &&
+      if (!meet && (c.fields.shipStatus === '已匯入好賣+' || c.fields.shipStatus === '已出貨') && mk.ans !== '可以' && !(String(row[F.batch]) && !mk.ship) &&
           (row[F.shipStatus] === '未匯入' || (row[F.shipStatus] === '缺貨' && !String(row[F.exportedAt])) || (c.fields.shipStatus === '已出貨' && shipHold_(row)))) {
         results.push({ orderId: c.orderId, ok: false, reason: 'TIME_WAIT' });
         return;
@@ -1926,6 +1939,7 @@ function apiExportHaomai_(user, orderIds) {
 /** 這筆為什麼不能匯出到好賣+（空字串＝可以） */
 function exportProblem_(r) {
   if (r[F.payStatus] !== '下單成功') return '還沒對帳成功';
+  if (isMeet_(r)) return MEET_TEXT;
   if (r[F.shipStatus] !== '未匯入') return '已經匯出過了（' + r[F.shipStatus] + '）';
   var why = dataProblem_(r);
   if (why) return why;
@@ -2029,7 +2043,7 @@ function apiImportHaomai_(user, items) {
     var now = nowStr_();
     var touched = {};
     var logs = [];
-    var out = { updated: 0, same: 0, shipped: 0, unknown: [], mismatch: [], cancelled: [], extra: [] };
+    var out = { updated: 0, same: 0, shipped: 0, unknown: [], mismatch: [], cancelled: [], extra: [], meet: [] };
     // 合成一包的：好賣+只有一張單（用第一筆的編號），資料要填到每一筆
     var each = [];
     clean.forEach(function (x) {
@@ -2054,6 +2068,7 @@ function apiImportHaomai_(user, items) {
         return;
       }
       var r = t.rows[i];
+      if (isMeet_(r)) { if (!x.mate) out.meet.push(x.orderId); return; } // 改成面交了，好賣+卻還有單：只提醒，不改訂單
       var hm = [x.storeCode, x.storeName].filter(String).join(' ');
       var next = {};
       if (String(r[F.haomaiNo]) !== x.haomaiNo) next.haomaiNo = x.haomaiNo;
@@ -2110,18 +2125,20 @@ function parcels_(rows) {
   rows.forEach(function (r) { n[r[F.batch] + '-' + r[F.seq]] = 1; });
   return Object.keys(n).length;
 }
-/** 為什麼不能裝同一包（空字串＝可以） */
-function samePack_(rows) {
+/** 為什麼不能裝同一包（空字串＝可以）。early＝分批前先說好要合，門市還沒填也可以（分批時會再檢查一次） */
+function samePack_(rows, early) {
   var a = rows[0];
   for (var i = 0; i < rows.length; i++) {
     var r = rows[i];
     var id = String(r[F.orderId]);
     if (r[F.product] !== a[F.product]) return '不是同一團的訂單';
     if (r[F.payStatus] !== '下單成功') return id + ' 還沒對帳成功，或取消了';
+    if (isMeet_(r)) return id + ' 是面交';
     if (r[F.shipStatus] === '缺貨') return id + ' 缺貨';
     if (r[F.shipStatus] !== a[F.shipStatus]) return id + ' 的出貨狀態不一樣';
     if (!normPhone_(r[F.phone]) || normPhone_(r[F.phone]) !== normPhone_(a[F.phone])) return id + ' 的手機不一樣';
-    if (!String(r[F.storeCode]) || String(r[F.storeCode]) !== String(a[F.storeCode])) return id + ' 的門市不一樣';
+    if (!early && !String(r[F.storeCode])) return id + ' 還沒填門市';
+    if (rows.some(function (x) { return String(x[F.storeCode]) && String(r[F.storeCode]) && String(x[F.storeCode]) !== String(r[F.storeCode]); })) return id + ' 的門市不一樣';
   }
   return '';
 }
@@ -2141,8 +2158,11 @@ function parcelProblem_(t, r, fn) {
 /**
  * 團主勾選「合成一包」（on），或拆開（on=false，給其中一筆就好）。groups：[[A-0005, A-0012], …]，有一組不行就全部不改。
  * 只能在分批前做；已經分批的包裹寫了序號，要先移出這一批。
+ * opt.noCut＝[匯款時沒先扣 21 的訂單編號]；opt.seen＝{ 訂單編號: 畫面上看到的 { note 備註, msgs 相關留言幾則 } }，有給才算看過備註了。
  */
-function apiJoinOrders_(user, groups, on) {
+function apiJoinOrders_(user, groups, on, opt) {
+  var noCut = opt && Array.isArray(opt.noCut) ? opt.noCut.map(String) : null;
+  var seen = cleanSeen_(opt && opt.seen);
   groups = (Array.isArray(groups) ? groups : []).map(function (g) {
     return (Array.isArray(g) ? g : []).map(String).filter(function (x, i, a) { return a.indexOf(x) === i; });
   });
@@ -2153,12 +2173,12 @@ function apiJoinOrders_(user, groups, on) {
     var now = nowStr_();
     var logs = [];
     var touched = {};
-    groups.forEach(function (ids) { joinOne_(t, ids, on, now, user, logs, touched); });
+    groups.forEach(function (ids) { joinOne_(t, ids, on, now, user, logs, touched, noCut, seen); });
     if (logs.length) { writeLogged_(t, touched, logs); bumpDataVersion_(); }
     return { ok: true, rows: Object.keys(touched).map(function (i) { return t.rows[Number(i)]; }) };
   });
 }
-function joinOne_(t, ids, on, now, user, logs, touched) {
+function joinOne_(t, ids, on, now, user, logs, touched, noCut, seen) {
   ids.forEach(function (id) { if (t.byId[id] === undefined) throw userErr_('NOT_FOUND', '找不到訂單 ' + id + '，請重新整理'); });
   var rows = ids.map(function (id) { return t.rows[t.byId[id]]; });
   var keys = {};
@@ -2173,25 +2193,202 @@ function joinOne_(t, ids, on, now, user, logs, touched) {
   var value = '';
   if (on) {
     if (old.some(function (r) { return ids.indexOf(String(r[F.orderId])) < 0; })) throw userErr_('STATE', '其中一筆已經和別筆合成一包，要先拆開');
-    var bad = samePack_(rows);
+    var bad = samePack_(rows, true);
     if (bad) throw userErr_('STATE', bad + '，不能合成一包');
     value = ids.slice().sort().join('+');
   }
-  all.forEach(function (r) {
-    if (String(r[F.join]) === value) return;
-    logs.push([now, user, on ? '合成一包' : '拆開，分開寄', r[F.orderId], FIELD_LABEL.join, String(r[F.join]), value]);
-    r[F.join] = value;
+  var what = on ? '合成一包' : '拆開，分開寄';
+  var nexts = all.map(function (r) { // 先算好每一筆，備註剛被改過的話一筆都不寫
+    var id = String(r[F.orderId]);
+    var meet = isMeet_(r);
+    return {
+      join: value,
+      noCut: on ? (noCut ? (noCut.indexOf(id) >= 0 ? '是' : '') : String(r[F.noCut])) : meet ? String(r[F.noCut]) : '',
+      wishSeen: wishMark_(r, on ? '同一包' : meet ? '面交' : '照常寄', now, seen),
+    };
+  });
+  putWish_(t, all, nexts, what, now, user, logs, touched);
+}
+
+// ---------- 特別要求：併單、面交、沒先扣 21。分批前一定要團主看過、選好怎麼寄 ----------
+// 判斷規則和 docs/assets/common.js 的 GB.wish 一樣（tests/wish.test.js 會比對）
+var MEET_TEXT = '這筆是面交，不用寄';
+var WISH_TEXT = '還沒選怎麼寄，請先到「📌 要先看的」選';
+var WISH_RE = /面交|自取|自領|當面|見面|親自|親取|親領|不用寄|不寄|[併并]|[並拼湊]單|合[並單寄包]|一起|一同|同一?[包箱]|同一?[個次]?(包裹|寄|出)|追加|加[購買訂點]|多[買訂]|再[買訂加]|另[外]?一?[筆單張]|[兩二2]\s*[筆單張]|[前上]一?[筆單張]/;
+function wishWord_(v) { return WISH_RE.test(toHalf_(v).replace(/\s+/g, '')); }
+function isMeet_(r) { return String(r[F.deliver]) === '面交'; }
+function wishGone_(r) { return r[F.payStatus] === '已取消' || r[F.payStatus] === '已退款'; }
+
+/** 他多匯多少（後台「金額比對」欄；負的、相符都算 0） */
+function overOf_(r) {
+  var m = String(r[F.amountCheck] || '').match(/不符（多\s*(\d+)）/);
+  return m ? Number(m[1]) : 0;
+}
+/** 剛好多匯 21（沒先扣）或 16（連 5 元包材也沒加）：可能沒先扣 21 */
+function overCut_(r, item) { var n = overOf_(r); return n > 0 && (n === item || n === item - 5); }
+
+/** 整張表先看一遍：每一團的同一個人（Email、手機、姓名、社群帳號）有哪些訂單，每一筆有幾則提到併單、面交的留言 */
+function wishIndex_(rows, messages) {
+  var ix = { by: {}, msgs: {}, item: Number(publicSettings_().hmItem) };
+  rows.forEach(function (r) {
+    if (!r[F.orderId] || wishGone_(r) || r[F.shipStatus] === '已出貨') return;
+    wishKeys_(r).forEach(function (k) { (ix.by[k] = ix.by[k] || []).push(String(r[F.orderId])); });
+  });
+  messages.forEach(function (m) { if (m.r === '消費者' && wishWord_(m.x)) ix.msgs[m.id] = (ix.msgs[m.id] || 0) + 1; });
+  return ix;
+}
+function wishKeys_(r) {
+  var p = r[F.product] + '|';
+  var tel = normPhone_(r[F.phone]);
+  var name = toHalf_(r[F.name]).replace(/\s+/g, '');
+  var social = toHalf_(r[F.social]).replace(/[\s@]+/g, '').toLowerCase();
+  return [normEmail_(r[F.email]) ? p + 'em:' + normEmail_(r[F.email]) : '', tel.length >= 8 ? p + 'tel:' + tel : '',
+    name.length >= 2 ? p + 'nm:' + name : '', social.length >= 3 ? p + 'so:' + social : ''].filter(String);
+}
+/** 為什麼要先看：note 備註、msg 留言、over 剛好多匯 21 或 16、same 同一個人下兩筆、maybe 可能是同一人 */
+function wishOf_(r, ix) {
+  if (wishGone_(r) || r[F.shipStatus] === '已出貨') return [];
+  var me = String(r[F.orderId]);
+  var twin = function (re) { return wishKeys_(r).some(function (k) { return re.test(k) && (ix.by[k] || []).some(function (id) { return id !== me; }); }); };
+  var same = twin(/^[^|]*\|(em|tel):/);
+  return [wishWord_(r[F.buyerNote]) ? 'note' : '', ix.msgs[me] ? 'msg' : '', overCut_(r, ix.item) ? 'over' : '',
+    same ? 'same' : '', !same && twin(/^[^|]*\|(nm|so):/) ? 'maybe' : ''].filter(String);
+}
+/** 團主選過的（空字串＝還沒選，或選了之後他又改備註、又留言提到，要重看一次） */
+function wishSeen_(r, ix) {
+  var p = String(r[F.wishSeen] || '').split('｜');
+  return p[0] && p.slice(3).join('｜') === String(r[F.buyerNote]).trim() && Number(p[2]) >= (ix.msgs[r[F.orderId]] || 0) ? p[0] : '';
+}
+/** 這筆還沒看過、不能分批 */
+function wishOpen_(r, ix) { return !wishSeen_(r, ix) && wishOf_(r, ix).length > 0; }
+
+/** 網頁送來「看到的備註和留言」：{ 訂單編號: { note, msgs } } */
+function cleanSeen_(v) {
+  if (!v || typeof v !== 'object') return null;
+  var out = {};
+  Object.keys(v).slice(0, 5000).forEach(function (id) { var x = v[id] || {}; out[id] = { note: String(x.note === undefined || x.note === null ? '' : x.note).trim(), msgs: Math.max(0, Math.floor(Number(x.msgs)) || 0) }; });
+  return out;
+}
+/** 記下「看過了」。用畫面上看到的留言則數：按下去之前他剛好又留言，才不會被當成看過 */
+function wishMark_(r, what, now, seen) {
+  var x = seen && has_(seen, String(r[F.orderId])) ? seen[String(r[F.orderId])] : null;
+  if (!x) return ''; // 沒有說看過（舊版網頁、按復原）：留在「要先看的」
+  if (x.note !== String(r[F.buyerNote]).trim()) throw userErr_('CONFLICT', r[F.orderId] + ' 的備註剛剛改過，請重新整理再看一次');
+  return [what, now, x.msgs, x.note].join('｜');
+}
+/** 把算好的欄位寫進每一筆（沒變的不動、不加版本），並記更動紀錄 */
+function putWish_(t, rows, nexts, what, now, user, logs, touched) {
+  rows.forEach(function (r, i) {
+    var next = nexts[i];
+    var show = Object.keys(next).filter(function (k) {
+      if (k !== 'wishSeen') return String(r[F[k]]) !== next[k];
+      var cut = function (v) { var p = String(v).split('｜'); return [p[0]].concat(p.slice(2)).join('｜'); }; // 只差時間＝同一個決定按兩次
+      return cut(r[F[k]]) !== cut(next[k]);
+    });
+    if (!show.length) return;
+    show.forEach(function (k) {
+      var text = function (v) { return k === 'wishSeen' ? String(v).split('｜')[0] : String(v); };
+      logs.push([now, user, what, r[F.orderId], FIELD_LABEL[k], text(r[F[k]]), text(next[k])]);
+      r[F[k]] = next[k];
+    });
     bumpRow_(r, now, user);
+    touched[t.byId[r[F.orderId]]] = 1;
+  });
+  // 本來要把多匯的 21 放進包裹退他，現在直接抵掉了：不能又抵又退
+  rows.forEach(function (r) {
+    var over = overOf_(r);
+    if (!over || Number(r[F.refund]) !== over) return;
+    var left = overLeft_(packRows_(t, r), r);
+    if (left === over) return;
+    logs.push([now, user, what, r[F.orderId], FIELD_LABEL.refund, String(r[F.refund]), left ? String(left) : '', '多匯的已經抵掉，不用再退']);
+    r[F.refund] = left ? String(left) : '';
     touched[t.byId[r[F.orderId]]] = 1;
   });
 }
 
-/** 這筆為什麼不能排進出貨批次（空字串＝可以） */
-function batchProblem_(r, into) {
+/** 和它同一包的每一筆（取消的不算） */
+function packRows_(t, r) {
+  if (!r[F.join] || !t || !t.byId) return [r];
+  var rows = parcelOf_(t, r).map(function (i) { return t.rows[i]; }).filter(function (x) { return x === r || !wishGone_(x); });
+  return rows.length ? rows : [r];
+}
+/**
+ * 取貨時商品金額（21）要收幾份：匯款時先扣了的，每筆收一份；沒先扣的不用再收。
+ * 寄好賣+最少要收一份（好賣+一張單最低 60），多的才退；面交沒有最低。和 common.js 的 GB.pile.units 一樣。
+ */
+function payUnits_(rows) {
+  var n = rows.filter(function (r) { return String(r[F.noCut]) !== '是'; }).length;
+  return isMeet_(rows[0]) ? n : Math.max(1, n);
+}
+/** 這筆多匯的錢，抵掉不用再收的 21 之後，還要退多少。和 common.js 的 GB.pile.extra 一樣 */
+function overLeft_(rows, r) {
+  var used = rows.length - payUnits_(rows);
+  var mine = rows.filter(function (x) { return String(x[F.noCut]) === '是'; }).map(function (x) { return String(x[F.orderId]); }).sort().indexOf(String(r[F.orderId]));
+  return Math.max(0, overOf_(r) - (mine >= 0 && mine < used ? Number(publicSettings_().hmItem) : 0));
+}
+
+/**
+ * 團主看過備註後選怎麼寄。req = { act, orderIds, noCut, seen }，合成一包的整包一起。
+ * act：meet 面交、send 照常寄（面交的改回寄送也是這個）、done 面交交貨了、undone 還沒交（按錯）、clear 重選。
+ * 有一筆不行就全部不改。裝同一包走 apiJoinOrders_。
+ */
+var WISH_ACTS = { meet: '標成面交', send: '照常寄', done: '面交交貨了', undone: '改回還沒面交', clear: '重選怎麼寄' };
+function apiSetWish_(user, req) {
+  var act = String(req.act || '');
+  if (!has_(WISH_ACTS, act)) throw userErr_('BAD_REQUEST', '未知的操作');
+  var ids = (Array.isArray(req.orderIds) ? req.orderIds : []).map(String);
+  if (!ids.length || ids.length > 500) throw userErr_('BAD_REQUEST', '請選訂單');
+  var noCut = Array.isArray(req.noCut) ? req.noCut.map(String) : null;
+  var seen = cleanSeen_(req.seen);
+  if ((act === 'meet' || act === 'send') && !seen) throw userErr_('BAD_REQUEST', '請重新整理後再選一次');
+  return withLock_(function () {
+    var t = ids.length <= 20 ? readOrdersFor_(ids, true) : readOrders_();
+    var now = nowStr_();
+    var at = {};
+    ids.forEach(function (id) {
+      if (t.byId[id] === undefined) throw userErr_('NOT_FOUND', '找不到訂單 ' + id + '，請重新整理');
+      packRows_(t, t.rows[t.byId[id]]).forEach(function (r) { at[r[F.orderId]] = r; });
+    });
+    var rows = Object.keys(at).map(function (id) { return at[id]; });
+    var nexts = rows.map(function (r) {
+      var why = wishStop_(r, act);
+      if (why) throw userErr_('STATE', r[F.orderId] + ' ' + why);
+      var id = String(r[F.orderId]);
+      if (act === 'meet') return { deliver: '面交', noCut: noCut ? (noCut.indexOf(id) >= 0 ? '是' : '') : String(r[F.noCut]), wishSeen: wishMark_(r, '面交', now, seen) };
+      if (act === 'send') return { deliver: '', noCut: r[F.join] ? String(r[F.noCut]) : '', wishSeen: wishMark_(r, r[F.join] ? '同一包' : '照常寄', now, seen) };
+      if (act === 'done') return { shipStatus: '已出貨' };
+      if (act === 'undone') return { shipStatus: '未匯入' };
+      return String(r[F.batch]) ? { wishSeen: '' } : { deliver: '', noCut: r[F.join] ? String(r[F.noCut]) : '', wishSeen: '' };
+    });
+    var logs = [];
+    var touched = {};
+    putWish_(t, rows, nexts, WISH_ACTS[act], now, user, logs, touched);
+    if (logs.length) { writeLogged_(t, touched, logs); bumpDataVersion_(); }
+    return { ok: true, rows: rows };
+  });
+}
+/** 為什麼不能這樣選（空字串＝可以） */
+function wishStop_(r, act) {
+  var s = r[F.shipStatus];
+  var meet = isMeet_(r);
+  if (wishGone_(r)) return '已經取消了';
+  if (act === 'done' || act === 'undone') {
+    if (!meet) return '不是面交';
+    if (r[F.payStatus] !== '下單成功') return '還沒對帳成功';
+    return s === '未匯入' || s === '已出貨' ? '' : '的出貨狀態是「' + s + '」';
+  }
+  if (s === '已出貨') return meet ? '已經面交了，要先改回還沒交' : '已經寄出了';
+  if (act === 'meet' && String(r[F.batch])) return '已經在第 ' + r[F.batch] + ' 批，要先移出這一批';
+  return act === 'meet' && s !== '未匯入' && s !== '缺貨' ? '的出貨狀態是「' + s + '」' : '';
+}
+
+/** 這筆為什麼不能排進出貨批次（空字串＝可以）。wish＝wishIndex_() 的結果；加回原本那一批（into）時不看，之前已經排過了 */
+function batchProblem_(r, into, wish) {
   if (r[F.payStatus] !== '下單成功') return '還沒對帳成功';
+  if (isMeet_(r)) return MEET_TEXT;
   if (String(r[F.batch])) return '已經在第 ' + r[F.batch] + ' 批';
   if (r[F.shipStatus] !== '未匯入') return '出貨狀態是「' + r[F.shipStatus] + '」';
-  var why = dataProblem_(r);
+  var why = dataProblem_(r) || (wish && !into && wishOpen_(r, wish) ? WISH_TEXT : '');
   if (why || !into) return why || timeProblem_(r);
   // 加回原本那一批：要確認過那一批的時間（這個功能上線前排的批次沒有日期，不用比）
   var b = into.map(readMark_).filter(function (m) { return m.ship; }).map(wasMark_)[0]; // 太晚交寄順延過的，看原本說的那天
@@ -2232,6 +2429,7 @@ function apiMakeBatch_(user, product, orderIds, batch, seqs) {
     var used = {};
     inBatch.forEach(function (r) { used[Number(r[F.seq])] = 1; });
     var room = BATCH_MAX - parcels_(inBatch);
+    var wish = wishIndex_(t.rows, readMessages_());
     var touched = {};
     var logs = [];
     var skipped = [];
@@ -2244,7 +2442,7 @@ function apiMakeBatch_(user, product, orderIds, batch, seqs) {
       if (i === undefined) { skipped.push({ orderId: oid, reason: '找不到這筆訂單' }); return; }
       var group = parcelOf_(t, t.rows[i]).map(function (j) { return t.rows[j]; }); // 合成一包的一起排，序號一樣
       group.forEach(function (r) { seen[r[F.orderId]] = 1; });
-      var why = parcelProblem_(t, t.rows[i], function (r) { return r[F.product] !== product ? '不是這一團的訂單' : batchProblem_(r, batch ? inBatch : null); });
+      var why = parcelProblem_(t, t.rows[i], function (r) { return r[F.product] !== product ? '不是這一團的訂單' : batchProblem_(r, batch ? inBatch : null, wish); });
       if (!why && room <= 0) why = '這一批已經滿 ' + BATCH_MAX + ' 包';
       if (why) { skipped.push({ orderId: oid, reason: why }); return; }
       room--;

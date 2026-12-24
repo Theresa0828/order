@@ -29,13 +29,16 @@ const byId = (id) => orders().find((r) => r[F.orderId] === id);
 // 今天起第 n 天（寄出日要選明天以後，測試用相對日期）
 const day = (n) => gas.addDays_(gas.today_(), n);
 const setPlan = (product, n, more) => call(owner, 'setShipPlan', Object.assign({ product, ship: day(n), rest: true }, more));
-// 手機核對過、也說這次可以取貨（沒核對、沒確認的不能分批、匯出、改成已出貨）
+// 團主看過備註、選好怎麼寄了（假資料很多同一個人下兩筆，沒選的不能分批）
+const seenOf = (ids) => Object.fromEntries(ids.filter((id) => byId(id)).map((id) => [id, { note: byId(id)[F.buyerNote], msgs: 99 }]));
+const wished = (ids) => { const r = call(owner, 'setWish', { act: 'send', orderIds: ids, seen: seenOf(ids) }); assert.ok(r.ok, JSON.stringify(r)); };
+// 手機核對過、也說這次可以取貨（沒核對、沒確認的不能分批、匯出、改成已出貨）；特別要求也看過了
 const phoneSeen = (ids) => {
   const t = gas.readOrders_();
   const touched = {};
   ids.forEach((id) => { const i = t.byId[id]; t.rows[i][F.phoneCheck] = gas.phoneMark_(gas.normPhone_(t.rows[i][F.phone]), '2026-12-20 10:00:00'); touched[i] = 1; });
   Array.from(new Set(ids.map((id) => t.rows[t.byId[id]][F.product]))).filter((p) => !gas.plans_()[p]).forEach((p) => assert.ok(setPlan(p, 10).ok));
-  ids.forEach((id) => { const r = t.rows[t.byId[id]]; const p = gas.plans_()[r[F.product]]; r[F.shipAsk] = gas.shipMark_(p.ship, p.arrive, '可以', 'x'); });
+  ids.forEach((id) => { const r = t.rows[t.byId[id]]; const p = gas.plans_()[r[F.product]]; r[F.shipAsk] = gas.shipMark_(p.ship, p.arrive, '可以', 'x'); r[F.wishSeen] = ['照常寄', 'x', 99, String(r[F.buyerNote]).trim()].join('｜'); });
   gas.writeOrders_(t, touched);
   gas.bumpDataVersion_();
 };
@@ -988,6 +991,7 @@ test('匯出好賣+：只匯出對帳成功、填了門市、還沒匯出的；�
   assert.match(byId(okId)[F.phoneCheck], /^09\d{8}｜.+｜團主$/);
   assert.strictEqual(gas.phoneOk_(byId(okId)), true);
   assert.ok(call(owner, 'log', { orderId: okId }).entries.some((e) => e[4] === '手機核對' && e[1] === owner), '放行有紀錄');
+  wished([okId]);
   // 手機放行了，還要先選寄出日、等他確認取貨時間
   assert.match(call(owner, 'makeBatch', { product: 'E', orderIds: [okId] }).message, /還沒選寄出日/);
   phoneSeen([okId2, badPhone, noBatch]);
@@ -1540,6 +1544,7 @@ test('沒有人核對手機，也能選寄出日；大家都會被問，但手�
   const put = (rows) => { const x = gas.readOrders_(); const w = {}; pool.forEach((id, n) => { x.rows[x.byId[id]] = rows[n](x.rows[x.byId[id]]); w[x.byId[id]] = 1; }); gas.writeOrders_(x, w); gas.bumpDataVersion_(); };
   const set = (n, more) => (r) => Object.assign(r, { [F.payStatus]: '下單成功', [F.name]: '王測試', [F.storeCode]: '022130', [F.storeName]: '六張黎店', [F.storeCheck]: '✓人工｜022130｜六張黎店', [F.email]: 'no.tel' + n + '@gmail.com', [F.phoneCheck]: '', [F.shipAsk]: '' }, more);
   put([set(0), set(1, { [F.payStatus]: '待對帳', [F.storeCode]: '', [F.storeName]: '' })]);
+  wished([a]);
   assert.ok(setPlan('D', 5).ok);
   const see = (n, id) => call('no.tel' + n + '@gmail.com', 'myOrders').orders.find((o) => o.orderId === id);
   assert.deepStrictEqual([see(0, a).phoneOk, see(0, a).ship.open, see(0, a).ship.ans], [false, true, ''], '手機還沒核對也會被問');
@@ -1590,6 +1595,7 @@ test('出貨時間：選寄出日 → 本人確認才能分批；說不方便的
     touched[t.byId[id]] = 1;
   });
   gas.writeOrders_(t, touched);
+  wished(pool);
   call(owner, 'setShipPlan', { product: 'D', clear: true });
   const mine = (id, who) => call(who || mail, 'myOrders').orders.find((o) => o.orderId === id);
   const batch = (ids, more) => call(owner, 'makeBatch', Object.assign({ product: 'D', orderIds: ids }, more));
@@ -1782,7 +1788,7 @@ test('權限表：消費者／團主／出貨幫手 每個操作能不能用（�
   const sh = E.master.getSheetByName('管理員');
   sh.appendRow([helper, '幫手', '是', '出貨幫手']);
   E.cache.clear();
-  const ADMIN_ONLY = ['sync', 'update', 'log', 'exportHaomai', 'importHaomai', 'makeBatch', 'setShipPlan', 'unbatch', 'dissolveBatch', 'delayBatch', 'holdShip', 'labelPrint', 'rejectHaomai', 'previewAs', 'reply', 'msgStatus', 'messages', 'editOrder', 'addOrder'];
+  const ADMIN_ONLY = ['sync', 'update', 'log', 'exportHaomai', 'importHaomai', 'makeBatch', 'setShipPlan', 'unbatch', 'dissolveBatch', 'delayBatch', 'holdShip', 'labelPrint', 'rejectHaomai', 'previewAs', 'reply', 'msgStatus', 'messages', 'editOrder', 'addOrder', 'joinOrders', 'setWish'];
   const SHIP = ['shipList', 'shipMark', 'shipBatch'];
   const denied = (who, a) => ['FORBIDDEN', 'HELPER'].includes(call(who, a, { changes: [], orderIds: [], items: [] }).error);
   // 消費者（不在管理員名單）：後台、出貨幫手頁都不行
@@ -2036,7 +2042,7 @@ const sameGuy = (ids, more) => {
   ids.forEach((id) => assert.ok(call(owner, 'update', { changes: [{ orderId: id, version: byId(id)[F.version], fields: { storeCheck: '人工' } }] }).results[0].ok));
   phoneSeen(ids);
 };
-const join = (ids, on) => call(owner, 'joinOrders', { groups: [ids], on: on !== false });
+const join = (ids, on) => call(owner, 'joinOrders', { groups: [ids], on: on !== false, seen: seenOf(ids) });
 const joinOf = (ids) => ids.map((id) => byId(id)[F.join]);
 
 test('合成一包：只有團主能勾；手機、門市、團不同或還沒對帳都不行；一組不行就全部不改；拆開會清乾淨', () => {

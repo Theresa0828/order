@@ -49,4 +49,8 @@ assert.strictEqual(jo[1].also, undefined, '不能改到原本的訂單');
 assert.deepStrictEqual(Array.from(pile.group(ps), (g) => g.name + '=' + g.items.length), ['一組20條 ×1=1', '一組10條 ×1=1', '最後包的=1']);
 jo[3].batch = 'A1'; // 資料被改壞、不在同一批：不能當成同一包
 assert.strictEqual(pile.parcels(jo).length, 4);
+// 取貨時商品金額收幾份、多匯的還要退多少（完整比對在 wish.test.js）
+const two = [{ orderId: 'A-1', noCut: '是' }, { orderId: 'A-2', noCut: '是' }];
+assert.deepStrictEqual([pile.units(two), pile.extra(two, two[0], 21, 21), pile.extra(two, two[1], 21, 21)], [1, 0, 21], '兩筆都沒先扣：抵一份、退一份');
+assert.strictEqual(pile.units([{ orderId: 'A-1', deliver: '面交', noCut: '是' }]), 0, '面交沒有最低金額');
 console.log('分堆規則：通過');

@@ -459,6 +459,7 @@ test('隨包裹退款：備份裡有；上線前的舊備份、舊「訂單」�
   assert.strictEqual(W.get(id)[F.noteInternal], '重要備註 ' + id);
 });
 
+const seenOf = (W, ids) => Object.fromEntries(ids.map((id) => [id, { note: W.get(id)[W.F.buyerNote], msgs: 0 }])); // 團主看過備註了
 test('批次解散後才還原：不會把人放回已經解散的批次，也不會留著「已匯出好賣+」', () => {
   const W = world();
   const { F, gas, ok } = W;
@@ -466,6 +467,7 @@ test('批次解散後才還原：不會把人放回已經解散的批次，也�
   const plan = ok('setShipPlan', { product: 'A', ship: gas.addDays_(gas.today_(), 6) }).plans.A;
   ids.forEach((id) => W.set(id, { phoneCheck: '人工', shipAsk: '人工', storeCheck: '人工' }));
   ids.forEach((id) => assert.ok(gas.phoneOk_(W.get(id)) && gas.readMark_(W.get(id)).ship === plan.ship));
+  ok('setWish', { act: 'send', orderIds: ids, seen: seenOf(W, ids) });
   const made = ok('makeBatch', { product: 'A', orderIds: ids });
   assert.strictEqual(W.get('A-0002')[F.batch], made.batch, JSON.stringify(made).slice(0, 300));
   ok('exportHaomai', { orderIds: ids });
@@ -490,7 +492,7 @@ test('合成一包的兩筆被刪掉再還原：兩筆都回到原本的序號�
   ok('setShipPlan', { product: 'A', ship: gas.addDays_(gas.today_(), 6) });
   put('A-0003', 'phone', W.get('A-0002')[F.phone]);
   ids.forEach((id) => W.set(id, { phoneCheck: '人工', shipAsk: '人工', storeCheck: '人工' }));
-  ok('joinOrders', { groups: [ids], on: true });
+  ok('joinOrders', { groups: [ids], on: true, seen: seenOf(W, ids) });
   const b = ok('makeBatch', { product: 'A', orderIds: ['A-0002'] }).batch;
   const seat = ids.map((id) => [W.get(id)[F.batch], W.get(id)[F.seq]]);
   assert.deepStrictEqual(seat, [[b, seat[0][1]], [b, seat[0][1]]]);

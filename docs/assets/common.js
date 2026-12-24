@@ -110,6 +110,13 @@
     if (d.startsWith('886') && d.length === 12) d = '0' + d.slice(3);
     return d.length === 9 && d[0] === '9' ? '0' + d : d;
   }
+  /** 和 Code.gs 的 normEmail_ 一樣：小寫，Gmail 不看點和 + 後面 */
+  const half = (v) => String(v == null ? '' : v).replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/　/g, ' ');
+  function normEmail(v) {
+    const e = half(v).replace(/\s+/g, '').toLowerCase();
+    const m = e.match(/^([^@]+)@(gmail\.com|googlemail\.com)$/);
+    return m ? m[1].split('+')[0].replace(/\./g, '') + '@gmail.com' : e;
+  }
   /** 「手機核對」欄（格式見 Code.gs 的 phoneOk_）：回傳核對時間；沒核對過、或之後電話改過＝空字串 */
   function phoneOk(o) {
     const p = String(o.phoneCheck || '').split('｜');
@@ -290,6 +297,18 @@
         return Object.assign({}, xs[0], { also: xs.slice(1), refund: xs.reduce((n, x) => n + pile.refund(x), 0) || '', packedAt: every('packedAt'), labeledAt: every('labeledAt') });
       });
     },
+    /**
+     * 取貨時商品金額（21）要收幾份（和 Code.gs 的 payUnits_ 一樣）。xs＝同一包的每一筆。
+     * 匯款時先扣了的，每筆收一份；沒先扣的（noCut）不用再收。寄好賣+最少收一份；面交沒有最低
+     */
+    live: (xs) => { const a = xs.filter((x) => x.payStatus !== '已取消' && x.payStatus !== '已退款'); return a.length ? a : xs; }, // 取消的不算
+    units: (xs) => { const a = pile.live(xs); const n = a.filter((x) => x.noCut !== '是').length; return a[0].deliver === '面交' ? n : Math.max(1, n); },
+    /** 這筆多匯的錢（over），抵掉不用再收的 21 之後還要退多少（和 Code.gs 的 overLeft_ 一樣） */
+    extra(xs, x, over, item) {
+      const a = pile.live(xs);
+      const i = a.filter((y) => y.noCut === '是').map((y) => y.orderId).sort().indexOf(x.orderId);
+      return Math.max(0, over - (i >= 0 && i < a.length - pile.units(a) ? item : 0));
+    },
     key: (x) => (pile.last(x) ? pile.LAST : styleOf(x) + '|' + qtyOf(x)),
     one: (x) => [styleOf(x), '×' + qtyOf(x)].filter(Boolean).join(' '),
     item: (x) => pile.all(x).map(pile.one).join('＋'),
@@ -302,6 +321,47 @@
       xs.slice().sort(pile.cmp).forEach((x) => { const k = pile.key(x); if (!m.has(k)) m.set(k, { key: k, name: pile.name(x), size: pile.size(x), items: [] }); m.get(k).items.push(x); });
       return Array.from(m.values());
     },
+  };
+
+  // ---------- 特別要求：併單、面交、沒先扣 21（和 Code.gs 的 wishOf_ 等規則一樣，tests/wish.test.js 會比對）----------
+  const WISH_RE = /面交|自取|自領|當面|見面|親自|親取|親領|不用寄|不寄|[併并]|[並拼湊]單|合[並單寄包]|一起|一同|同一?[包箱]|同一?[個次]?(包裹|寄|出)|追加|加[購買訂點]|多[買訂]|再[買訂加]|另[外]?一?[筆單張]|[兩二2]\s*[筆單張]|[前上]一?[筆單張]/;
+  const wishGone = (o) => o.payStatus === '已取消' || o.payStatus === '已退款';
+  const wish = {
+    word: (v) => WISH_RE.test(half(v).replace(/\s+/g, '')),
+    /** 剛好多匯 21（沒先扣）或 16（連 5 元包材也沒加） */
+    over: (o) => { const m = String(o.amountCheck || '').match(/不符（多\s*(\d+)）/); return m ? Number(m[1]) : 0; },
+    cut: (o, item) => { const n = wish.over(o); return n > 0 && (n === item || n === item - 5); },
+    keys(o) {
+      const p = o.product + '|';
+      const tel = normPhone(o.phone);
+      const name = half(o.name).replace(/\s+/g, '');
+      const social = half(o.social).replace(/[\s@]+/g, '').toLowerCase();
+      return [normEmail(o.email) ? p + 'em:' + normEmail(o.email) : '', tel.length >= 8 ? p + 'tel:' + tel : '', name.length >= 2 ? p + 'nm:' + name : '', social.length >= 3 ? p + 'so:' + social : ''].filter(Boolean);
+    },
+    /** 整張表先看一遍；msgs＝全部留言 [{ id, r 角色, x 內容 }] */
+    index(rows, msgs, item) {
+      const ix = { by: new Map(), msgs: new Map(), item: Number(item) };
+      rows.forEach((o) => {
+        if (!o.orderId || wishGone(o) || o.shipStatus === '已出貨') return;
+        wish.keys(o).forEach((k) => { if (!ix.by.has(k)) ix.by.set(k, []); ix.by.get(k).push(o.orderId); });
+      });
+      msgs.forEach((m) => { if (m.r === '消費者' && wish.word(m.x)) ix.msgs.set(m.id, (ix.msgs.get(m.id) || 0) + 1); });
+      return ix;
+    },
+    /** 同一團裡和他一樣的其他訂單。how：'em|tel' 同一個人、'nm|so' 可能是同一人 */
+    twins: (o, ix, how) => Array.from(new Set([].concat(...wish.keys(o).filter((k) => how.split('|').includes(k.split('|')[1].split(':')[0])).map((k) => ix.by.get(k) || [])))).filter((id) => id !== o.orderId),
+    /** 為什麼要先看：note 備註、msg 留言、over 剛好多匯 21 或 16、same 同一個人下兩筆、maybe 可能是同一人 */
+    why(o, ix) {
+      if (wishGone(o) || o.shipStatus === '已出貨') return [];
+      const same = wish.twins(o, ix, 'em|tel').length > 0;
+      return [wish.word(o.buyerNote) ? 'note' : '', ix.msgs.get(o.orderId) ? 'msg' : '', wish.cut(o, ix.item) ? 'over' : '', same ? 'same' : '', !same && wish.twins(o, ix, 'nm|so').length ? 'maybe' : ''].filter(Boolean);
+    },
+    /** 團主選過的（空字串＝還沒選，或選了之後他又改備註、又留言） */
+    seen(o, ix) {
+      const p = String(o.wishSeen || '').split('｜');
+      return p[0] && p.slice(3).join('｜') === String(o.buyerNote || '').trim() && Number(p[2]) >= (ix.msgs.get(o.orderId) || 0) ? p[0] : '';
+    },
+    open: (o, ix) => !wish.seen(o, ix) && wish.why(o, ix).length > 0,
   };
 
   /** 只是告訴使用者一件事（只有一顆「好」） */
@@ -617,5 +677,5 @@
       h('span', null, lab.over ? lab.until + ' 到期。' + (helper ? '先不要寄，等團主重印再重新貼' : '到全家機台重印，再請出貨幫手重新貼') : lab.until + ' 前要到全家櫃檯交寄，過期要重印'));
   }
 
-  window.GB = { labelBar, askSent, CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, normPhone, phoneBad, phoneOk, ship, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, handleInAppBrowser, renderSignIn, getToken, signOut, api, mockBanner, decodeJwt };
+  window.GB = { labelBar, askSent, CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, normPhone, normEmail, wish, phoneBad, phoneOk, ship, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, handleInAppBrowser, renderSignIn, getToken, signOut, api, mockBanner, decodeJwt };
 })();

@@ -222,6 +222,9 @@ test('補單填了門市：可以照一般流程分批；公式文字原樣存',
   // 補單的手機一樣要核對：本人用 Gmail 登入再打一次
   assert.match(call(SYS, 'makeBatch', { product: 'A', orderIds: [id] }).message, /手機還沒核對/);
   assert.ok(call('suborder@gmail.com', 'checkPhone', { orderId: id, phone: GOOD.phone }).same);
+  // 備註、同一個人下兩筆的，團主先看過、選好怎麼寄
+  assert.match(call(SYS, 'makeBatch', { product: 'A', orderIds: [id] }).message, /要先看的/);
+  assert.ok(call(SYS, 'setWish', { act: 'send', orderIds: [id], seen: { [id]: { note: '=1+1', msgs: 0 } } }).ok);
   // 再選寄出日，本人確認可以取貨
   assert.match(call(SYS, 'makeBatch', { product: 'A', orderIds: [id] }).message, /還沒選寄出日/);
   const p = call(SYS, 'setShipPlan', { product: 'A', ship: gas.addDays_(gas.today_(), 5), rest: true }).plans.A;

@@ -43,7 +43,7 @@ const mock = (email, action, payload) => win.MockAPI.handle(Object.assign({ acti
 const keys = (o) => Object.keys(o || {}).sort();
 const keysOf = (list) => Array.from(new Set([].concat(...list.map(keys)))).sort();
 // 消費者看得到的一筆訂單：只有自己的訂單內容，姓名、電話遮蔽，不給 Email、批次、序號、內部備註、退款、匯款原文
-const CONSUMER = ['amount', 'expected', 'formTime', 'haomaiNo', 'hmStore', 'msgs', 'name', 'noteCustomer', 'orderId', 'packing', 'payLast5', 'payStatus', 'phone', 'phoneBad', 'phoneOk',
+const CONSUMER = ['amount', 'expected', 'formTime', 'haomaiNo', 'hmStore', 'meet', 'msgs', 'name', 'noteCustomer', 'orderId', 'packing', 'payLast5', 'payStatus', 'payUnits', 'phone', 'phoneBad', 'phoneOk',
   'productName', 'qty', 'ship', 'shipAgain', 'shipNo', 'shipStatus', 'storeBad', 'storeCode', 'storeHint', 'storeLocked', 'storeName', 'together', 'updatedAt', 'variant'].sort();
 // 出貨幫手看得到的一包：包貨、貼單要的；不給 Email、完整電話、金額、匯款資料
 const HELPER_ITEM = ['also', 'arrive', 'batch', 'cancelled', 'haomaiNo', 'hmStore', 'hold', 'labeled', 'last3', 'name', 'orderId', 'packed', 'product', 'productName', 'qty', 'refund', 'seq',
@@ -87,7 +87,7 @@ const fullPhone = /09\d{8}/;
   });
 
   await test('消費者、出貨幫手：不能用團主的功能', () => {
-    [email, HELPER].forEach((who) => ['adminList', 'log', 'previewAs', 'messages', 'backupList', 'editOrder', 'exportHaomai'].forEach((a) => {
+    [email, HELPER].forEach((who) => ['adminList', 'log', 'previewAs', 'messages', 'backupList', 'editOrder', 'exportHaomai', 'setWish', 'joinOrders'].forEach((a) => {
       const res = call(who, a, { orderId: me[F.orderId] });
       assert.strictEqual(res.ok, false, who + ' ' + a);
       assert.ok(['FORBIDDEN', 'HELPER'].includes(res.error), who + ' ' + a + ' ' + res.error);
@@ -173,6 +173,7 @@ const fullPhone = /09\d{8}/;
       { storeCode: '' }, { storeCheck: '' }, { phone: '091234567' }, { phoneCheck: '' }, { phoneCheck: gas.phoneMark_('0911111111', '2026-12-20 10:00:00') },
       { name: ' ' }, { noteInternal: '【好賣+退件：門市錯】x' }, { shipAsk: '' }, { shipAsk: mark('不行') }, { shipAsk: mark('') },
       { batch: 'A9' }, { batch: 'A9', shipAsk: mark('不行') }, { batch: 'A9', shipAsk: '' }, { batch: 'A9', shipStatus: '已匯入好賣+', shipAsk: mark('') },
+      { deliver: '面交' }, { deliver: '面交', shipStatus: '已出貨' }, { deliver: '面交', storeCode: '', phoneCheck: '', shipAsk: '' }, { deliver: '面交', payStatus: '待對帳' }, { deliver: '面交', payStatus: '已取消' },
     ];
     const mk = (o, i) => { const r = gas.ORDER_FIELDS.map(() => ''); Object.assign(o, { orderId: 'Z-' + i, product: 'A' }); Object.keys(o).forEach((k) => { r[F[k]] = o[k]; }); return r; };
     // 後端：把這一團的寄出日設成 plan
