@@ -45,6 +45,9 @@ var IMG_HEAD = ['圖片編號', '訂單編號', '時間', '誰', '內容1', '內
 
 // 流程：填表單＋匯款＋回報後五碼 → 團主對帳（下單成功）→ 開好賣+ → 消費者到好賣+下單 → 出貨
 var PAY_STATUS = ['未匯款', '待對帳', '下單成功', '金額有誤', '已取消', '已退款'];
+// 取貨付款的團：填表單 → 直接「下單成功」（不用匯款、不用對帳），取貨時付全額
+var PAY_COD = '取貨付款'; // 「產品來源」的「收款方式」、訂單的「收款方式」都寫這個；空白＝先匯款
+var COD_PAY_STATUS = ['下單成功', '已取消', '已退款']; // 取貨付款的訂單只會有這三種
 // 出貨流程：消費者在查詢頁填全家門市 → 團主匯出好賣+匯單檔上傳 → 好賣+寄出
 // 「等填門市／待匯出」不是狀態，是看有沒有填門市算出來的（未匯入＋沒門市＝等填門市；未匯入＋有門市＝待匯出）
 var SHIP_STATUS = ['未匯入', '已匯入好賣+', '已出貨', '缺貨'];
@@ -108,15 +111,17 @@ var ORDER_FIELDS = [
   ['deliver', '取貨方式'],        // 空白＝寄全家；「面交」＝不寄，離開門市、分批、出貨
   ['noCut', '沒先扣21'],          // 「是」＝匯款時沒先扣商品金額（21）。合成一包或面交時，這 21 就不用再收（見 payUnits_）
   ['wishSeen', '特別要求已看'],   // 團主看過備註後選的：決定｜時間｜當時相關留言幾則｜當時備註（見 wishSeen_）；之後改備註或又留言就失效
+  ['payWay', '收款方式'],         // 空白＝先匯款；「取貨付款」＝不用匯款，取貨時付全額。訂單進來時就寫死，之後改「產品來源」不影響已經進來的
 ];
 var ADDED_FIELDS = { haomaiNo: 1, haomaiAt: 1, storeCode: 1, storeName: 1, storeAt: 1, exportedAt: 1, hmStore: 1, shipNo: 1,
   batch: 1, seq: 1, packedAt: 1, labeledAt: 1, storeCheck: 1, origin: 1, edited: 1, phoneCheck: 1, shipAsk: 1, refund: 1, join: 1,
-  deliver: 1, noCut: 1, wishSeen: 1 };
+  deliver: 1, noCut: 1, wishSeen: 1, payWay: 1 };
 var BATCH_MAX = 50; // 一批最多幾包（好賣+一次取得寄件編號、出貨幫手一次包得完）
 // 好賣+匯單：商品金額＋運費＝消費者取貨時付的錢（設定可改）
 var HM_ITEM_DEFAULT = 21;
 var HM_SHIP_DEFAULT = 39;
 var HM_MAX_ROWS = 500; // 好賣+一個檔最多 500 筆
+var HM_RULE = { itemMin: 10, itemMax: 20000, shipMax: 200, sumMin: 60, sumMax: 20000 }; // 好賣+收的金額範圍（一包）
 var F = {};
 var FIELD_LABEL = {};
 ORDER_FIELDS.forEach(function (f, i) { F[f[0]] = i; FIELD_LABEL[f[0]] = f[1]; });
@@ -148,6 +153,8 @@ var MAP_COLS = [
 // 匯款加減：應匯金額 = 訂購金額 + 這一格（例：+5-21 = 包材 5 元、開賣場折 21 元）
 var SOURCE_BASE_HEAD = ['產品代碼', '產品名稱', '回應試算表ID或網址', '工作表名稱', '啟用', '好賣+連結', '匯款加減'];
 var DEFAULT_ADJUST = '+5-21';
+// 選填的欄位（舊的「產品來源」沒有這一欄也能用）：取貨付款的團填「取貨付款」，匯款的團留空白
+var SOURCE_PAY_HEAD = '收款方式';
 // 全站上限（每 10 分鐘）：防止有人大量送假請求，把 Google 每天的驗證額度用光，或一直亂猜電話＋末五碼
 // 60 次／10 分鐘 → 一天最多約 8,600 次失敗，Google 每天約 2 萬次的額度一定還有剩給真的消費者
 var TOKEN_FAIL_CAP = 60;
@@ -380,6 +387,7 @@ function apiMyOrders_(email) {
     settings: publicSettings_(),
     orders: attachMsgs_(got.orders),
     otherPhoneOrders: got.otherPhoneOrders,
+    otherPhoneGmail: got.otherPhoneGmail,
   };
 }
 
@@ -387,7 +395,7 @@ function apiMyOrders_(email) {
 function myOrdersData_(email) {
   var ne = normEmail_(email);
   var cache = CacheService.getScriptCache();
-  var key = 'q8_' + getDataVersion_() + '_' + keyedHash_(ne).slice(0, 32);
+  var key = 'q9_' + getDataVersion_() + '_' + keyedHash_(ne).slice(0, 32);
   var hit = cache.get(key);
   if (hit) return JSON.parse(hit);
   var t = readOrders_();
@@ -398,8 +406,12 @@ function myOrdersData_(email) {
   var others = t.rows.filter(function (r) {
     return r[F.orderId] && phones[normPhone_(r[F.phone])] && normEmail_(r[F.email]) !== ne &&
       r[F.payStatus] !== '已取消' && r[F.payStatus] !== '已退款';
-  }).length;
-  var got = { orders: mine.map(function (r) { return publicOrder_(r, t); }), otherPhoneOrders: others };
+  });
+  // 其中幾筆不能用末五碼查：那支手機的訂單全部是取貨付款，沒有末五碼，只能用另一個 Gmail 登入
+  var hasPay = {};
+  t.rows.forEach(function (r) { if (r[F.orderId] && !isCod_(r)) hasPay[normPhone_(r[F.phone])] = true; });
+  var gmail = others.filter(function (r) { return !hasPay[normPhone_(r[F.phone])]; }).length;
+  var got = { orders: mine.map(function (r) { return publicOrder_(r, t); }), otherPhoneOrders: others.length, otherPhoneGmail: gmail };
   var str = JSON.stringify(got);
   if (str.length < 90000) cache.put(key, str, 600);
   return got;
@@ -421,7 +433,7 @@ function apiLookup_(phone, last5) {
   if (fails >= 5) throw userErr_('LIMIT', '這支電話試太多次了，請 1 小時後再試，或私訊團主');
   if (gfails >= LOOKUP_FAIL_CAP) throw userErr_('LIMIT', '查詢的人太多，請 10 分鐘後再試，或改用 Gmail 登入');
 
-  var key = 'p8_' + getDataVersion_() + '_' + keyedHash_(p).slice(0, 32);
+  var key = 'p9_' + getDataVersion_() + '_' + keyedHash_(p).slice(0, 32);
   var hit = cache.get(key);
   var orders;
   if (hit) {
@@ -457,15 +469,18 @@ function apiPreviewAs_(orderId) {
   var ne = normEmail_(row[F.email]);
   var p = normPhone_(row[F.phone]);
   var live = t.rows.filter(function (r) { return r[F.orderId]; });
+  // 電話查詢要末五碼：全部都是取貨付款的人沒有末五碼，用不了，不要讓團主以為他可以
+  var sameTel = /^09\d{8}$/.test(p) ? live.filter(function (r) { return normPhone_(r[F.phone]) === p; }) : [];
+  if (sameTel.every(isCod_)) sameTel = [];
   return {
     ok: true,
     preview: true,
     name: maskName_(row[F.name]),
     email: String(row[F.email] || '').trim(),
-    phone: /^09\d{8}$/.test(p) ? maskPhone_(p) : '',
+    phone: sameTel.length ? maskPhone_(p) : '',
     settings: publicSettings_(),
     emailOrders: attachMsgs_(ne ? live.filter(function (r) { return normEmail_(r[F.email]) === ne; }).map(function (r) { return publicOrder_(r, t); }) : []),
-    phoneOrders: attachMsgs_(/^09\d{8}$/.test(p) ? live.filter(function (r) { return normPhone_(r[F.phone]) === p; }).map(function (r) { return publicOrder_(r, t); }) : []),
+    phoneOrders: attachMsgs_(sameTel.map(function (r) { return publicOrder_(r, t); })),
   };
 }
 
@@ -1416,6 +1431,7 @@ function publicOrder_(r, t) {
     together: packRows_(t, r).length, // 幾筆合成一包：取貨時付的錢、收到幾封簡訊都不一樣
     meet: !isMeet_(r) ? '' : r[F.shipStatus] === '已出貨' ? 'done' : 'wait', // 面交：不用填門市、不用確認取貨時間
     payUnits: payUnits_(packRows_(t, r)), // 取貨（或見面）時要付幾份商品金額（21）：匯款時沒先扣的不用再付
+    codItem: isCod_(r) ? itemDue_(packRows_(t, r)) : null, // 取貨付款：這一包的商品金額（不含運費），0＝金額還沒確定；null＝匯款的團
     noteCustomer: r[F.noteCustomer],
     haomaiNo: String(r[F.haomaiNo] || ''), // 好賣+訂單編號（匯入好賣+訂單檔後才有）
     name: maskName_(r[F.name]),
@@ -1446,7 +1462,7 @@ function apiAdminList_(email) {
   var t = readOrders_();
   var products = [];
   try {
-    products = readSources_().map(function (s) { return { code: s.code, name: s.name, enabled: s.enabled, haomaiUrl: s.haomaiUrl, adjust: s.adjust }; });
+    products = readSources_().map(function (s) { return { code: s.code, name: s.name, enabled: s.enabled, haomaiUrl: s.haomaiUrl, adjust: s.adjust, payWay: s.payWay }; });
   } catch (e) {
     products = [];
   }
@@ -1517,6 +1533,13 @@ function apiUpdate_(user, changes) {
         return;
       }
       if (split[c.orderId]) { results.push({ orderId: c.orderId, ok: false, reason: 'JOINED' }); return; }
+      // 取貨付款的沒有匯款，不會有「未匯款、待對帳、金額有誤」；金額看不懂的不能寄（客人頁和包裹上要收的錢會不一樣）
+      var badPay = c.fields.payStatus !== undefined && c.fields.payStatus !== row[F.payStatus] && COD_PAY_STATUS.indexOf(c.fields.payStatus) < 0;
+      var toShip = (c.fields.shipStatus === '已匯入好賣+' || c.fields.shipStatus === '已出貨') && c.fields.shipStatus !== row[F.shipStatus];
+      if (isCod_(row) && (badPay || (toShip && codBad_(packRows_(t, row))))) {
+        results.push({ orderId: c.orderId, ok: false, reason: badPay ? 'COD' : 'MONEY' });
+        return;
+      }
       // 匯入好賣+／出貨要等對帳成功才能往前（改回「未匯入」隨時可以）
       var payAfter = c.fields.payStatus !== undefined ? c.fields.payStatus : row[F.payStatus];
       if (c.fields.shipStatus !== undefined && c.fields.shipStatus !== '未匯入' && payAfter !== '下單成功' &&
@@ -1749,6 +1772,7 @@ function apiEditOrder_(user, req) {
     var logs = [];
     var base = editedOf_(r);
     var fromForm = r[F.sourceRow] !== '';
+    if (isCod_(r)) codEditOk_(r, next);
     var put = function (k, v, why) {
       logs.push([now, user, '手動改單', id, FIELD_LABEL[k], String(r[F[k]]), String(v), why || reason]);
       r[F[k]] = v;
@@ -1773,7 +1797,7 @@ function apiEditOrder_(user, req) {
     if (repack) {
       ['packedAt', 'labeledAt'].forEach(function (k) { if (String(r[F[k]])) put(k, '', '內容改了，要重新包貨'); });
     }
-    r[F.amountCheck] = checkOf_({ expected: r[F.expected], amount: r[F.amount], payAmount: r[F.payAmount] });
+    r[F.amountCheck] = checkOf_({ expected: r[F.expected], amount: r[F.amount], payAmount: r[F.payAmount] }, r[F.payWay]);
     r[F.edited] = Object.keys(base).length ? JSON.stringify(base) : '';
     bumpRow_(r, now, user);
     var touched = {};
@@ -1782,6 +1806,20 @@ function apiEditOrder_(user, req) {
     bumpDataVersion_();
     return { ok: true, row: r, repack: repack };
   });
+}
+
+/**
+ * 取貨付款的訂單能不能這樣改（不行就丟出原因）。取貨時真的會照「應收金額」收錢，所以：
+ * 改數量一定要一起說清楚收多少；已經匯出好賣+、交貨了的，金額在那邊已經固定，不能只改這裡
+ */
+function codEditOk_(r, next) {
+  if (['payLast5', 'payAmount', 'payTime'].some(function (k) { return has_(next, k) && String(next[k]) !== '' && String(next[k]) !== String(r[F[k]]); })) throw userErr_('BAD_REQUEST', '這筆是取貨付款，不用填匯款資料');
+  if (has_(next, 'qty') && String(next.qty) !== String(r[F.qty]) && !has_(next, 'expected')) throw userErr_('BAD_REQUEST', '改了數量，請一起確認「應收金額」');
+  if (!has_(next, 'expected')) return;
+  if (!(next.expected > 0)) throw userErr_('BAD_REQUEST', '「應收金額」要大於 0，這是取貨時要收的錢');
+  if (String(next.expected) !== String(r[F.expected]) && codLocked_(r)) {
+    throw userErr_('STATE', isMeet_(r) ? '這筆已經面交了，要改金額請先按「改回還沒交」' : r[F.shipStatus] === '已出貨' ? '這筆已經寄出，取貨金額不能改了' : '這筆已經匯出好賣+，取貨金額在那邊已經固定。要改請先移出這一批，改好再重新分批、匯出');
+  }
 }
 
 /**
@@ -1795,6 +1833,7 @@ function apiAddOrder_(user, req) {
   var code = String(req.product || '').trim().toUpperCase();
   var src = readSources_().filter(function (x) { return x.code === code; })[0];
   if (!src) throw userErr_('BAD_REQUEST', '請先選一團');
+  if (src.payWayBad) throw userErr_('CONFIG', src.payWayBad);
   var raw = req.fields && typeof req.fields === 'object' ? req.fields : {};
   Object.keys(raw).forEach(function (k) {
     if (!has_(ORDER_EDITABLE, k) && ['email', 'storeCode', 'storeName', 'payStatus', 'noteInternal'].indexOf(k) < 0) throw userErr_('BAD_REQUEST', '欄位「' + k + '」不能填');
@@ -1807,7 +1846,13 @@ function apiAddOrder_(user, req) {
     d.storeCode = cleanStoreCode_(raw.storeCode);
     d.storeName = cleanStoreName_(raw.storeName);
   }
-  d.payStatus = String(raw.payStatus || '') || initialPayStatus_(d);
+  d.payWay = src.payWay;
+  d.payStatus = String(raw.payStatus || '') || initialPayStatus_(d, src.payWay);
+  if (src.payWay === PAY_COD) {
+    if (d.payLast5 !== '' || d.payAmount !== '' || d.payTime !== '') throw userErr_('BAD_REQUEST', '這一團是取貨付款，不用填匯款資料');
+    if (d.payStatus !== '下單成功') throw userErr_('BAD_REQUEST', '取貨付款的訂單不用對帳，補單後直接是「下單成功」');
+    if (!(d.expected > 0)) throw userErr_('BAD_REQUEST', '「應收金額」要大於 0，這是取貨時要收的錢');
+  }
   if (['未匯款', '待對帳', '下單成功'].indexOf(d.payStatus) < 0) throw userErr_('BAD_REQUEST', '補單的對帳狀態不正確');
 
   return withLock_(function () {
@@ -1830,7 +1875,7 @@ function apiAddOrder_(user, req) {
     Object.keys(d).forEach(function (k) { r[F[k]] = d[k]; });
     if (d.storeCode) r[F.storeAt] = now;
     r[F.shipStatus] = SHIP_STATUS[0];
-    r[F.amountCheck] = checkOf_(d);
+    r[F.amountCheck] = checkOf_(d, d.payWay);
     r[F.origin] = '補單';
     r[F.importedAt] = now;
     r[F.updatedAt] = now;
@@ -1895,9 +1940,10 @@ function apiExportHaomai_(user, orderIds) {
   if (!Array.isArray(orderIds) || !orderIds.length) throw userErr_('BAD_REQUEST', '請選要匯出的訂單');
   if (orderIds.length > 5000) throw userErr_('BAD_REQUEST', '一次最多匯出 5000 筆');
   var money = hmMoneyProblem_(publicSettings_());
-  if (money) throw userErr_('STATE', money);
   return withLock_(function () {
     var t = readOrders_();
+    // 匯款的團每一包都用「設定」的金額，錯了整檔都不收；取貨付款的每包金額不同，由 parcelProblem_ 一包一包檢查
+    if (money && orderIds.some(function (id) { var i = t.byId[String(id)]; return i !== undefined && !isCod_(t.rows[i]); })) throw userErr_('STATE', money);
     var now = nowStr_();
     var touched = {};
     var logs = [];
@@ -1951,11 +1997,44 @@ function exportProblem_(r) {
   return '';
 }
 
-/** 好賣+匯單檔的金額規則（每一筆都用同樣的金額，錯了就整檔都不收）。空字串＝沒問題 */
+/** 一包的商品金額 a、運費 b，好賣+收不收 */
+function hmFits_(a, b) {
+  return a >= HM_RULE.itemMin && a <= HM_RULE.itemMax && b >= 0 && b <= HM_RULE.shipMax && a + b >= HM_RULE.sumMin && a + b <= HM_RULE.sumMax;
+}
+/** 匯款的團：好賣+匯單檔的金額規則（每一包都用「設定」的金額，錯了就整檔都不收）。空字串＝沒問題 */
 function hmMoneyProblem_(s) {
   var a = Number(s.hmItem), b = Number(s.hmShip);
-  if (a >= 10 && a <= 20000 && b >= 0 && b <= 200 && a + b >= 60 && a + b <= 20000) return '';
+  if (hmFits_(a, b)) return '';
   return '「設定」分頁的好賣+金額不對（商品 ' + a + '＋運費 ' + b + '）：商品要 10～20000、運費 0～200，加起來要 60～20000';
+}
+
+// ---------- 取貨付款：取貨時收的錢每筆不同（匯款的團固定 21×筆數）。規則和 docs/assets/common.js 的 GB.pile.due、codBad 一樣（tests/cod.test.js 會比對） ----------
+function isCod_(r) { return String(r[F.payWay]) === PAY_COD; }
+/** 這筆取貨時要收多少（應收金額，不含運費）；看不懂、0 或負的都回傳 0＝還不知道 */
+function codMoney_(r) {
+  var v = r[F.expected];
+  var n = v === '' || v === null || v === undefined ? 0 : Number(v);
+  return n > 0 && Math.floor(n) === n ? n : 0;
+}
+/** 這一包（同一包的每一筆 rows）取貨時的商品金額，不含運費。取貨付款有一筆看不懂就回傳 0 */
+function itemDue_(rows) {
+  if (!isCod_(rows[0])) return Number(publicSettings_().hmItem) * payUnits_(rows);
+  if (rows.some(function (r) { return !codMoney_(r); })) return 0;
+  return rows.reduce(function (n, r) { return n + codMoney_(r); }, 0);
+}
+/** 取貨付款的這一包，金額為什麼不能寄（空字串＝可以，匯款的團一律可以）。面交不經過好賣+，只要看得懂 */
+function codBad_(rows) {
+  if (!isCod_(rows[0])) return '';
+  var a = itemDue_(rows), b = Number(publicSettings_().hmShip);
+  if (!a) return '取貨金額看不懂';
+  if (isMeet_(rows[0]) || hmFits_(a, b)) return '';
+  if (!(b >= 0 && b <= HM_RULE.shipMax)) return '好賣+運費的設定不對';
+  return a + b > HM_RULE.sumMax ? '取貨金額超過 ' + HM_RULE.sumMax : '取貨金額太少，好賣+不收';
+}
+/** 金額已經交給好賣+（或已經交貨），不能只改系統這邊 */
+function codLocked_(r) {
+  var s = r[F.shipStatus];
+  return isCod_(r) && (s === '已匯入好賣+' || s === '已出貨' || (s === '缺貨' && !!String(r[F.batch]) && !!(String(r[F.exportedAt]) || String(r[F.haomaiNo]))));
 }
 
 /** 好賣+退過的：自己的備註裡有「【好賣+退件：原因】」。改好、按「改好了」拿掉這段，才能再排進批次 */
@@ -2134,6 +2213,7 @@ function samePack_(rows, early) {
     var r = rows[i];
     var id = String(r[F.orderId]);
     if (r[F.product] !== a[F.product]) return '不是同一團的訂單';
+    if (isCod_(r) !== isCod_(a)) return id + ' 的收款方式不一樣（一筆匯款、一筆取貨付款）';
     if (r[F.payStatus] !== '下單成功') return id + ' 還沒對帳成功，或取消了';
     if (isMeet_(r)) return id + ' 是面交';
     if (r[F.shipStatus] === '缺貨') return id + ' 缺貨';
@@ -2142,7 +2222,7 @@ function samePack_(rows, early) {
     if (!early && !String(r[F.storeCode])) return id + ' 還沒填門市';
     if (rows.some(function (x) { return String(x[F.storeCode]) && String(r[F.storeCode]) && String(x[F.storeCode]) !== String(r[F.storeCode]); })) return id + ' 的門市不一樣';
   }
-  return '';
+  return isCod_(a) && rows.length > 1 && itemDue_(rows) + Number(publicSettings_().hmShip) > HM_RULE.sumMax ? '加起來' + codBad_(rows) : '';
 }
 /** 整包檢查：合包的資料要一樣，每一筆都要過 fn（空字串＝可以） */
 function parcelProblem_(t, r, fn) {
@@ -2155,7 +2235,7 @@ function parcelProblem_(t, r, fn) {
     var why = fn(rows[i]);
     if (why) return rows[i] === r ? why : '合成一包的 ' + rows[i][F.orderId] + ' ' + why;
   }
-  return '';
+  return codBad_(rows);
 }
 /**
  * 團主勾選「合成一包」（on），或拆開（on=false，給其中一筆就好）。groups：[[A-0005, A-0012], …]，有一組不行就全部不改。
@@ -2205,7 +2285,7 @@ function joinOne_(t, ids, on, now, user, logs, touched, noCut, seen) {
     var meet = isMeet_(r);
     return {
       join: value,
-      noCut: on ? (noCut ? (noCut.indexOf(id) >= 0 ? '是' : '') : String(r[F.noCut])) : meet ? String(r[F.noCut]) : '',
+      noCut: isCod_(r) ? '' : on ? (noCut ? (noCut.indexOf(id) >= 0 ? '是' : '') : String(r[F.noCut])) : meet ? String(r[F.noCut]) : '',
       wishSeen: wishMark_(r, on ? '同一包' : meet ? '面交' : '照常寄', now, seen),
     };
   });
@@ -2358,8 +2438,9 @@ function payUnits_(rows) {
   var n = rows.filter(function (r) { return String(r[F.noCut]) !== '是'; }).length;
   return isMeet_(rows[0]) ? n : Math.max(1, n);
 }
-/** 這筆沒先扣的 21，有沒有真的抵掉一份（最少要收一份，所以不一定每筆都抵得掉）。和 common.js 的 GB.pile.cutUsed 一樣 */
+/** 這筆沒先扣的 21，有沒有真的抵掉一份（最少要收一份，所以不一定每筆都抵得掉）。取貨付款的沒有這回事。和 common.js 的 GB.pile.cutUsed 一樣 */
 function cutUsed_(rows, r) {
+  if (isCod_(r)) return false;
   var mine = rows.filter(function (x) { return String(x[F.noCut]) === '是'; }).map(function (x) { return String(x[F.orderId]); }).sort().indexOf(String(r[F.orderId]));
   return mine >= 0 && mine < rows.length - payUnits_(rows);
 }
@@ -2395,7 +2476,7 @@ function apiSetWish_(user, req) {
       var why = wishStop_(r, act);
       if (why) throw userErr_('STATE', r[F.orderId] + ' ' + why);
       var id = String(r[F.orderId]);
-      if (act === 'meet') return { deliver: '面交', noCut: noCut ? (noCut.indexOf(id) >= 0 ? '是' : '') : String(r[F.noCut]), wishSeen: wishMark_(r, '面交', now, seen) };
+      if (act === 'meet') return { deliver: '面交', noCut: isCod_(r) ? '' : noCut ? (noCut.indexOf(id) >= 0 ? '是' : '') : String(r[F.noCut]), wishSeen: wishMark_(r, '面交', now, seen) };
       if (act === 'send') return { deliver: '', noCut: r[F.join] ? String(r[F.noCut]) : '', wishSeen: wishMark_(r, r[F.join] ? '同一包' : '照常寄', now, seen) };
       if (act === 'done') return { shipStatus: '已出貨' };
       if (act === 'undone') return { shipStatus: '未匯入' };
@@ -2416,6 +2497,7 @@ function wishStop_(r, act) {
   if (act === 'done' || act === 'undone') {
     if (!meet) return '不是面交';
     if (r[F.payStatus] !== '下單成功') return '還沒對帳成功';
+    if (act === 'done' && s !== '已出貨' && codBad_([r])) return codBad_([r]) + '，要先改單填「應收金額」';
     return s === '未匯入' || s === '已出貨' ? '' : '的出貨狀態是「' + s + '」';
   }
   if (s === '已出貨') return meet ? '已經面交了，要先改回還沒交' : '已經寄出了';
@@ -2720,6 +2802,7 @@ var OVER_RE = /多[匯付繳轉]|溢[匯繳付收]|[匯轉付繳]款?多(?![久�
 var NOT_OVER_RE = /差不多|[請要需][他她您你]?再?多[匯付繳轉收](?![了的到])/g; // 「差不多 50 元」「還要多付 21」「請他多匯 21」不是多匯
 /** pack＝同一包的每一筆（沒給＝只有自己）：這筆多匯的錢都拿去抵 21 了，就不用再退 */
 function noteOver_(r, pack) {
+  if (isCod_(r)) return false; // 取貨付款沒有先匯款，不會多匯
   var says = [r[F.noteInternal], r[F.noteCustomer]].some(function (v) { return OVER_RE.test(toHalf_(String(v || '').replace(HM_BACK_RE, '')).replace(/\s+/g, '').replace(NOT_OVER_RE, '、')); });
   return says && !(cutUsed_(pack || [r], r) && overOf_(r) <= Number(publicSettings_().hmItem));
 }
@@ -3040,6 +3123,8 @@ function syncProduct_(src, t, ctx, data0) {
   var vals = data0.vals;
   var disp = data0.disp;
   var header = disp[0].map(function (h) { return String(h).trim(); });
+  var srcBad = codSourceProblem_(src, header);
+  if (srcBad) throw userErr_('CONFIG', srcBad);
 
   // 找出每個系統欄位對應的表單欄
   var cols = {};
@@ -3080,7 +3165,9 @@ function syncProduct_(src, t, ctx, data0) {
       continue;
     }
     rep.sourceCount++;
-    var data = extractRaw_(cols, header, vals[ri], disp[ri], src.adjust);
+    // 已經進來的訂單照它自己的收款方式、原本的加減算：之後把「產品來源」改成另一種收款方式，不會把舊訂單的金額重算
+    var data = idx === undefined ? extractRaw_(cols, header, vals[ri], disp[ri], src.adjust, src.payWay)
+      : extractRaw_(cols, header, vals[ri], disp[ri], rowAdjust_(src, t.rows[idx]), String(t.rows[idx][F.payWay]));
     if (data.variant === src.name) data.variant = ''; // 款式題只填了團名（例：虎爺紅色春聯），不重複顯示
     if (idx === undefined) { plan.adds.push({ row: rowNo, data: data }); continue; }
 
@@ -3162,9 +3249,10 @@ function syncProduct_(src, t, ctx, data0) {
     row[F.sourceRow] = a.row;
     RAW_FIELDS.forEach(function (k) { row[F[k]] = a.data[k]; });
     row[F.email] = a.data.rawEmail;
-    row[F.payStatus] = initialPayStatus_(a.data);
+    row[F.payWay] = src.payWay;
+    row[F.payStatus] = initialPayStatus_(a.data, src.payWay);
     row[F.shipStatus] = SHIP_STATUS[0];
-    row[F.amountCheck] = checkOf_(a.data);
+    row[F.amountCheck] = checkOf_(a.data, src.payWay);
     row[F.importedAt] = now;
     row[F.updatedAt] = now;
     row[F.updatedBy] = user;
@@ -3184,6 +3272,9 @@ function syncProduct_(src, t, ctx, data0) {
     var r = t.rows[ch.idx];
     var oldRawNorm = normEmail_(r[F.rawEmail]);
     var ed = editedOf_(r);
+    if (codLocked_(r)) { // 取貨金額已經交給好賣+：表單再怎麼改，系統也要和包裹上收的一樣。當成「保留人工修改」，並提醒團主
+      ch.diffs.forEach(function (d) { if (['variant', 'qty', 'amount', 'expected'].indexOf(d[0]) >= 0) d[3] = true; });
+    }
     ch.diffs.forEach(function (d) {
       if (d[3]) { // 後台改過、消費者又改了表單：不蓋掉人工改的，只更新「表單上的值」並提醒團主
         ctx.logs.push([now, user, '同步：表單有改，保留人工修改', r[F.orderId], FIELD_LABEL[d[0]], '表單：' + d[1], '表單：' + d[2]]);
@@ -3199,7 +3290,7 @@ function syncProduct_(src, t, ctx, data0) {
       ctx.logs.push([now, user, '同步：表單內容變動', r[F.orderId], FIELD_LABEL.email, r[F.email], r[F.rawEmail]]);
       r[F.email] = r[F.rawEmail];
     }
-    r[F.amountCheck] = checkOf_({ expected: r[F.expected], amount: r[F.amount], payAmount: r[F.payAmount] });
+    r[F.amountCheck] = checkOf_({ expected: r[F.expected], amount: r[F.amount], payAmount: r[F.payAmount] }, r[F.payWay]);
     r[F.changed] = '是';
     bumpRow_(r, now, user);
     ctx.touched[ch.idx] = 1;
@@ -3231,6 +3322,18 @@ function syncProduct_(src, t, ctx, data0) {
   return rep;
 }
 
+/**
+ * 已經進來的訂單要用哪個「匯款加減」。收款方式和「產品來源」現在的一樣就用現在的；
+ * 不一樣（中途換了收款方式）代表現在的加減是給另一種訂單用的，要用這筆原本的（應收 − 訂購金額，看表單上的值）。
+ * null＝這筆原本就算不出金額，不要猜
+ */
+function rowAdjust_(src, r) {
+  if (String(r[F.payWay]) === src.payWay) return src.adjust;
+  var ed = editedOf_(r);
+  var v = ['expected', 'amount'].map(function (k) { return String(has_(ed, k) ? ed[k] : r[F[k]]); });
+  return v[0] === '' || v[1] === '' ? null : Number(v[0]) - Number(v[1]);
+}
+
 /** 找表單欄位：先找完全一樣的標題，找不到再找「開頭一樣」且只有一個的標題 */
 function findCol_(header, n, srcName) {
   var idx = header.indexOf(n);
@@ -3250,7 +3353,7 @@ function bumpRow_(r, now, user) {
   r[F.updatedBy] = user;
 }
 
-function extractRaw_(cols, header, vals, disp, adjust) {
+function extractRaw_(cols, header, vals, disp, adjust, payWay) {
   var d = {};
   var raw = {};
   RAW_FIELDS.forEach(function (k) {
@@ -3309,13 +3412,54 @@ function extractRaw_(cols, header, vals, disp, adjust) {
     if (cols.amount && String(cols.amount) === String(cols.qty)) d.amount = '';
     notes.push('數量填「' + raw.qty.slice(0, 40) + '」');
   }
+  if (payWay === PAY_COD) {
+    var c = codAmount_(cols, header, disp, d.qty);
+    d.amount = c.amount;
+    if (c.why && !notes.length) notes.push(c.why);
+  }
   // 應匯金額 = 訂購金額 + 匯款加減
-  d.expected = d.amount === '' ? '' : d.amount + (adjust || 0);
+  d.expected = d.amount === '' || adjust === null ? '' : d.amount + (adjust || 0);
   // 消費者填得不標準時，保留原文給團主看
   if (raw.payAmount && !/^\d+$/.test(raw.payAmount)) notes.push('匯款金額填「' + raw.payAmount + '」');
   if (raw.payLast5 && !/^\d{1,5}$/.test(raw.payLast5)) notes.push('末五碼填「' + raw.payLast5 + '」');
   d.payRaw = notes.join('；').slice(0, 300);
   return d;
+}
+
+/**
+ * 取貨付款的訂購金額：沒有人會再對帳，系統算多少取貨時就收多少。所以算得很確定才給數字，不確定就留空白，請團主改單。
+ * 「款式：藍色 $450」和「數量：2」分成兩題 → 900（匯款的團照舊，因為客人自己會算、團主會對帳）。
+ */
+function codAmount_(cols, header, disp, qty) {
+  var read = function (list) { return (list || []).map(function (i) { return { h: header[i], v: zhNum_(toHalf_(String(disp[i])).trim()), raw: String(disp[i]).trim().slice(0, 40) }; }).filter(function (p) { return p.v !== ''; }); };
+  var clear = function (v) { return /^\d+\s*(組|個|張|條|份|套|盒|包|件)?(\s*\d+\s*(個|張|條))?$/.test(v); }; // 「2」「2 個」「1組5張」；「2個藍1個橘」不算
+  var sum = 0, picked = 0, why = '';
+  read(cols.amount).forEach(function (p) {
+    var unit = unitPrice_(p.h);
+    if (unit) {
+      if (!codPrice_(p.h)) why = '題目「' + p.h.slice(0, 40) + '」不只一個價錢';
+      else if (clear(p.v)) sum += qtyOf_(p.v, unit) * unit; else why = '數量填「' + p.raw + '」';
+    } else if (isPlainNum_(p.v)) {
+      why = '金額題填「' + p.raw + '」，看不出單價'; // 客人自己打的數字，或題目對錯了
+    } else {
+      splitOpts_(p.v).forEach(function (o) { var n = codPrice_(o); if (!n) why = '「' + p.raw + '」看不出價錢'; sum += n; picked++; });
+    }
+  });
+  if (!why && picked && cols.qty && String(cols.qty) !== String(cols.amount)) {
+    var qs = read(cols.qty);
+    // 看到的數字加起來要和系統算的數量一樣（例：「2件」「2組5張」系統會算成 1）
+    var said = qs.reduce(function (n, p) { return n + (parseInt(p.v, 10) || 0); }, 0);
+    if (!(qty > 0) || said !== qty || !qs.every(function (p) { return clear(p.v); })) why = '數量' + (qs.length ? '填「' + qs.map(function (p) { return p.raw; }).join(' ') + '」' : '沒填');
+    else if (qty > 1 && picked > 1) why = '選了 ' + picked + ' 款、數量填 ' + qty + '，看不出每款幾個';
+    else sum *= qty;
+  }
+  return why || !sum ? { amount: '', why: why } : { amount: sum, why: '' };
+}
+/** 文字裡的價錢：「藍色 $450（限量 30）」「藍色 450元」→ 450。一定要有 $ 或「元」：「尺寸 30」的 30 不是價錢。沒有、或有兩個不一樣的（原價、特價）→ 0，不要猜 */
+function codPrice_(o) {
+  var s = toHalf_(String(o)).replace(/,/g, '').trim();
+  var m = (s.match(/\$\s*\d+/g) || s.match(/\d+\s*元/g) || []).map(function (x) { return Number(x.replace(/\D/g, '')); });
+  return m.length && m.every(function (n) { return n === m[0]; }) ? m[0] : 0;
 }
 
 /** 題目標題裡寫的單價，例：「訂購數量（1組5張$150）請填組數」→ 150 */
@@ -3380,13 +3524,15 @@ function parseFormTime_(s) {
   return m[1] + '-' + pad_(m[2], 2) + '-' + pad_(m[3], 2) + ' ' + pad_(h, 2) + ':' + m[6] + ':' + (m[7] || '00');
 }
 
-function initialPayStatus_(d) {
+function initialPayStatus_(d, payWay) {
+  if (payWay === PAY_COD) return '下單成功'; // 取貨時才付錢，不用對帳
   var hasPay = String(d.payLast5 || '') !== '' || (d.payAmount !== '' && d.payAmount !== undefined);
   // 金額對不上也先是「待對帳」：消費者自己算的數字常有誤，團主看過銀行入帳再決定（後台會標出對不上的）
   return hasPay ? '待對帳' : '未匯款';
 }
 
-function checkOf_(d) {
+function checkOf_(d, payWay) {
+  if (payWay === PAY_COD) return PAY_COD; // 沒有先匯款，沒有金額可以比
   return amountCheck_(d.expected !== '' && d.expected !== undefined ? d.expected : d.amount, d.payAmount);
 }
 
@@ -3562,9 +3708,28 @@ function readSources_() {
       enabled: !/^(否|n|no|false|0|停用)$/i.test(String(r[col['啟用']]).trim()),
       haomaiUrl: safeUrl_(r[col['好賣+連結']]),
       adjust: parseAdjust_(r[col['匯款加減']]),
+      payWay: payWayOf_(col[SOURCE_PAY_HEAD] === undefined ? '' : r[col[SOURCE_PAY_HEAD]]) || '',
+      payWayBad: payWayOf_(col[SOURCE_PAY_HEAD] === undefined ? '' : r[col[SOURCE_PAY_HEAD]]) === null ? '「產品來源」' + code + ' 的「收款方式」只能填「取貨付款」，或留空白（先匯款）' : '',
       map: map,
     };
   });
+}
+
+/** 「收款方式」：空白 → ''（先匯款）；取貨付款 → 取貨付款；其他字看不懂 → null（這一團先不同步，不可以默默當成匯款） */
+function payWayOf_(v) {
+  var s = toHalf_(String(v === null || v === undefined ? '' : v)).replace(/\s+/g, '');
+  return s === '' ? '' : s === PAY_COD ? PAY_COD : null;
+}
+/** 取貨付款的團設定有沒有問題（空字串＝沒有）。有問題就整團不同步，免得少收錢 */
+function codSourceProblem_(src, header) {
+  if (src.payWayBad) return src.payWayBad;
+  if (src.payWay !== PAY_COD) return '';
+  var name = '「' + src.name + '」是取貨付款，';
+  var set = MAP_COLS.filter(function (m) { return ['payLast5', 'payAmount', 'payTime'].indexOf(m[0]) >= 0 && src.map[m[0]]; });
+  if (set.length) return name + '「產品來源」的「' + set[0][1] + '」要留空白';
+  if (header.some(function (h) { return /五碼|5\s*碼/.test(toHalf_(h)); })) return name + '表單不能有「末五碼」題目，請把那一題刪掉（回應試算表的那一欄也要刪）';
+  if (src.adjust < 0) return name + '「匯款加減」不能是負的（現在是 ' + src.adjust + '），會少收錢。包材 5 元請填 +5';
+  return '';
 }
 
 /** 「+5-21」→ -16；空白 → 0 */
@@ -4630,10 +4795,10 @@ function setup() {
     ['好賣+運費', String(HM_SHIP_DEFAULT), '匯出好賣+匯單檔的「運費金額」'],
   ]);
   ensureSheet_(ss, SHEETS.ADMINS, ['Email', '名稱', '啟用', '角色'], [[owner, '團購主', '是', '團主']]);
-  ensureSheet_(ss, SHEETS.SOURCES, SOURCE_BASE_HEAD.concat(MAP_COLS.map(function (m) { return m[1]; })),
+  ensureSheet_(ss, SHEETS.SOURCES, SOURCE_BASE_HEAD.concat(MAP_COLS.map(function (m) { return m[1]; }), [SOURCE_PAY_HEAD]),
     // 真實的回應試算表放在 Sources.local.gs（不會上傳 GitHub），之後執行 applyLocalSources 填入
     DEFAULT_PRODUCTS.map(function (p) {
-      return [p[0], p[1], '', '', '是', '', DEFAULT_ADJUST].concat(MAP_COLS.map(function (m) { return m[2]; }));
+      return [p[0], p[1], '', '', '是', '', DEFAULT_ADJUST].concat(MAP_COLS.map(function (m) { return m[2]; }), ['']);
     }));
   var orders = ensureSheet_(ss, SHEETS.ORDERS, ORDER_FIELDS.map(function (f) { return f[1]; }), []);
   var log = ensureSheet_(ss, SHEETS.LOG, LOG_HEAD, []);

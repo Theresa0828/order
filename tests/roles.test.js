@@ -43,7 +43,7 @@ const mock = (email, action, payload) => win.MockAPI.handle(Object.assign({ acti
 const keys = (o) => Object.keys(o || {}).sort();
 const keysOf = (list) => Array.from(new Set([].concat(...list.map(keys)))).sort();
 // 消費者看得到的一筆訂單：只有自己的訂單內容，姓名、電話遮蔽，不給 Email、批次、序號、內部備註、退款、匯款原文
-const CONSUMER = ['amount', 'expected', 'formTime', 'haomaiNo', 'hmStore', 'meet', 'msgs', 'name', 'noteCustomer', 'orderId', 'packing', 'payLast5', 'payStatus', 'payUnits', 'phone', 'phoneBad', 'phoneOk',
+const CONSUMER = ['amount', 'codItem', 'expected', 'formTime', 'haomaiNo', 'hmStore', 'meet', 'msgs', 'name', 'noteCustomer', 'orderId', 'packing', 'payLast5', 'payStatus', 'payUnits', 'phone', 'phoneBad', 'phoneOk',
   'productName', 'qty', 'ship', 'shipAgain', 'shipNo', 'shipStatus', 'storeBad', 'storeCode', 'storeHint', 'storeLocked', 'storeName', 'together', 'updatedAt', 'variant'].sort();
 // 出貨幫手看得到的一包：包貨、貼單要的；不給 Email、完整電話、金額、匯款資料
 const HELPER_ITEM = ['also', 'arrive', 'batch', 'cancelled', 'haomaiNo', 'hmStore', 'hold', 'labeled', 'last3', 'name', 'orderId', 'over', 'packed', 'product', 'productName', 'qty', 'refund', 'seq',
@@ -57,7 +57,7 @@ const fullPhone = /09\d{8}/;
   await test('消費者（Gmail 登入）：只拿到自己的訂單，欄位只有該給的，姓名電話遮蔽', () => {
     const res = call(email, 'myOrders');
     assert.ok(res.ok, JSON.stringify(res));
-    assert.deepStrictEqual(keys(res), ['email', 'isAdmin', 'ok', 'orders', 'otherPhoneOrders', 'settings']);
+    assert.deepStrictEqual(keys(res), ['email', 'isAdmin', 'ok', 'orders', 'otherPhoneGmail', 'otherPhoneOrders', 'settings']);
     assert.strictEqual(res.isAdmin, false);
     const mine = rows().filter((r) => gas.normEmail_(r[F.email]) === gas.normEmail_(email)).map((r) => r[F.orderId]).sort();
     assert.deepStrictEqual(res.orders.map((o) => o.orderId).sort(), mine, '只有自己的訂單');
@@ -138,7 +138,7 @@ const fullPhone = /09\d{8}/;
     const r = res.rows.find((x) => /@/.test(x[fi('email')]) && /^09\d{8}$/.test(String(x[fi('phone')])));
     const g = await mock(r[fi('email')], 'myOrders');
     assert.ok(g.ok, JSON.stringify(g));
-    assert.deepStrictEqual(keys(g), ['email', 'isAdmin', 'ok', 'orders', 'otherPhoneOrders', 'settings']);
+    assert.deepStrictEqual(keys(g), ['email', 'isAdmin', 'ok', 'orders', 'otherPhoneGmail', 'otherPhoneOrders', 'settings']);
     assert.deepStrictEqual(keysOf(g.orders), CONSUMER);
     assert.ok(!fullPhone.test(JSON.stringify(g.orders)), '預覽也不給完整手機');
     const l = await mock(null, 'lookup', { phone: String(r[fi('phone')]), last5: String(r[fi('payLast5')]).split('/')[0] });

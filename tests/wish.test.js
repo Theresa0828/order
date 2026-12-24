@@ -386,7 +386,7 @@ const pay = async (B, email, id) => { const o = (await B.api(email, 'myOrders'))
     const E2 = createEnv();
     E2.gas.setup(); E2.setSetting('GOOGLE_CLIENT_ID', E2.CLIENT_ID); E2.gas.createDemoData(); E2.call(E2.owner, 'sync');
     const sh = E2.files[E2.props.get('SS_ID')].getSheetByName('訂單');
-    const n = FIELDS.length - 3;
+    const n = FIELDS.indexOf('deliver'); // 這三欄和之後才加的都還沒有
     const before = sh.data.map((r) => { r.length = Math.min(r.length, n); return JSON.stringify(r); });
     assert.ok(!sh.data[0].includes('取貨方式'));
     E2.cache.clear();
@@ -396,7 +396,7 @@ const pay = async (B, email, id) => { const o = (await B.api(email, 'myOrders'))
     const id = list.rows.find((r) => r[F.payStatus] === '待對帳')[F.orderId];
     const w = E2.call(E2.owner, 'setWish', { act: 'meet', orderIds: [id], seen: { [id]: { note: list.rows.find((r) => r[F.orderId] === id)[F.buyerNote], msgs: 0 } } });
     assert.ok(w.ok, JSON.stringify(w).slice(0, 300));
-    assert.deepStrictEqual(sh.data[0].slice(-3), ['取貨方式', '沒先扣21', '特別要求已看']);
+    assert.deepStrictEqual(sh.data[0].slice(n, n + 3), ['取貨方式', '沒先扣21', '特別要求已看']);
     const changed = sh.data.slice(1).filter((r, i) => JSON.stringify(r.slice(0, JSON.parse(before[i + 1]).length)) !== before[i + 1]);
     assert.deepStrictEqual(changed.map((r) => r[0]), [id], '其他訂單一個字都沒動');
   });

@@ -65,6 +65,14 @@
   const WISH_WAIT = '還沒選怎麼寄';
   const hasWish = () => S.fields.indexOf('wishSeen') >= 0; // 後端還是舊版就沒有
   const hmItem = () => Number(S.settings.hmItem) || 21;
+  const hmShip = () => Number(S.settings.hmShip) || 0;
+  // 取貨付款的團：不用對帳，取貨時付全額（每筆金額不同）。規則在 common.js 的 GB.pile
+  const cod = (o) => GB.pile.cod(o);
+  const codGroup = (code) => S.products.some((p) => p.code === code && p.payWay === GB.pile.COD);
+  const moneyBad = (o) => (cod(o) ? GB.pile.codBad(closed(o) ? [o] : mates(o), hmShip()) : ''); // 金額為什麼不能寄（空字串＝可以）
+  const codDue = (o) => GB.pile.due(closed(o) ? [o] : mates(o));
+  const codTotal = (o) => (codDue(o) ? money(codDue(o) + (isMeet(o) ? 0 : hmShip())) : '還不知道'); // 他取貨（見面）時一次付多少
+  const codParts = (o) => (codDue(o) ? GB.pile.codParts(o, codDue(o), closed(o) ? 1 : mates(o).length, isMeet(o) ? 0 : hmShip()) : '');
   let WX = null; // 整張表看一遍的結果，資料一變就重看
   const wx = () => WX || (WX = GB.wish.index(S.rows, [].concat(...MSG.values()), hmItem()));
   const wishOpen = (o) => hasWish() && !isMeet(o) && GB.wish.open(o, wx()); // 已經選面交的，新留言在「🤝 面交」卡片上看
@@ -73,7 +81,7 @@
   const wishLate = (o) => !!o.batch && o.shipStatus !== '已出貨' && wishOpen(o) && !(refundOf(o) && GB.wish.why(o, wx()).join() === 'over');
   const onlyWish = (o) => held(o).endsWith(WISH_WAIT); // 資料都好了，只差選怎麼寄
   /** 為什麼不能交給好賣+（空字串＝可以）。和 Code.gs 的 dataProblem_ 一樣：一筆錯，好賣+整個檔案都不收 */
-  function held(o) { return heldOne(o) || packBad(o); }
+  function held(o) { return heldOne(o) || packBad(o) || moneyBad(o); }
   /** 合成一包、但現在合不起來的原因（後端的 parcelProblem_ 也是這樣擋） */
   function packBad(o) {
     if (!o.join) return '';
@@ -88,13 +96,15 @@
   function cantJoin(xs, early) { // early＝分批前先說好要合，門市還沒填也可以
     const a = xs[0];
     if (xs.some(closed)) return '有一筆取消了';
+    if (xs.some((x) => cod(x) !== cod(a))) return '一筆匯款、一筆取貨付款';
     if (xs.some(isMeet)) return '有一筆是面交';
     if (xs.some((x) => !ok(x))) return '有一筆還沒對帳成功';
     if (xs.some((x) => x.shipStatus === '缺貨')) return '有一筆缺貨';
     if (xs.some((x) => x.shipStatus !== a.shipStatus)) return '出貨狀態不一樣';
     if (xs.some((x) => GB.normPhone(x.phone) !== GB.normPhone(a.phone))) return '手機不一樣';
     if (!early && xs.some((x) => !x.storeCode)) return '有一筆還沒填門市';
-    return new Set(xs.map((x) => String(x.storeCode || '')).filter(Boolean)).size > 1 ? '門市不一樣' : '';
+    if (new Set(xs.map((x) => String(x.storeCode || '')).filter(Boolean)).size > 1) return '門市不一樣';
+    return xs.length > 1 && cod(a) && GB.pile.due(xs) + hmShip() > GB.pile.RULE.sumMax ? '加起來' + GB.pile.codBad(xs, hmShip()) : '';
   }
   function heldOne(o) {
     if (isMeet(o)) return '';
@@ -110,12 +120,12 @@
   }
   const STAGE = {
     pay: (o) => o.payStatus === '待對帳' || o.payStatus === '未匯款',
-    store: (o) => ok(o) && o.shipStatus === '未匯入' && !isMeet(o) && !!held(o) && !onlyWish(o) && !hmBack(o) && !o.batch, // 下單成功、還沒填門市，或門市、電話有問題
+    store: (o) => ok(o) && o.shipStatus === '未匯入' && !isMeet(o) && !!held(o) && !onlyWish(o) && !hmBack(o) && held(o) !== moneyBad(o) && !o.batch, // 下單成功、還沒填門市，或門市、電話有問題
     batch: (o) => ok(o) && o.shipStatus === '未匯入' && !isMeet(o) && !held(o) && !o.batch, // 資料都沒問題，等團主分批
     ship: (o) => ok(o) && !!o.batch && o.shipStatus !== '已出貨' && o.shipStatus !== '缺貨', // 在出貨批次裡、還沒寄出
     meet: (o) => ok(o) && isMeet(o) && o.shipStatus === '未匯入', // 面交、還沒交貨
     shipped: (o) => o.shipStatus === '已出貨',
-    todo: (o) => !closed(o) && (o.payStatus === '金額有誤' || o.changed === '是' || o.sourceMissing === '是' || o.shipStatus === '缺貨' || mismatch(o) || !!hmBack(o) || (storeBad(o) && inShip(o)) || (!!phoneBad(o) && !!o.batch && o.shipStatus === '未匯入')),
+    todo: (o) => !closed(o) && (o.payStatus === '金額有誤' || o.changed === '是' || o.sourceMissing === '是' || o.shipStatus === '缺貨' || mismatch(o) || !!hmBack(o) || (ok(o) && o.shipStatus === '未匯入' && !!moneyBad(o)) || (storeBad(o) && inShip(o)) || (!!phoneBad(o) && !!o.batch && o.shipStatus === '未匯入')),
   };
   // 還沒分批的整團（下單成功、還沒寄）：不管手機、門市好了沒，都可以先選寄出日、問能不能取貨（和後端 shipOpen_ 一樣）
   const toShip = (o) => ok(o) && o.shipStatus === '未匯入' && !o.batch && !isMeet(o);
@@ -249,7 +259,7 @@
       try { res = await GB.api('update', { changes: payload }); } catch (e) { err = e; }
       if (!err && res.results.some((r) => !r.ok)) {
         const why = (k) => res.results.some((r) => r.reason === k);
-        err = { message: why('NOT_PAID') ? '要先對帳成功，才能匯入好賣+／出貨' : why('PHONE_WAIT') ? '手機還沒核對，不能出貨' : why('TIME_WAIT') ? '他還沒確認取貨時間，不能出貨' : why('MEET') ? '這筆是面交，不用交給好賣+' : why('NO_PLAN') ? '還沒選寄出日' : why('SEALED') ? '這包已經貼單或寄出了，不能再改退款' : why('JOINED') ? '這筆和別筆合成一包，不能只改一筆。要分開就先移出這批，再拆開' : '有人剛改過這筆' };
+        err = { message: why('NOT_PAID') ? '要先對帳成功，才能匯入好賣+／出貨' : why('PHONE_WAIT') ? '手機還沒核對，不能出貨' : why('TIME_WAIT') ? '他還沒確認取貨時間，不能出貨' : why('MEET') ? '這筆是面交，不用交給好賣+' : why('NO_PLAN') ? '還沒選寄出日' : why('SEALED') ? '這包已經貼單或寄出了，不能再改退款' : why('COD') ? '取貨付款的訂單不用對帳，只能改成下單成功、已取消或已退款' : why('MONEY') ? '取貨金額不對，不能出貨，請先按「改單」填應收金額' : why('JOINED') ? '這筆和別筆合成一包，不能只改一筆。要分開就先移出這批，再拆開' : '有人剛改過這筆' };
       }
       if (err) {
         queue.length = 0;
@@ -625,6 +635,7 @@
   // ---------- 訂單卡片 ----------
   function card(o, opt) {
     const q = S.q[S.view].trim();
+    if (cod(o) && opt.key === 'last5') opt = Object.assign({}, opt, { key: 'name' }); // 取貨付款沒有後五碼
     let key;
     if (opt.key === 'last5') {
       key = o.payLast5 ? h('div', { class: 'key mono' }, hl(o.payLast5, q)) : h('div', { class: 'key none' }, '沒填後五碼');
@@ -654,7 +665,7 @@
     if (o.join) flags.push(h('span', { class: 'pill o' }, o.also ? (1 + o.also.length) + ' 筆裝同一包' : '和 ' + otherIds(o) + ' 裝同一包'));
     else if (same > 1) flags.push(h('button', { class: 'pill o same', type: 'button', onclick: () => showPerson(o) }, '同團共 ' + same + ' 筆 ›'));
     return h('div', { class: 'card oc' + (opt.dim ? ' dim' : '') },
-      h('div', { class: 'top' }, key, h('div', { class: 'amt' }, payView ? [h('span', { class: 'amt-tag' }, '應匯'), money(o.expected)] : money(inPack(o).reduce((n, x) => n + (Number(x.amount) || 0), 0)))),
+      h('div', { class: 'top' }, key, h('div', { class: 'amt' }, payView ? [h('span', { class: 'amt-tag' }, '應匯'), money(o.expected)] : cod(o) && !closed(o) ? [h('span', { class: 'amt-tag' }, isMeet(o) ? '見面收' : '取貨付'), codTotal(o)] : money(inPack(o).reduce((n, x) => n + (Number(x.amount) || 0), 0)))),
       h('div', { class: 'info' }, hl(info.filter(Boolean).join('・'), q)),
       flags.length ? h('div', { class: 'flags' }, flags) : null,
       payView && o.payRaw ? h('div', { class: 'fine raw' }, o.payRaw) : null,
@@ -768,19 +779,19 @@
   }
 
   // ---------- 已取消／已退款 ----------
-  // 最近取消的排前面；可以恢復（有後五碼回到待對帳，沒有就回到沒填後五碼），或標成已退款
+  // 最近取消的排前面；可以恢復（有後五碼回到待對帳，沒有就回到沒填後五碼；取貨付款的回到下單成功），或標成已退款
   function viewClosed() {
     const q = S.q.closed;
     const rows = mine().filter((o) => closed(o) && matches(o, q))
       .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
     const nc = rows.filter((o) => o.payStatus === '已取消').length;
     if (rows.length) body.appendChild(h('div', { class: 'count-line' }, '已取消 ' + nc + ' 筆・已退款 ' + (rows.length - nc) + ' 筆'));
-    const back = (o) => (o.payLast5 ? '待對帳' : '未匯款');
+    const back = (o) => (cod(o) ? '下單成功' : o.payLast5 ? '待對帳' : '未匯款');
     list(rows, (o) => ({
       key: 'name', dim: true, showNote: true,
       flags: [h('span', { class: 'pill gray' }, o.payStatus), o.updatedAt ? h('span', { class: 'fine' }, String(o.updatedAt).slice(0, 16)) : null].filter(Boolean),
       actions: o.payStatus === '已取消'
-        ? [['恢復訂單', 'sm', () => act(o, { payStatus: back(o) }, (o.name || o.orderId) + ' 已恢復，回到' + (back(o) === '待對帳' ? '待對帳' : '沒填後五碼'))],
+        ? [['恢復訂單', 'sm', () => act(o, { payStatus: back(o) }, (o.name || o.orderId) + ' 已恢復，回到' + (back(o) === '未匯款' ? '沒填後五碼' : back(o)))],
           ['已退款', 'sm', () => act(o, { payStatus: '已退款' }, (o.name || o.orderId) + ' 標成已退款')]]
         : [['改回已取消', 'sm', () => act(o, { payStatus: '已取消' }, (o.name || o.orderId) + ' 改回已取消')]],
     }), q ? '找不到「' + q + '」' : '沒有取消的訂單');
@@ -840,7 +851,7 @@
 
   // ---------- 📌 要先看的：備註或留言提到併單、面交，剛好多匯 21，同一個人下兩筆 → 選好怎麼寄才能分批 ----------
   const WHY = { note: '備註有要求', own: '你的備註有寫', msg: '留言有要求', same: '同團下了兩筆以上', maybe: '可能是同一人' };
-  const isCut = (o) => (o.noCut === '是' || !!o.join || isMeet(o) ? o.noCut === '是' : GB.wish.cut(o, hmItem())); // 這筆沒先扣 21：還沒選過的照匯款金額先勾好
+  const isCut = (o) => !cod(o) && (o.noCut === '是' || !!o.join || isMeet(o) ? o.noCut === '是' : GB.wish.cut(o, hmItem())); // 這筆沒先扣 21：還沒選過的照匯款金額先勾好
   /** 送出時附上「畫面上看到的備註和留言」：他剛好又改、又留言的話，後端才知道團主還沒看過新的 */
   const seenOf = (os) => Object.fromEntries(os.map((o) => [o.orderId, { note: String(o.buyerNote || '').trim(), own: GB.wish.own(o), msgs: wx().msgs.get(o.orderId) || 0 }]));
   /** 這樣寄要收多少、另外退多少。how：pack 裝同一包、meet 面交、send 分開寄 */
@@ -855,8 +866,10 @@
     os.forEach((o) => { const k = o.join || o.orderId; if (!packs.has(k)) packs.set(k, []); packs.get(k).push(o); });
     // 退款是團主自己填的（和系統算的不一樣）：照他填的
     const back = sum(Array.from(packs.values()), (g) => { const r = sum(g, refundOf); return r && r !== sum(g, (o) => GB.pile.extra(mates(o), o, Math.max(0, payDiff(o)), item)) ? r : sum(g, (o) => left.get(o.orderId)); });
-    return { pay: sets.map((g) => item * GB.pile.units(g) + (how === 'meet' ? 0 : Number(S.settings.hmShip) || 0)), back };
+    // null＝取貨付款，但金額看不懂，還不知道要收多少
+    return { pay: sets.map((g) => { const n = GB.pile.due(g, item); return !n && cod(g[0]) ? null : n + (how === 'meet' ? 0 : hmShip()); }), back };
   }
+  const NO_MONEY = '取貨金額看不懂，先改單';
   let wishBusy = false;
   /** 存「怎麼寄」。os＝會動到的訂單；undo＝復原時要送的 [動作, 內容]，連同被拿掉的退款一起放回去 */
   async function sendWish(call, os, msg, undo) {
@@ -910,7 +923,7 @@
     rows.forEach((o) => { const k = PID.get(o.orderId) + '|' + o.product; if (!m.has(k)) m.set(k, []); m.get(k).push(o); });
     return Array.from(m.values());
   }
-  const cutBox = (o, on, fn) => h('label', { class: 'w-cut' }, h('input', { type: 'checkbox', checked: on, onchange: (e) => fn(e.target.checked) }),
+  const cutBox = (o, on, fn) => cod(o) ? null : h('label', { class: 'w-cut' }, h('input', { type: 'checkbox', checked: on, onchange: (e) => fn(e.target.checked) }),
     h('span', null, '這筆沒先扣 ' + hmItem(), payDiff(o) > 0 && payDiff(o) < hmItem() ? h('small', null, '只多匯 ' + payDiff(o) + '，勾了少收 ' + (hmItem() - payDiff(o)) + ' 元') : null));
 
   function wishCard(os) {
@@ -928,7 +941,7 @@
       ['pack', 'meet', 'send'].forEach((k) => {
         const b = billOf(os, list(), k);
         const all = Array.from(new Set(b.pay));
-        clear(sub[k]).appendChild(document.createTextNode((k === 'pack' && no ? no : (k === 'meet' ? (b.pay[0] ? '見面收 ' : '見面不用收') : os.length > 1 && k === 'send' ? '取貨各付 ' : '取貨付 ') + (k === 'meet' && !b.pay[0] ? '' : all.map(money).join('、')) + (b.back ? '・要退 ' + money(b.back) : ''))));
+        clear(sub[k]).appendChild(document.createTextNode((k === 'pack' && no ? no : all.includes(null) ? NO_MONEY : (k === 'meet' ? (b.pay[0] ? '見面收 ' : '見面不用收') : os.length > 1 && k === 'send' ? '取貨各付 ' : '取貨付 ') + (k === 'meet' && !b.pay[0] ? '' : all.map(money).join('、')) + (b.back ? '・要退 ' + money(b.back) : ''))));
       });
     };
     fill();
@@ -939,7 +952,7 @@
       h('div', { class: 'flags' }, whyPills(os)),
       os.map((o) => h('div', { class: 'w-one' },
         h('button', { class: 'w-id', type: 'button', onclick: () => openDetail(o.orderId) }, h('b', { class: 'mono' }, o.orderId), ' ' + GB.pile.one(o) + ' ›'),
-        h('div', { class: 'fine' }, ['應匯 ' + money(o.expected), o.payAmount === '' ? '' : '他匯 ' + money(o.payAmount), GB.wish.seen(o, wx()) ? '上次選：' + GB.wish.seen(o, wx()) : ''].filter(Boolean).join('・')),
+        h('div', { class: 'fine' }, [(cod(o) ? '取貨付款，應收 ' : '應匯 ') + (cod(o) && !GB.pile.codMoney(o) ? '還不知道' : money(o.expected)), o.payAmount === '' ? '' : '他匯 ' + money(o.payAmount), GB.wish.seen(o, wx()) ? '上次選：' + GB.wish.seen(o, wx()) : ''].filter(Boolean).join('・')),
         saidBox(o),
         o.noteInternal ? h('div', { class: 'note internal' }, h('b', null, '🔒 自己的備註：'), o.noteInternal) : null,
         cutBox(o, cuts.has(o.orderId), (v) => { if (v) cuts.add(o.orderId); else cuts.delete(o.orderId); fill(); }))),
@@ -986,7 +999,7 @@
         o.noteInternal ? h('div', { class: 'note internal' }, h('b', null, '🔒 自己的備註：'), o.noteInternal) : null,
         done ? null : cutBox(o, cuts.includes(o.orderId), (v) => { const next = v ? cuts.concat(o.orderId) : cuts.filter((x) => x !== o.orderId);
           sendWish(['setWish', { act: 'meet', orderIds: idsOf(os), noCut: next, seen: seenOf(os) }], os, '改好了，見面收 ' + money(billOf(os, next, 'meet').pay[0]), ['setWish', { act: 'meet', orderIds: idsOf(os), noCut: cuts, seen: seenOf(os) }]); }))),
-      h('div', { class: 'w-pay' }, h('b', null, b.pay[0] ? '見面收 ' + money(b.pay[0]) : '見面不用收錢'), b.back ? h('b', null, '要退他 ' + money(b.back)) : null),
+      h('div', { class: 'w-pay' }, h('b', null, b.pay[0] === null ? NO_MONEY : b.pay[0] ? '見面收 ' + money(b.pay[0]) : '見面不用收錢'), b.back ? h('b', null, '要退他 ' + money(b.back)) : null),
       h('div', { class: 'acts' }, done
         ? h('button', { class: 'btn sm', type: 'button', onclick: () => act1('undone', whoName(os) + ' 改回還沒交', 'done') }, '按錯了，改回還沒交')
         : [h('button', { class: 'btn go', type: 'button', onclick: () => act1('done', whoName(os) + ' 已經面交', 'undone') }, '✓ 交貨了'),
@@ -1011,7 +1024,7 @@
     refreshDates(isWait);
     if (q) rows.sort((a, b) => (b.payLast5 === q) - (a.payLast5 === q));
     // 已經對好帳的人：最近對的排前面；搜尋時一起找，不會「消失」
-    const done = pick((o) => o.payStatus === '下單成功')
+    const done = pick((o) => o.payStatus === '下單成功' && !cod(o)) // 取貨付款的沒有對過帳，不列在這裡
       .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
     if (rangeText()) {
       const sum = (os) => money(os.reduce((t, o) => t + (Number(o.expected !== '' && o.expected !== undefined ? o.expected : o.amount) || 0), 0));
@@ -1025,7 +1038,7 @@
       ],
     }), q && done.length ? '「' + q + '」已經對好帳了，在上面「✓ 已對好帳」'
       : rangeText() ? emptyInDates((o) => isWait(o) || (!!q && ok(o)), q, rangeText() + ' 沒有待對帳的訂單')
-        : q ? '找不到「' + q + '」' : '全部對完了！');
+        : q ? '找不到「' + q + '」' : codGroup(S.product) ? '這團是取貨付款，不用對帳。訂單進來直接到「② 門市」' : '全部對完了！');
     more('沒填後五碼', pick((o) => o.payStatus === '未匯款'), (o) => ({
       key: 'name+5', actions: [['✓ 對到了', 'go', () => act(o, { payStatus: '下單成功' }, (o.name || o.orderId) + ' 下單成功')]],
     }));
@@ -1285,8 +1298,6 @@
   }
 
   // ---------- 同一團下了兩筆：勾起來的裝同一包，和放退款的一起最後包 ----------
-  /** 取貨時付多少：n＝商品金額收幾份（GB.pile.units：先扣了的每筆一份，沒先扣的不用），運費只算一次 */
-  const payAtStore = (n) => { const a = Number(S.settings.hmItem), b = Number(S.settings.hmShip); return a + b > 0 ? a * n + b : 0; };
   async function setJoin(groups, on) {
     body.querySelectorAll('.jn-box input, .jn-box button').forEach((x) => { x.disabled = true; });
     try {
@@ -1298,7 +1309,8 @@
       return true;
     } catch (e) { toast('沒有存到：' + e.message, true); render(); return false; }
   }
-  const unitsIf = (os) => GB.pile.units(os.map((o) => Object.assign({}, o, { noCut: isCut(o) ? '是' : '' }))); // 裝同一包的話收幾份
+  /** 裝同一包的話取貨時一次付多少（GB.pile.due：商品金額；運費只算一次）。0＝還不知道 */
+  const packPay = (os) => { const n = GB.pile.due(os.map((o) => Object.assign({}, o, { noCut: isCut(o) ? '是' : '' })), Number(S.settings.hmItem)); return n ? n + hmShip() : 0; };
   function joinBox(code, yes) {
     if (S.fields.indexOf('join') < 0) return null; // 後端還是舊版
     const m = new Map();
@@ -1324,7 +1336,7 @@
           if (l) { l.scrollTop = top; const c = l.querySelector('[data-id="' + a.orderId + '"]'); if (c) c.focus({ preventScroll: true }); }
         } }),
         h('span', null, h('b', null, a.name || a.orderId), h('small', null, p.os.map(GB.pile.one).join(' ＋ ')),
-          p.why ? h('small', { class: 'no-why' }, p.why + '，不能裝同一包') : unitsIf(p.os) && payAtStore(1) ? h('small', null, '取貨時一次付 ' + GB.money(payAtStore(unitsIf(p.os))) + (p.os.some(isCut) ? '（沒先扣的 ' + hmItem() + ' 不用再付）' : '')) : null)));
+          p.why ? h('small', { class: 'no-why' }, p.why + '，不能裝同一包') : packPay(p.os) ? h('small', null, '取貨時一次付 ' + GB.money(packPay(p.os)) + (p.os.some(isCut) ? '（沒先扣的 ' + hmItem() + ' 不用再付）' : '')) : null)));
     }));
     return h('div', { class: 'rf-box jn-box' },
       h('h4', null, people.length + ' 個人下了兩筆以上，要裝同一包嗎？'),
@@ -1431,7 +1443,7 @@
 
   function planText(code, d, rows, moved) {
     return '📦【' + pname(code) + '】' + (moved ? '寄出時間改了，請再確認一次！' : '準備寄出，請確認能不能取貨！') + '\n\n'
-      + GB.ship.text(d.ship) + '寄出\n' + GB.ship.text(d.arrive) + '左右到你的全家\n' + GB.ship.text(GB.ship.pickBy(d.arrive)) + '前要取貨，沒取會退回\n\n'
+      + GB.ship.text(d.ship) + '寄出\n' + GB.ship.text(d.arrive) + '左右到你的全家\n' + GB.ship.text(GB.ship.pickBy(d.arrive)) + '前要取貨，沒取會退回\n' + (codGroup(code) ? '💰 取貨時才付錢，要付多少，訂單查詢頁有寫\n' : '') + '\n'
       + '👉 請' + (d.askBy > GB.ship.today() ? '在 ' + GB.ship.text(d.askBy) + '前' : '今天') + '到訂單查詢頁，按「可以取貨」或「這次不方便」。\n還沒核對手機、填門市的，會先請你弄好，照畫面做就可以。\n沒確認的這次不會寄，等下一次。\n' + new URL(CONSUMER_URL, location.href).href
       + (rows && rows.length ? '\n\n還沒確認的人（名字第一個字＋手機末 3 碼）：\n' + whoList(rows) : '');
   }
@@ -1945,15 +1957,15 @@
     try { const r2 = await GB.api('shipBatch', { batch: b, orderIds: ids, undo: true }); applyRows(r2.rows); render(); toast('第 ' + b + ' 批改回未寄出'); } catch (e) { toast(e.message, true); }
   }
 
-  // 好賣+的金額規則：每一筆都用同樣的金額，錯了整檔都不收（和 Code.gs 的 hmMoneyProblem_ 一樣）
+  // 匯款的團，好賣+的金額規則：每一筆都用同樣的金額，錯了整檔都不收（和 Code.gs 的 hmMoneyProblem_ 一樣）。取貨付款的每包檢查，見 moneyBad
   function moneyProblem() {
     const a = Number(S.settings.hmItem), b = Number(S.settings.hmShip);
-    if (a >= 10 && a <= 20000 && b >= 0 && b <= 200 && a + b >= 60 && a + b <= 20000) return '';
+    if (GB.pile.fits(a, b)) return '';
     return '「設定」分頁的好賣+金額不對（商品 ' + a + '＋運費 ' + b + '）：商品要 10～20000、運費 0～200，加起來要 60～20000';
   }
   async function runExport(all, btn, batch) {
     if (SC.busy) { toast('正在檢查門市，等幾秒再按一次', true); return; }
-    if (moneyProblem()) { toast(moneyProblem(), true); return; }
+    if (moneyProblem() && all.some((o) => !cod(o))) { toast(moneyProblem(), true); return; }
     const rows = all.filter((o) => !held(o));
     const bad = all.filter((o) => held(o));
     const badText = bad.slice(0, 5).map((o) => seqLabel(o) + ' ' + (o.name || '') + '（' + held(o) + '）').join('、') + (bad.length > 5 ? '…' : '');
@@ -2045,7 +2057,8 @@
       }
       const last = HM_FIRST + file.rows.length - 1;
       if (!line) { out.append(h('p', { class: 'fine' }, '找不到第幾行，請把紅字整句貼上，或只打數字')); return; }
-      if (/價格|金額|運費/.test(why)) {
+      const at = file.rows[line - HM_FIRST];
+      if (/價格|金額|運費/.test(why) && !(at && cod(at))) { // 取貨付款的每筆金額不同：拿掉那一筆就好，往下走
         out.append(h('div', { class: 'edit-warn' }, '⚠ 這是金額不對。每一筆的金額都一樣，拿掉一筆沒有用：' + (moneyProblem() || '請檢查「設定」分頁的好賣+商品金額和運費，改好後按「再下載一次」。')));
         return;
       }
@@ -2057,6 +2070,7 @@
         h('div', { class: 'key name' }, h('span', { class: 'seq mono' }, seqLabel(o)), ' ', o.name),
         h('div', { class: 'info' }, [o.phone, GB.pile.item(o)].join('・')),
         h('div', { class: 'fine' }, '📍 ' + storeLabel(o)),
+        cod(o) ? h('div', { class: 'fine' }, '取貨付 ' + codTotal(o) + '（' + codParts(o) + '）') : null,
         h('div', { class: 'fine' }, '拿掉後放到「要處理」，其他 ' + (file.rows.length - 1) + ' 筆的序號不變。' + (o.packedAt ? '這個包裹已經包好了，要請出貨幫手拿出來。' : ''))));
       btn.disabled = false;
     }
@@ -2201,14 +2215,16 @@
     const d = new Date();
     const day = d.getFullYear() + '/' + String(d.getMonth() + 1).padStart(2, '0') + '/' + String(d.getDate()).padStart(2, '0');
     const stamp = day.replace(/\//g, '') + '_' + String(d.getHours()).padStart(2, '0') + String(d.getMinutes()).padStart(2, '0');
-    const item = String((settings && settings.hmItem) || 21);
+    const item = Number((settings && settings.hmItem) || 21);
+    const wrong = rows.find((o) => !GB.pile.due(inPack(o), item)); // 後端已經擋過；這裡再看一次，不要產生金額是 0 的檔案
+    if (wrong) throw new Error(seqLabel(wrong) + ' ' + (wrong.name || '') + ' 的取貨金額看不懂，請先改單');
     const ship = String((settings && settings.hmShip) === 0 ? 0 : ((settings && settings.hmShip) || 39));
     const files = [];
     rememberFile(batch, rows);
     for (let k = 0; k * 500 < rows.length; k++) {
       const part = rows.slice(k * 500, k * 500 + 500);
       const aoa = HM_HELP.map((t) => [t]).concat([HM_HEAD],
-        part.map((o) => [safeText(o.name), GB.normPhone(o.phone), String(o.storeCode), String(Number(item) * GB.pile.units(inPack(o))), ship, day, safeText(hmProduct(o))]));
+        part.map((o) => [safeText(o.name), GB.normPhone(o.phone), String(o.storeCode), String(GB.pile.due(inPack(o), item)), ship, day, safeText(hmProduct(o))]));
       const ws = {};
       aoa.forEach((row, r) => row.forEach((v, c) => { if (v !== '') ws[X.utils.encode_cell({ r, c })] = { t: 's', v: String(v), z: '@' }; }));
       ws['!ref'] = X.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: aoa.length - 1, c: 6 } });
@@ -2496,9 +2512,9 @@
         h('button', { class: 'btn sm', type: 'button', onclick: () => openDetail(o.orderId) }, '訂單資料')),
       h('div', { class: 'ib-info' }, [o.orderId, what, o.social ? '@' + o.social : o.phone].filter(Boolean).join('・')),
       h('div', { class: 'ib-info' }, h('span', { class: 'pill ' + c }, t),
-        has(o.expected) ? h('span', null, '應匯 ', h('b', null, money(o.expected))) : null,
+        cod(o) ? h('span', null, isMeet(o) ? '見面收 ' : '取貨付 ', h('b', null, codTotal(o))) : has(o.expected) ? h('span', null, '應匯 ', h('b', null, money(o.expected))) : null,
         has(o.payAmount) ? h('span', null, '他填 ', h('b', null, money(o.payAmount))) : null,
-        h('span', null, '後五碼 ', h('b', { class: 'mono' }, o.payLast5 || '沒填'))),
+        cod(o) ? null : h('span', null, '後五碼 ', h('b', { class: 'mono' }, o.payLast5 || '沒填'))),
       stateBtns(o, leaveThread));
   }
   function threadScroll(o) {
@@ -2560,6 +2576,11 @@
         const [hc, ...hn] = String(o.hmStore).split(' ');
         actions.push(['以好賣+為準', 'sm', () => act(o, { storeCode: hc, storeName: hn.join(' ') || o.storeName }, '已改成好賣+的門市')]);
       }
+      if (ok(o) && o.shipStatus === '未匯入' && moneyBad(o)) {
+        const fix = GB.pile.codBad([o], 0) || mates(o).length > 1; // 只有運費的設定不對時，改單沒有用
+        flags.push(h('span', { class: 'pill red' }, moneyBad(o)), h('div', { class: 'fine', style: 'width:100%' }, fix ? [o.payRaw, '不能分批、匯出。按「改單」填好應收金額（取貨時收的錢，不含運費）'].filter(Boolean).join('。') : '請把「設定」分頁的「好賣+運費」改成 0～200'));
+        if (fix && !hmBack(o)) actions.push(['改單', 'go', () => openEdit(o.orderId, 'expected')]);
+      }
       if (hmBack(o)) {
         flags.push(h('span', { class: 'pill red' }, '好賣+退件'), h('div', { class: 'fine', style: 'width:100%' }, '好賣+說：' + hmBack(o)));
         actions.push(['✓ 改好了，可以再排', 'go', () => act(o, { noteInternal: String(o.noteInternal).replace(HM_BACK, '') }, (o.name || o.orderId) + ' 可以再分批了')]);
@@ -2618,7 +2639,7 @@
   /** 詳細資料的「取貨方式」：隨時可以改成面交，或改回寄送（已經分批的要先移出） */
   function wayRow(o, close) {
     const os = mates(o);
-    const pay = (k) => { const b = billOf(os, idsOf(os.filter(isCut)), k); return money(b.pay[0]) + (b.back ? '、要退 ' + money(b.back) : ''); };
+    const pay = (k) => { const b = billOf(os, idsOf(os.filter(isCut)), k); return (b.pay[0] === null ? '還不知道（' + NO_MONEY + '）' : money(b.pay[0])) + (b.back ? '、要退 ' + money(b.back) : ''); };
     const go1 = (label, fn) => h('button', { class: 'btn sm', type: 'button', onclick: async (e) => { const b = e.currentTarget; b.disabled = true; if (await fn()) close(); else b.disabled = false; } }, label);
     if (isMeet(o)) return ['面交，見面收 ' + pay('meet') + '　', o.shipStatus === '已出貨' ? '（交貨了）' : go1('改回寄送', () => backToSend(os))];
     if (closed(o) || o.shipStatus === '已出貨' || o.shipStatus === '已匯入好賣+') return '寄全家';
@@ -2629,7 +2650,7 @@
     if (!o) return;
     const close = () => bg.remove();
     const f = {
-      payStatus: h('select', { 'aria-label': '對帳' }, S.pay.map((v) => h('option', { value: v, selected: v === o.payStatus }, v))),
+      payStatus: h('select', { 'aria-label': '對帳' }, S.pay.filter((v) => !cod(o) || v === o.payStatus || ['下單成功', '已取消', '已退款'].includes(v)).map((v) => h('option', { value: v, selected: v === o.payStatus }, v))),
       shipStatus: h('select', { 'aria-label': '出貨' }, S.ship.filter((v) => !(isMeet(o) && v === '已匯入好賣+')).map((v) => h('option', { value: v, selected: v === o.shipStatus }, v))),
       noteCustomer: h('textarea', { maxlength: 500, placeholder: '例：少匯 50 元，請補匯' }, o.noteCustomer),
       noteInternal: h('textarea', { maxlength: 500, placeholder: '只有後台看得到' }, o.noteInternal),
@@ -2693,8 +2714,9 @@
     });
     f.shipStatus.disabled = o.payStatus !== '下單成功';
     const kv = [['產品', pname(o.product)], ['款式', [o.variant, o.qty > 1 ? '×' + o.qty : ''].join(' ')], ['金額', money(o.amount)],
-      o.expected !== '' && o.expected !== undefined ? ['應匯', money(o.expected)] : null,
-      ['後五碼', o.payLast5 || '沒填'], o.haomaiNo ? ['好賣+訂單編號', o.haomaiNo] : null, o.hmStore ? ['好賣+取件門市', o.hmStore] : null, o.payAmount !== '' ? ['他填匯款', money(o.payAmount) + (String(o.amountCheck).indexOf('不符') === 0 ? '　' + o.amountCheck : '')] : null,
+      cod(o) ? ['收款方式', '取貨付款（不用匯款、不用對帳）'] : null,
+      cod(o) ? [isMeet(o) ? '見面時收' : '取貨時收', codTotal(o) + (codParts(o) ? '（' + codParts(o) + '）' : '')] : o.expected !== '' && o.expected !== undefined ? ['應匯', money(o.expected)] : null,
+      cod(o) ? null : ['後五碼', o.payLast5 || '沒填'], o.haomaiNo ? ['好賣+訂單編號', o.haomaiNo] : null, o.hmStore ? ['好賣+取件門市', o.hmStore] : null, o.payAmount !== '' ? ['他填匯款', money(o.payAmount) + (String(o.amountCheck).indexOf('不符') === 0 ? '　' + o.amountCheck : '')] : null,
       o.payRaw ? ['原文', o.payRaw] : null, o.payTime ? ['匯款時間', o.payTime] : null,
       ['姓名', o.name], ['電話', (o.phone || '沒填') + (GB.phoneOk(o) ? (/｜團主$/.test(o.phoneCheck) ? '　✓ 團主放行' : '　✓ 本人核對過 ' + GB.phoneOk(o).slice(5, 16)) : telWait(o) && !closed(o) ? '　⚠ 還沒核對，不能出貨' : '')], o.social ? ['脆／LINE', o.social + (o.notify ? '（' + o.notify + ' 通知）' : '')] : null,
       ['取貨門市', (storeLabel(o) || '還沒填') + ({ ok: '　✓ 對過了', manual: '　✓ 你按過沒問題', bad: '　⚠ 店號和店名對不起來' }[GB.storeCheck(o).state] || '')],
@@ -2743,6 +2765,7 @@
   const OF = [['name', '姓名'], ['phone', '電話'], ['social', '脆／LINE'], ['notify', '通知方式'], ['variant', '款式'], ['qty', '數量'], ['amount', '訂購金額'], ['expected', '應匯金額'],
     ['payLast5', '匯款後五碼'], ['payAmount', '他匯的金額'], ['payTime', '匯款時間'], ['buyerNote', '他的備註']];
   const OF_LABEL = Object.fromEntries(OF);
+  const COD_EXPECTED = '應收金額';
   /** 後台改過、和表單不一樣的欄位 */
   function editedList(o) {
     let e = {};
@@ -2788,15 +2811,18 @@
     };
     Object.keys(f).forEach((k) => f[k].addEventListener('input', () => { auto(k); onChange(); }));
     const lab = (k, must) => h('label', null, OF_LABEL[k] + (must ? ' *' : ''), f[k]);
+    // 取貨付款的團：沒有匯款資料要填，「應匯金額」是取貨時要收的錢
+    const payRows = [h('div', { class: 'two' }, lab('payLast5'), lab('payAmount')), lab('payTime')];
+    const expText = h('span', null, OF_LABEL.expected);
+    const setCod = (on) => { payRows.forEach((x) => { x.style.display = on ? 'none' : ''; }); expText.textContent = on ? COD_EXPECTED + '（不含運費）' : OF_LABEL.expected; };
     const opts = h('datalist', { id: listId });
     const setOpts = (code) => clear(opts).append(...Array.from(new Set(S.rows.filter((o) => o.product === code && o.variant).map((o) => String(o.variant)))).sort().slice(0, 40).map((v) => h('option', { value: v })));
-    return { f, auto, setOpts, box: (must) => [opts,
+    return { f, auto, setOpts, setCod, box: (must) => [opts,
       h('div', { class: 'two' }, lab('name', must), lab('phone', must)),
       h('div', { class: 'two' }, lab('social'), lab('notify')),
       h('div', { class: 'two wide-l' }, lab('variant'), lab('qty', must)),
-      h('div', { class: 'two' }, lab('amount', must), lab('expected', must)),
-      h('div', { class: 'two' }, lab('payLast5'), lab('payAmount')),
-      lab('payTime'), lab('buyerNote')] };
+      h('div', { class: 'two' }, lab('amount', must), h('label', null, h('span', null, expText, must ? ' *' : ''), f.expected)),
+      payRows, lab('buyerNote')] };
   }
   const reasonBox = (ph, onChange, v) => h('textarea', { maxlength: 200, rows: 2, placeholder: ph, oninput: onChange, value: v || '' });
   /**
@@ -2863,7 +2889,9 @@
     const adjust = () => (num(start.expected) !== null && num(start.amount) !== null ? num(start.expected) - num(start.amount) : productAdjust(o.product));
     const F = orderFields(start, adjust, unit, () => show());
     F.setOpts(o.product);
-    const reason = reasonBox('例：客人私訊要改成 2 組，已補匯 450', () => show());
+    F.setCod(cod(o));
+    const reason = reasonBox(cod(o) ? '例：客人私訊要改成 2 組' : '例：客人私訊要改成 2 組，已補匯 450', () => show());
+    const label = (k) => (cod(o) && k === 'expected' ? COD_EXPECTED : OF_LABEL[k]);
     const diff = () => OF.map(([k]) => [k, start[k], F.f[k].value.trim()]).filter(([, a, b]) => a !== b);
     const sum = h('div', { class: 'edit-sum', 'aria-live': 'polite' });
     const warns = h('div', { class: 'pin-warn', 'aria-live': 'polite' });
@@ -2878,14 +2906,21 @@
         if ((ch('name') || ch('phone')) && o.shipStatus === '已匯入好賣+') warn.push('這筆已經匯入好賣+，姓名、電話也要到好賣+ 改，系統不會幫你改那邊。');
         if ((ch('variant') || ch('qty')) && (o.packedAt || o.labeledAt)) warn.push('這筆已經包好了，存檔後會改回「還沒包」，請通知出貨幫手重包 ' + seqLabel(o) + '。');
       }
-      if (ch('expected') && ok(o)) warn.push('這筆已經對好帳，應匯從 ' + money(start.expected) + ' 變成 ' + money(F.f.expected.value) + '。需要補款的話，存檔後請把對帳改成「金額有誤」。');
-      clear(sum).append(...(d.length ? [h('b', null, '會改這 ' + d.length + ' 項')].concat(d.map(([k, a, b]) => h('div', null, OF_LABEL[k] + '：', h('s', null, a || '空白'), ' → ', h('b', null, b || '空白')))) : [h('span', { class: 'fine' }, '還沒有改任何內容')]));
+      if (cod(o)) {
+        const n = num(F.f.expected.value);
+        if (ch('expected') && GB.pile.codLocked(o)) warn.push('取貨金額已經固定，不能改：' + (isMeet(o) ? '這筆已經面交了。' : sent ? '這筆已經寄出了。' : '這筆已經匯出好賣+。要改請先移出這一批，改好再重新分批、匯出。'));
+        else if ((ch('expected') || ch('qty')) && n > 0) warn.push((ch('expected') ? '' : '數量改了，但應收金額沒有變。') + (isMeet(o) ? '見面時會收 ' + money(n) : '取貨時會收 ' + money(n + hmShip()) + '（應收 ' + money(n) + '＋運費 ' + money(hmShip()) + '）') + (mates(o).length > 1 ? '，另外加上同一包的其他筆（運費只收一次）' : '') + '，確認沒錯再存檔。');
+        else if (ch('expected') || ch('qty')) warn.push('應收金額要填大於 0 的整數。');
+      } else if (ch('expected') && ok(o)) warn.push('這筆已經對好帳，應匯從 ' + money(start.expected) + ' 變成 ' + money(F.f.expected.value) + '。需要補款的話，存檔後請把對帳改成「金額有誤」。');
+      clear(sum).append(...(d.length ? [h('b', null, '會改這 ' + d.length + ' 項')].concat(d.map(([k, a, b]) => h('div', null, label(k) + '：', h('s', null, a || '空白'), ' → ', h('b', null, b || '空白')))) : [h('span', { class: 'fine' }, '還沒有改任何內容')]));
       clear(warns).append(...(d.length ? warn : []).map((w) => h('div', { class: 'edit-warn' }, '⚠ ' + w)));
       btn.disabled = !d.length;
       btn.textContent = d.length && reason.value.trim().length < 2 ? '請先寫原因' : '存檔' + (d.length ? '（改 ' + d.length + ' 項）' : '');
     }
     async function send() {
       const d = diff();
+      // 取貨付款：改數量時，不管金額有沒有變都一起送，後端才知道團主看過要收多少
+      if (cod(o) && d.some((x) => x[0] === 'qty') && !d.some((x) => x[0] === 'expected')) d.push(['expected', start.expected, F.f.expected.value.trim()]);
       btn.disabled = true;
       btn.textContent = '儲存中…';
       try {
@@ -2944,7 +2979,7 @@
   function openAdd() {
     const D = addDraft || { product: S.product || '', values: {}, reqId: newId() };
     addDraft = D;
-    const product = h('select', { 'aria-label': '哪一團', onchange: () => { D.product = product.value; F.setOpts(D.product); F.auto('variant'); show(); } },
+    const product = h('select', { 'aria-label': '哪一團', onchange: () => { D.product = product.value; F.setOpts(D.product); F.auto('variant'); setWay(); show(); } },
       h('option', { value: '' }, '請選一團'), S.products.map((p) => h('option', { value: p.code, selected: p.code === D.product }, p.name)));
     const F = orderFields(Object.assign({ qty: 1 }, D.values), () => productAdjust(product.value), (v) => unitPrice(product.value, v), () => show());
     F.setOpts(D.product);
@@ -2957,6 +2992,9 @@
     };
     Object.values(x).forEach((el) => el.addEventListener('input', () => show()));
     const reason = reasonBox('例：表單關了，客人私訊補單，已收到匯款', () => show(), D.reason);
+    const payLab = h('label', null, '對帳', x.payStatus);
+    const codTip = h('div', { class: 'fine' }, '這團是取貨付款：不用匯款、不用對帳，補好直接是「下單成功」。');
+    const setWay = () => { const on = codGroup(product.value); F.setCod(on); payLab.style.display = on ? 'none' : ''; codTip.style.display = on ? '' : 'none'; reason.placeholder = '例：表單關了，客人私訊補單' + (on ? '' : '，已收到匯款'); };
     const all = Object.assign({}, F.f, x);
     const btn = h('button', { class: 'btn go big full', type: 'button', onclick: () => (miss.length ? goTo(miss[0][1]) : send()) }, '建立這筆訂單');
     let miss = [];
@@ -2972,7 +3010,7 @@
       D.reason = reason.value;
       miss = [];
       if (!product.value) miss.push(['哪一團', product]);
-      ['name', 'phone', 'qty', 'amount', 'expected'].forEach((k) => { if (!F.f[k].value.trim()) miss.push([OF_LABEL[k], F.f[k]]); });
+      ['name', 'phone', 'qty', 'amount', 'expected'].forEach((k) => { if (!F.f[k].value.trim()) miss.push([k === 'expected' && codGroup(product.value) ? COD_EXPECTED : OF_LABEL[k], F.f[k]]); });
       if (reason.value.trim().length < 2) miss.push(['原因', reason]);
       const tw = twins();
       clear(info).append(...(tw.length ? [h('div', { class: 'edit-warn' }, '⚠ 這個人在這一團已經有 ' + tw.length + ' 筆：' + tw.map((o) => o.orderId).join('、') + '，請確認不是重複補單。')] : []),
@@ -2985,7 +3023,8 @@
       btn.textContent = '建立中…';
       try {
         const fields = {};
-        Object.keys(all).forEach((k) => { const v = all[k].value.trim(); if (v) fields[k] = v; });
+        const skip = codGroup(product.value) ? ['payLast5', 'payAmount', 'payTime', 'payStatus'] : []; // 取貨付款的看不到這幾格
+        Object.keys(all).forEach((k) => { const v = all[k].value.trim(); if (v && !skip.includes(k)) fields[k] = v; });
         const res = await GB.api('addOrder', { product: product.value, fields, reason: reason.value.trim(), reqId: D.reqId });
         addDraft = null;
         const o = putRow(res.row);
@@ -3002,12 +3041,13 @@
     }
     const sheet = formSheet('➕ 補單', [
       h('div', { class: 'fine' }, '客人沒填表單、或表單關了才用這裡。補的訂單編號從 9001 開始，之後對帳、分批、出貨都和一般訂單一樣。'),
-      h('div', { class: 'form' }, h('label', null, '哪一團 *', product), F.box(true),
+      h('div', { class: 'form' }, h('label', null, '哪一團 *', product), codTip, F.box(true),
         h('label', null, '他的 Gmail', x.email),
         h('div', { class: 'two' }, h('label', null, '全家店號', x.storeCode), h('label', null, '全家店名', x.storeName)),
         h('div', { class: 'fine' }, '門市可以先不填，他在查詢頁自己填。'),
-        h('label', null, '對帳', x.payStatus), h('label', null, '自己的備註', x.noteInternal),
+        payLab, h('label', null, '自己的備註', x.noteInternal),
         h('label', { class: 'why' }, '為什麼補單？ *（會記在更動紀錄）', reason))], [info, btn], filled, () => { addDraft = null; });
+    setWay();
     show();
   }
   const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(12))).map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -3424,7 +3464,7 @@
   // ============ 匯出 ============
   function exportCsv(rows) {
     const cols = [['orderId', '編號'], ['productName', '產品'], ['name', '姓名'], ['phone', '電話'], ['email', 'Email'], ['variant', '款式'], ['qty', '數量'],
-      ['amount', '金額'], ['expected', '應匯'], ['payAmount', '他填匯款'], ['amountCheck', '金額比對'], ['payLast5', '後五碼'], ['social', '脆／LINE'], ['notify', '通知方式'], ['store', '表單上寫的門市'], ['storeCode', '全家店號'], ['storeName', '全家店名'], ['buyerNote', '消費者備註'], ['payStatus', '對帳'], ['shipStatus', '出貨'], ['haomaiNo', '好賣+訂單編號'], ['shipNo', '寄件編號'], ['noteCustomer', '給消費者的話'], ['noteInternal', '自己的備註'], ['origin', '訂單來源'], ['deliver', '取貨方式'], ['join', '合成一包'], ['noCut', '沒先扣21']];
+      ['amount', '金額'], ['expected', '應匯'], ['payAmount', '他填匯款'], ['amountCheck', '金額比對'], ['payLast5', '後五碼'], ['social', '脆／LINE'], ['notify', '通知方式'], ['store', '表單上寫的門市'], ['storeCode', '全家店號'], ['storeName', '全家店名'], ['buyerNote', '消費者備註'], ['payWay', '收款方式'], ['payStatus', '對帳'], ['shipStatus', '出貨'], ['haomaiNo', '好賣+訂單編號'], ['shipNo', '寄件編號'], ['noteCustomer', '給消費者的話'], ['noteInternal', '自己的備註'], ['origin', '訂單來源'], ['deliver', '取貨方式'], ['join', '合成一包'], ['noCut', '沒先扣21']];
     const cell = (v) => {
       let s = String(v === undefined || v === null ? '' : v);
       if (/^[=+\-@]/.test(s)) s = "'" + s; // 防止 Excel 公式注入

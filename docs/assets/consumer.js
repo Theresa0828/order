@@ -4,7 +4,7 @@
   const { h, clear, money } = window.GB;
   const $ = (s) => document.querySelector(s);
 
-  if (GB.handleInAppBrowser('沒有辦法的話，直接用下面的「電話＋末五碼」查')) return;
+  if (GB.handleInAppBrowser('沒有辦法的話，匯款的訂單可以用下面的「電話＋末五碼」查，取貨付款的請私訊團主')) return;
   GB.mockBanner();
   $('#brand').prepend(GB.drop());
 
@@ -39,10 +39,11 @@
         phone, last5,
         h('button', { class: 'btn big full', type: 'submit' }, '用電話＋末五碼查'),
         GB.MOCK ? h('button', { class: 'btn sm', type: 'button', onclick: () => { phone.value = '0912345678'; last5.value = '11223'; } }, '試試：0912345678＋11223') : null),
+      h('p', { class: 'fine' }, '取貨付款的訂單沒有末五碼，請用 Gmail 登入。沒有 Gmail 請私訊團主'),
       h('p', { class: 'fine', style: 'margin-top:16px' }, '🔒 只看得到自己的訂單・', h('a', { href: 'privacy.html' }, '隱私權政策'))));
     GB.renderSignIn(btnBox, load, {
       mockSuggestions: [
-        { label: '試試：有 4 筆訂單的人', email: 'demo.buyer@gmail.com' },
+        { label: '試試：有好幾筆訂單的人', email: 'demo.buyer@gmail.com' },
         { label: '試試：查不到訂單的人', email: 'nobody@gmail.com' },
       ],
     });
@@ -88,6 +89,10 @@
     render(res);
   }
 
+  // 取貨付款的訂單（後端只有這種會給 codItem）：不用匯款、不用對帳
+  const isCod = (o) => o.codItem !== null && o.codItem !== undefined;
+  const hmShip = () => Number(((last && last.settings) || {}).hmShip) || 0;
+
   // 每筆訂單目前停在哪一步（at 之前都已完成）：0 對帳、1 下單成功、2 填門市、3 包貨、4 出貨、5 全部完成
   // pill = 卡片右上角的狀態；tab = 屬於哪個分頁；todo = 需要消費者自己動手；store = 顯示填門市的地方
   function progress(o) {
@@ -95,6 +100,8 @@
     const hasStore = !!o.storeCode;
     const store = !o.storeLocked; // 還沒交給好賣+之前，隨時可以先填／修改門市
     if (p === '已取消' || p === '已退款') return { closed: true, pill: [p, 'gray'], tab: 'all', msg: ['gray', '這筆訂單' + p] };
+    // 取貨付款的一進來就是下單成功；試算表被手動改成別的狀態時，不要叫他匯款
+    if (isCod(o) && p !== '下單成功') return { at: 1, store: store && !o.meet, pill: ['確認中', 'b'], tab: 'ok', msg: ['wait', '⏳ 團主確認中', '這筆是取貨付款，不用匯款'] };
     if (p === '金額有誤') return { at: 0, bad: true, todo: true, store, pill: ['金額不對', 'red'], tab: 'pay', msg: ['bad', '匯款金額不對', '請看下方團主的話，或私訊團主'] };
     if (p === '未匯款') return { at: 0, todo: true, store, pill: ['未匯款', 'gray'], tab: 'pay', msg: ['act', '未收到款項', '請匯好後，在下方「訂單問題聯絡」內，回覆您的匯款末五碼'] };
     if (o.meet === 'done') return { at: 3, pill: ['已面交', 'green'], tab: 'shipped', msg: ['ok', '🤝 已面交', '商品已經交給你了'] };
@@ -136,13 +143,15 @@
   function pickupPay(o) {
     const s = (last && last.settings) || {};
     const k = o.together || 1;
-    const n = Number(s.hmItem) * (o.payUnits === undefined ? k : o.payUnits) + Number(s.hmShip);
+    if (isCod(o) && !(o.codItem > 0)) return ''; // 金額還沒確定：不要寫錯的數字
+    const n = isCod(o) ? o.codItem + hmShip() : Number(s.hmItem) * (o.payUnits === undefined ? k : o.payUnits) + Number(s.hmShip);
     return n > 0 ? (k > 1 ? '。和你的另外 ' + (k - 1) + ' 筆裝同一包，取貨時一次付 ' : '・取貨時要付 ') + money(n) : '';
   }
 
   // 面交時要付的錢：只有商品金額，沒有運費
   function meetPay(o) {
-    const n = Number(((last && last.settings) || {}).hmItem) * (o.payUnits === undefined ? 1 : o.payUnits);
+    if (isCod(o) && !(o.codItem > 0)) return '';
+    const n = isCod(o) ? o.codItem : Number(((last && last.settings) || {}).hmItem) * (o.payUnits === undefined ? 1 : o.payUnits);
     const k = o.together || 1; // 幾筆一起面交：金額是全部加起來的，要講清楚，不然他會以為每筆都要付
     if (k > 1) return n > 0 ? '和你的另外 ' + (k - 1) + ' 筆一起，見面時一次付 ' + money(n) : n === 0 ? '和你的另外 ' + (k - 1) + ' 筆一起，錢都付清了，見面不用再付' : '';
     return n > 0 ? '見面時這筆要付 ' + money(n) : n === 0 ? '這筆的錢都付清了，見面不用再付' : '';
@@ -150,14 +159,26 @@
 
   const STEPS = ['對帳', '下單成功', '填門市', '包貨', '出貨'];
   const MEET_STEPS = ['對帳', '下單成功', '面交'];
-  function track(pr, meet) {
-    return h('div', { class: 'track', 'aria-label': '進度' }, (meet ? MEET_STEPS : STEPS).map((label, i) => {
+  function track(pr, meet, cod) {
+    const skip = cod ? 1 : 0; // 取貨付款沒有「對帳」這一步
+    const at = pr.at - skip;
+    return h('div', { class: 'track', 'aria-label': '進度' }, (meet ? MEET_STEPS : STEPS).slice(skip).map((label, i) => {
       let cls = 'st';
-      if (i < pr.at) cls += ' done';
-      else if (i === pr.at) cls += pr.bad ? ' bad' : ' now';
-      const mark = i < pr.at ? '✓' : (i === pr.at && pr.bad ? '!' : String(i + 1));
+      if (i < at) cls += ' done';
+      else if (i === at) cls += pr.bad ? ' bad' : ' now';
+      const mark = i < at ? '✓' : (i === at && pr.bad ? '!' : String(i + 1));
       return h('div', { class: cls }, h('div', { class: 'dot' }, mark), label);
     }));
+  }
+
+  // 取貨付款：到時候要付多少、怎麼算的
+  function codLine(o) {
+    const k = o.together || 1;
+    const when = o.meet ? '見面時' : '取貨時';
+    if (!(o.codItem > 0)) return h('div', { class: 'note' }, '💰 ' + when + '付款，金額由團主確認中');
+    const ship = o.meet ? 0 : hmShip();
+    return h('div', { class: 'note' }, '💰 ' + when + (k > 1 ? '一次付 ' : '付 '), h('b', null, money(o.codItem + ship)),
+      h('div', { class: 'fine' }, (k > 1 ? '和你的另外 ' + (k - 1) + ' 筆' + (o.meet ? '一起：' : '裝同一包：') : '') + GB.pile.codParts(o, o.codItem, k, ship)));
   }
 
   const TABS = [['all', '全部'], ['pay', '對帳中'], ['ok', '下單成功'], ['shipped', '已出貨']];
@@ -417,11 +438,14 @@
     const o = list[0];
     const p = o.ship;
     const days = Array.from({ length: 7 }, (_, i) => GB.ship.add(p.arrive, i));
+    // 這次問的剛好是同一包取貨付款，才寫要付多少；混了別的包裹就不寫（每一筆的詳情裡都看得到）
+    const onePack = list.every((x) => isCod(x) && (x.together || 1) === list.length && x.codItem === o.codItem && x.productName === o.productName);
     const box = h('div', { class: 'tc' });
     const main = () => [
       h('div', { class: 'tc-big' }, h('div', null, h('span', null, '大約到店'), h('b', null, GB.ship.text(p.arrive))), h('i', { 'aria-hidden': 'true' }, '→'), h('div', null, h('span', null, '最晚取貨'), h('b', null, GB.ship.text(p.pickBy)))),
       h('div', { class: 'tc-week' + GB.once('tc-week'), 'aria-hidden': 'true' }, days.map((d, i) => h('span', { style: '--i:' + i }, h('small', null, GB.ship.week(d)), Number(d.slice(8))))),
       h('p', { class: 'tc-say' }, '這 7 天找一天去取就可以，沒取會退回。'),
+      onePack && o.codItem > 0 ? h('p', { class: 'tc-say b' }, '💰 取貨時要付 ' + money(o.codItem + hmShip())) : null,
       h('button', { class: 'btn go big full', type: 'button', onclick: (e) => answerTime(o, true, e.currentTarget) }, '✓ 可以取貨'),
       h('button', { class: 'btn big full', type: 'button', onclick: () => { tc.no = true; render(); } }, '這次不方便'),
       h('p', { class: 'fine' }, GB.ship.text(p.date) + '寄出，' + (GB.ship.holidays(p.date, p.arrive).length ? '遇到假日可能差一兩天，' : '') + '實際到店以簡訊為準。' + (p.askBy ? (p.askBy > GB.ship.today() ? '請在 ' + GB.ship.text(p.askBy) + '前回覆。' : '請今天回覆。') : '')),
@@ -754,6 +778,11 @@
     return f;
   }
 
+  // 那幾筆是取貨付款，沒有末五碼：只能用下單時的 Gmail 登入
+  const gmailHint = (n) => h('div', { class: 'card phone-hint' },
+    h('div', { class: 'ph-t' }, '📱 這支手機還有 ' + n + ' 筆用其他 Email 下的訂單'),
+    h('p', { class: 'fine' }, '要看那 ' + n + ' 筆，請按上面的「登出」，改用下單時填的 Gmail 登入。找不到就私訊團主'));
+
   // 同一支手機還有用其他 Email 下的訂單：只告訴他有幾筆，輸入末五碼才看得到（避免有人拿別人的手機號碼填表單偷看）
   function phoneHint(n) {
     const box = h('div', { class: 'card phone-hint' });
@@ -851,7 +880,7 @@
         h('div', { class: 'side' }, h('span', { class: 'pill ' + pr.pill[1] }, pr.pill[0]), h('div', { class: 'amt' }, money(o.amount))),
         h('span', { class: 'chev', 'aria-hidden': 'true' })),
       h('div', { class: 'co-body' },
-        pr.closed ? null : track(pr, o.meet),
+        pr.closed ? null : track(pr, o.meet, isCod(o)),
         h('div', { class: 'msg ' + mc }, title, sub ? h('small', null, sub) : null),
         o.phoneBad && !pr.closed && !pr.asked ? phoneBox(o) : null,
         !pr.closed && needPhone([o]).length ? h('div', { class: 'store-now fine' }, '📱 還沒核對手機') : null,
@@ -862,9 +891,10 @@
         pr.closed ? null : timeRow(o),
         o.noteCustomer ? h('div', { class: 'note' }, '團主：' + o.noteCustomer) : null,
         h('div', { class: 'line' }, h('span', null, itemText(o) || o.productName), h('b', null, money(o.amount))),
+        isCod(o) && !pr.closed && o.meet !== 'done' ? codLine(o) : null,
         h('div', { class: 'chips' },
-          h('span', { class: 'chip' }, '匯款末五碼 ', h('b', { class: 'mono' }, o.payLast5 || '還沒填')),
-          o.expected !== '' && o.expected !== undefined && o.expected !== o.amount ? h('span', { class: 'chip' }, '應匯 ', h('b', null, money(o.expected))) : null,
+          isCod(o) ? h('span', { class: 'chip' }, '付款 ', h('b', null, o.meet ? '見面付款' : '取貨付款')) : h('span', { class: 'chip' }, '匯款末五碼 ', h('b', { class: 'mono' }, o.payLast5 || '還沒填')),
+          !isCod(o) && o.expected !== '' && o.expected !== undefined && o.expected !== o.amount ? h('span', { class: 'chip' }, '應匯 ', h('b', null, money(o.expected))) : null,
           o.formTime ? h('span', { class: 'chip' }, '下單 ', h('b', null, String(o.formTime).slice(0, 10))) : null,
           o.haomaiNo ? h('span', { class: 'chip' }, '好賣+訂單編號 ', h('b', { class: 'mono' }, o.haomaiNo)) : null,
           o.shipNo ? h('span', { class: 'chip' }, '寄件編號 ', h('b', { class: 'mono' }, o.shipNo)) : null),
@@ -935,7 +965,7 @@
     const live = all.filter((x) => !x.pr.closed);
     view.appendChild(h('div', { class: 'sum' },
       h('div', null, h('b', null, live.length), ' 筆訂單'),
-      h('div', null, '合計 ', h('b', null, money(live.reduce((t, x) => t + (Number(x.o.amount) || 0), 0))))));
+      h('div', null, live.some((x) => isCod(x.o)) ? '商品合計 ' : '合計 ', h('b', null, money(live.reduce((t, x) => t + (Number(x.o.amount) || 0), 0))))));
 
     const todo = all.filter((x) => x.pr.todo);
     if (todo.length) {
@@ -943,12 +973,12 @@
         tab = 'all'; todo.forEach((x) => opened.add(x.o.orderId)); render();
         const el = view.querySelector('.co.todo'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
       } }, '👉 有 ' + todo.length + ' 筆要你處理', h('span', null, '›')));
-    } else if (all.some((x) => x.o.payStatus === '待對帳')) {
+    } else if (all.some((x) => x.o.payStatus === '待對帳' && !isCod(x.o))) {
       view.appendChild(h('div', { class: 'waitbar' }, '⏳ 接著交給團主對帳', h('small', null, '對帳需要時間，謝謝大家耐心等待')));
     }
 
     const n = (k) => (k === 'all' ? all.length : all.filter((x) => x.pr.tab === k).length);
-    view.appendChild(h('div', { class: 'prod-tabs ctabs', role: 'tablist' }, TABS.map(([k, label]) => h('button', {
+    view.appendChild(h('div', { class: 'prod-tabs ctabs', role: 'tablist' }, TABS.filter(([k]) => k !== 'pay' || !all.every((x) => isCod(x.o))).map(([k, label]) => h('button', {
       class: tab === k ? 'on' : '', role: 'tab', 'aria-selected': tab === k ? 'true' : 'false',
       onclick: () => { tab = k; render(); },
     }, label, h('span', { class: 'cnt' }, n(k))))));
@@ -956,7 +986,11 @@
     const shown = all.filter((x) => tab === 'all' || x.pr.tab === tab);
     if (!shown.length) view.appendChild(h('div', { class: 'card empty-c' }, h('p', null, '這裡沒有訂單')));
     shown.forEach(({ o }) => view.appendChild(orderCard(o)));
-    if (res.otherPhoneOrders > 0 && !byPhone && !res.preview) view.appendChild(phoneHint(res.otherPhoneOrders));
+    if (!byPhone && !res.preview) {
+      const gmail = Number(res.otherPhoneGmail) || 0;
+      if (res.otherPhoneOrders - gmail > 0) view.appendChild(phoneHint(res.otherPhoneOrders - gmail));
+      if (gmail > 0) view.appendChild(gmailHint(gmail));
+    }
     view.appendChild(h('p', { class: 'fine', style: 'text-align:center' },
       s.contact ? '有問題找團主：' + s.contact + '・' : '', h('a', { href: 'privacy.html' }, '隱私權政策')));
   }

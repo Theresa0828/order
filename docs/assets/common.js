@@ -291,7 +291,7 @@
     // 團主自己寫的備註提到多匯、要退錢：一定排最後包（和 Code.gs 的 noteOver_ 一樣）。出貨幫手拿到的只有 over 這個是或否
     over: (x) => pile.all(x).some((y) => y.over === true || pile.noteOver(y, pile.all(x))),
     /** 這一筆的備註寫了多匯。xs＝同一包的每一筆：多匯的錢都拿去抵 21 了，就不用再退 */
-    noteOver: (y, xs) => saysOver(y) && !(pile.cutUsed(xs || [y], y) && wish.over(y) <= pile.hmItem),
+    noteOver: (y, xs) => !pile.cod(y) && saysOver(y) && !(pile.cutUsed(xs || [y], y) && wish.over(y) <= pile.hmItem),
     noMoney: (x) => pile.over(x) && !pile.refund(x), // 寫了多匯，還沒填要放多少錢
     last: (x) => pile.refund(x) > 0 || pile.also(x).length > 0 || pile.over(x),
     LAST: 'last',
@@ -314,8 +314,39 @@
     units: (xs) => { const a = pile.live(xs); const n = a.filter((x) => x.noCut !== '是').length; return a[0].deliver === '面交' ? n : Math.max(1, n); },
     /** 這筆多匯的錢（over），抵掉不用再收的 21 之後還要退多少（和 Code.gs 的 overLeft_ 一樣） */
     extra: (xs, x, over, item) => Math.max(0, over - (pile.cutUsed(xs, x) ? item : 0)),
-    /** 這筆沒先扣的 21，有沒有真的抵掉一份（和 Code.gs 的 cutUsed_ 一樣） */
+    // ---------- 取貨付款：不用先匯款，取貨時付全額，每筆金額不同（和 Code.gs 的 itemDue_、codBad_、codLocked_ 一樣，tests/cod.test.js 會比對）----------
+    COD: '取貨付款',
+    RULE: { itemMin: 10, itemMax: 20000, shipMax: 200, sumMin: 60, sumMax: 20000 }, // 好賣+收的金額範圍（一包）
+    fits: (a, b) => a >= pile.RULE.itemMin && a <= pile.RULE.itemMax && b >= 0 && b <= pile.RULE.shipMax && a + b >= pile.RULE.sumMin && a + b <= pile.RULE.sumMax,
+    cod: (x) => x.payWay === pile.COD,
+    /** 這筆取貨時要收多少（不含運費）；看不懂、0 或負的＝0，代表還不知道 */
+    codMoney: (x) => { const n = x.expected === '' || x.expected === null || x.expected === undefined ? 0 : Number(x.expected); return Number.isInteger(n) && n > 0 ? n : 0; },
+    /** 這一包取貨（或見面）時的商品金額，不含運費。item＝「設定」的商品金額（匯款的團用）。取貨付款有一筆看不懂就是 0 */
+    due(xs, item) {
+      const a = pile.live(xs);
+      if (!pile.cod(a[0])) return Number(item) * pile.units(a);
+      return a.some((x) => !pile.codMoney(x)) ? 0 : a.reduce((n, x) => n + pile.codMoney(x), 0);
+    },
+    /** 取貨付款的這一包，金額為什麼不能寄（空字串＝可以） */
+    codBad(xs, ship) {
+      const a = pile.live(xs);
+      if (!pile.cod(a[0])) return '';
+      const n = pile.due(a), b = Number(ship);
+      if (!n) return '取貨金額看不懂';
+      if (a[0].deliver === '面交' || pile.fits(n, b)) return '';
+      if (!(b >= 0 && b <= pile.RULE.shipMax)) return '好賣+運費的設定不對';
+      return n + b > pile.RULE.sumMax ? '取貨金額超過 ' + pile.RULE.sumMax : '取貨金額太少，好賣+不收';
+    },
+    /** 取貨付款怎麼算：「商品 $450＋包材 $5＋運費 $39」。o＝這一筆；n＝整包的商品金額；k＝幾筆一包；ship＝運費（面交 0） */
+    codParts(o, n, k, ship) {
+      const box = Number(o.expected) - Number(o.amount);
+      return (k > 1 ? k + ' 筆商品和包材 ' + money(n) : Number(o.amount) > 0 && box > 0 ? '商品 ' + money(o.amount) + '＋包材 ' + money(box) : '商品 ' + money(n)) + (ship ? '＋運費 ' + money(ship) : '');
+    },
+    /** 金額已經交給好賣+（或已經交貨），不能只改系統這邊 */
+    codLocked: (x) => pile.cod(x) && (x.shipStatus === '已匯入好賣+' || x.shipStatus === '已出貨' || (x.shipStatus === '缺貨' && !!x.batch && !!(x.exportedAt || x.haomaiNo))),
+    /** 這筆沒先扣的 21，有沒有真的抵掉一份（取貨付款的沒有這回事；和 Code.gs 的 cutUsed_ 一樣） */
     cutUsed(xs, x) {
+      if (pile.cod(x)) return false;
       const a = pile.live(xs);
       const i = a.filter((y) => y.noCut === '是').map((y) => y.orderId).sort().indexOf(x.orderId);
       return i >= 0 && i < a.length - pile.units(a);
