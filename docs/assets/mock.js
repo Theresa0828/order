@@ -3,7 +3,7 @@
   'use strict';
   if (window.APP_CONFIG && window.APP_CONFIG.API_URL) return;
 
-  const KEY = 'gb_mock_v30';
+  const KEY = 'gb_mock_v31';
   const STAFF = [{ email: 'sys@demo.tw', name: '小系', role: '系統管理者' }, { email: 'admin@demo.tw', name: '小主', role: '團主' }, { email: 'helper@demo.tw', name: '小幫', role: '出貨幫手' }];
   const ADMINS = ['sys@demo.tw', 'admin@demo.tw']; // 系統管理者和團主權限一樣
   const HELPERS = ['helper@demo.tw']; // 出貨幫手：只能用出貨幫手頁
@@ -200,6 +200,7 @@
     good('B-0019', Object.assign(who('唐同名', 8, 'same_person'), { buyerNote: '' }));
     good('B-0020', Object.assign(who('唐小同', 9, 'Same_Person'), { buyerNote: '' }));
     good('B-0021', who('石留言', 10));
+    good('B-0025', Object.assign({ noteInternal: '他私訊說要跟朋友那筆一起寄' }, who('溫私訊', 13)));
     const picked = (o, n) => Object.assign(o, { deliver: '面交', wishSeen: ['面交', now(), 0, n].join('｜'), buyerNote: n });
     good('B-0022', picked(who('葉等交', 11), '想面交'), 21)[F.noCut] = '是';
     good('B-0023', Object.assign(picked(who('夏已交', 12), '面交，謝謝'), { shipStatus: '已出貨' }));
@@ -694,7 +695,7 @@
   const packRows = (db, r) => (r[F.join] ? parcelOf(db, r).filter((x) => x === r || !wishGone(x)) : [r]);
   const seenOf = (r, seen) => (seen && Object.prototype.hasOwnProperty.call(seen, r[F.orderId]) ? seen[r[F.orderId]] : null);
   const wishOld = (r, seen) => { const x = seenOf(r, seen); return x && String(x.note || '').trim() !== String(r[F.buyerNote]).trim() ? err('CONFLICT', r[F.orderId] + ' 的備註剛剛改過，請重新整理再看一次') : null; };
-  const wishMark = (r, what, seen) => { const x = seenOf(r, seen); return x ? [what, now(), Math.max(0, Math.floor(Number(x.msgs)) || 0), String(x.note || '').trim()].join('｜') : ''; };
+  const wishMark = (r, what, seen) => { const x = seenOf(r, seen); return x ? [what, now(), Math.max(0, Math.floor(Number(x.msgs)) || 0), GB.wish.mark(objOf(r), String(x.note || '').trim(), String(x.own || '').trim())].join('｜') : ''; };
   function putWish(db, rs, nexts, what, email, out) {
     const cut = (v) => { const p = String(v || '').split('｜'); return [p[0]].concat(p.slice(2)).join('｜'); }; // 只差時間＝同一個決定按兩次
     rs.forEach((r, i) => {

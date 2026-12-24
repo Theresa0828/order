@@ -325,9 +325,12 @@
 
   // ---------- 特別要求：併單、面交、沒先扣 21（和 Code.gs 的 wishOf_ 等規則一樣，tests/wish.test.js 會比對）----------
   const WISH_RE = /面交|自取|自領|當面|見面|親自|親取|親領|不用寄|不寄|[併并]|[並拼湊]單|合[並單寄包]|一起|一同|同一?[包箱]|同一?[個次]?(包裹|寄|出)|追加|加[購買訂點]|多[買訂]|再[買訂加]|另[外]?一?[筆單張]|[兩二2]\s*[筆單張]|[前上]一?[筆單張]/;
+  const WISH_OWN = '｜🔒';
   const wishGone = (o) => o.payStatus === '已取消' || o.payStatus === '已退款';
   const wish = {
     word: (v) => WISH_RE.test(half(v).replace(/\s+/g, '')),
+    /** 團主自己的備註有提到的話，回傳備註（好賣+退件那段是系統寫的，不算） */
+    own: (o) => { const v = String(o.noteInternal || '').replace(/【好賣\+退件[^】]*】\s*/g, '').trim(); return wish.word(v) ? v : ''; },
     /** 剛好多匯 21（沒先扣）或 16（連 5 元包材也沒加） */
     over: (o) => { const m = String(o.amountCheck || '').match(/不符（多\s*(\d+)）/); return m ? Number(m[1]) : 0; },
     cut: (o, item) => { const n = wish.over(o); return n > 0 && (n === item || n === item - 5); },
@@ -350,17 +353,21 @@
     },
     /** 同一團裡和他一樣的其他訂單。how：'em|tel' 同一個人、'nm|so' 可能是同一人 */
     twins: (o, ix, how) => Array.from(new Set([].concat(...wish.keys(o).filter((k) => how.split('|').includes(k.split('|')[1].split(':')[0])).map((k) => ix.by.get(k) || [])))).filter((id) => id !== o.orderId),
-    /** 為什麼要先看：note 備註、msg 留言、over 剛好多匯 21 或 16、same 同一個人下兩筆、maybe 可能是同一人 */
+    /** 為什麼要先看：note 客人備註、own 團主自己的備註、msg 留言、over 剛好多匯 21 或 16、same 同一個人下兩筆、maybe 可能是同一人 */
     why(o, ix) {
       if (wishGone(o) || o.shipStatus === '已出貨') return [];
       const same = wish.twins(o, ix, 'em|tel').length > 0;
-      return [wish.word(o.buyerNote) ? 'note' : '', ix.msgs.get(o.orderId) ? 'msg' : '', wish.cut(o, ix.item) ? 'over' : '', same ? 'same' : '', !same && wish.twins(o, ix, 'nm|so').length ? 'maybe' : ''].filter(Boolean);
+      return [wish.word(o.buyerNote) ? 'note' : '', wish.own(o) ? 'own' : '', ix.msgs.get(o.orderId) ? 'msg' : '', wish.cut(o, ix.item) ? 'over' : '', same ? 'same' : '', !same && wish.twins(o, ix, 'nm|so').length ? 'maybe' : ''].filter(Boolean);
     },
-    /** 團主選過的（空字串＝還沒選，或選了之後他又改備註、又留言） */
+    /** 團主選過的（空字串＝還沒選，或選了之後他又改備註、又留言；選照常寄後團主自己又備註要併單、面交也算） */
     seen(o, ix) {
       const p = String(o.wishSeen || '').split('｜');
-      return p[0] && p.slice(3).join('｜') === String(o.buyerNote || '').trim() && Number(p[2]) >= (ix.msgs.get(o.orderId) || 0) ? p[0] : '';
+      const was = p.slice(3).join('｜'), note = String(o.buyerNote || '').trim(), own = wish.own(o);
+      if (!p[0] || (was !== note && !was.startsWith(note + WISH_OWN)) || Number(p[2]) < (ix.msgs.get(o.orderId) || 0)) return '';
+      return p[0] !== '照常寄' || !own || was === note + WISH_OWN + own ? p[0] : '';
     },
+    /** 記進「特別要求已看」的備註：團主畫面上看到的自己備註和現在一樣才一起記 */
+    mark: (o, note, own) => note + (wish.own(o) && wish.own(o) === own ? WISH_OWN + own : ''),
     open: (o, ix) => !wish.seen(o, ix) && wish.why(o, ix).length > 0,
   };
 

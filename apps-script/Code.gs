@@ -2216,6 +2216,12 @@ var MEET_TEXT = '這筆是面交，不用寄';
 var WISH_TEXT = '還沒選怎麼寄，請先到「📌 要先看的」選';
 var WISH_RE = /面交|自取|自領|當面|見面|親自|親取|親領|不用寄|不寄|[併并]|[並拼湊]單|合[並單寄包]|一起|一同|同一?[包箱]|同一?[個次]?(包裹|寄|出)|追加|加[購買訂點]|多[買訂]|再[買訂加]|另[外]?一?[筆單張]|[兩二2]\s*[筆單張]|[前上]一?[筆單張]/;
 function wishWord_(v) { return WISH_RE.test(toHalf_(v).replace(/\s+/g, '')); }
+/** 團主自己的備註有提到併單、面交的話，回傳備註（好賣+退件那段是系統寫的，不算）；沒提到＝空字串 */
+function wishOwn_(r) {
+  var v = String(r[F.noteInternal] || '').replace(HM_BACK_RE, '').trim();
+  return wishWord_(v) ? v : '';
+}
+var WISH_OWN = '｜🔒'; // 「特別要求已看」裡，客人備註和團主自己備註的分隔
 function isMeet_(r) { return String(r[F.deliver]) === '面交'; }
 function wishGone_(r) { return r[F.payStatus] === '已取消' || r[F.payStatus] === '已退款'; }
 
@@ -2245,28 +2251,33 @@ function wishKeys_(r) {
   return [normEmail_(r[F.email]) ? p + 'em:' + normEmail_(r[F.email]) : '', tel.length >= 8 ? p + 'tel:' + tel : '',
     name.length >= 2 ? p + 'nm:' + name : '', social.length >= 3 ? p + 'so:' + social : ''].filter(String);
 }
-/** 為什麼要先看：note 備註、msg 留言、over 剛好多匯 21 或 16、same 同一個人下兩筆、maybe 可能是同一人 */
+/** 為什麼要先看：note 客人備註、own 團主自己的備註、msg 留言、over 剛好多匯 21 或 16、same 同一個人下兩筆、maybe 可能是同一人 */
 function wishOf_(r, ix) {
   if (wishGone_(r) || r[F.shipStatus] === '已出貨') return [];
   var me = String(r[F.orderId]);
   var twin = function (re) { return wishKeys_(r).some(function (k) { return re.test(k) && (ix.by[k] || []).some(function (id) { return id !== me; }); }); };
   var same = twin(/^[^|]*\|(em|tel):/);
-  return [wishWord_(r[F.buyerNote]) ? 'note' : '', ix.msgs[me] ? 'msg' : '', overCut_(r, ix.item) ? 'over' : '',
+  return [wishWord_(r[F.buyerNote]) ? 'note' : '', wishOwn_(r) ? 'own' : '', ix.msgs[me] ? 'msg' : '', overCut_(r, ix.item) ? 'over' : '',
     same ? 'same' : '', !same && twin(/^[^|]*\|(nm|so):/) ? 'maybe' : ''].filter(String);
 }
-/** 團主選過的（空字串＝還沒選，或選了之後他又改備註、又留言提到，要重看一次） */
+/**
+ * 團主選過的（空字串＝還沒選，或選了之後他又改備註、又留言提到，要重看一次）。
+ * 選了照常寄，團主後來自己備註寫到併單、面交，也要重選；選了面交、同一包的，自己補寫「約週六面交」不用再選一次
+ */
 function wishSeen_(r, ix) {
   var p = String(r[F.wishSeen] || '').split('｜');
-  return p[0] && p.slice(3).join('｜') === String(r[F.buyerNote]).trim() && Number(p[2]) >= (ix.msgs[r[F.orderId]] || 0) ? p[0] : '';
+  var was = p.slice(3).join('｜'), note = String(r[F.buyerNote]).trim(), own = wishOwn_(r);
+  if (!p[0] || (was !== note && was.indexOf(note + WISH_OWN) !== 0) || Number(p[2]) < (ix.msgs[r[F.orderId]] || 0)) return '';
+  return p[0] !== '照常寄' || !own || was === note + WISH_OWN + own ? p[0] : '';
 }
 /** 這筆還沒看過、不能分批 */
 function wishOpen_(r, ix) { return !wishSeen_(r, ix) && wishOf_(r, ix).length > 0; }
 
-/** 網頁送來「看到的備註和留言」：{ 訂單編號: { note, msgs } } */
+/** 網頁送來「看到的備註和留言」：{ 訂單編號: { note 客人備註, own 自己的備註, msgs } } */
 function cleanSeen_(v) {
   if (!v || typeof v !== 'object') return null;
   var out = {};
-  Object.keys(v).slice(0, 5000).forEach(function (id) { var x = v[id] || {}; out[id] = { note: String(x.note === undefined || x.note === null ? '' : x.note).trim(), msgs: Math.max(0, Math.floor(Number(x.msgs)) || 0) }; });
+  Object.keys(v).slice(0, 5000).forEach(function (id) { var x = v[id] || {}; out[id] = { note: String(x.note === undefined || x.note === null ? '' : x.note).trim(), own: String(x.own || '').trim(), msgs: Math.max(0, Math.floor(Number(x.msgs)) || 0) }; });
   return out;
 }
 /** 記下「看過了」。用畫面上看到的留言則數：按下去之前他剛好又留言，才不會被當成看過 */
@@ -2274,7 +2285,8 @@ function wishMark_(r, what, now, seen) {
   var x = seen && has_(seen, String(r[F.orderId])) ? seen[String(r[F.orderId])] : null;
   if (!x) return ''; // 沒有說看過（舊版網頁、按復原）：留在「要先看的」
   if (x.note !== String(r[F.buyerNote]).trim()) throw userErr_('CONFLICT', r[F.orderId] + ' 的備註剛剛改過，請重新整理再看一次');
-  return [what, now, x.msgs, x.note].join('｜');
+  var own = wishOwn_(r);
+  return [what, now, x.msgs, x.note + (own && own === x.own ? WISH_OWN + own : '')].join('｜');
 }
 /** 把算好的欄位寫進每一筆（沒變的不動、不加版本），並記更動紀錄 */
 function putWish_(t, rows, nexts, what, now, user, logs, touched) {

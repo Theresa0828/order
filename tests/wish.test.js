@@ -73,7 +73,7 @@ async function clean(B, more) {
 }
 const same0 = { name: '測試甲', email: 'wish0@example.com', phone: '0900000200', phoneCheck: '0900000200｜x' }; // 和第 0 筆同一個人
 const over = (n) => ({ payAmount: 434 + n, amountCheck: '不符（多 ' + n + '）' });
-const see = async (B, ids, msgs) => Object.fromEntries(await Promise.all(ids.map(async (id) => [id, { note: (await B.get(id)).buyerNote, msgs: msgs === undefined ? 99 : msgs }])));
+const see = async (B, ids, msgs) => Object.fromEntries(await Promise.all(ids.map(async (id) => [id, { note: (await B.get(id)).buyerNote, own: wish.own(await B.get(id)), msgs: msgs === undefined ? 99 : msgs }])));
 const batch = (B, ids) => B.api(B.admin, 'makeBatch', { product: 'A', orderIds: ids });
 const pay = async (B, email, id) => { const o = (await B.api(email, 'myOrders')).orders.find((x) => x.orderId === id); return [o.together, o.payUnits, o.meet]; };
 
@@ -95,8 +95,9 @@ const pay = async (B, email, id) => { const o = (await B.api(email, 'myOrders'))
       const r = FIELDS.map(() => '');
       const o = { orderId: 'A-' + (1000 + i), product: pick(['A', 'B'], i), email: pick(['a.b+x@gmail.com', 'ab@gmail.com', 'c@example.com', '', 'AB@googlemail.com', 'u' + i + '@example.com'], i * 7), phone: pick(['0900000001', '０９００００００01', '', '0900-000-002', '123', '09' + (30000000 + i)], i * 5 + (i >> 3)),
         name: pick(['王一', '王 一', '李', '', '人' + i], i * 3 + (i >> 2)), social: pick(['@Abc_1', 'abc_1', 'ab', '', 'user' + i], i * 11 + (i >> 4)), buyerNote: pick(['', '謝謝', '一起寄', ' 面交 ', '一起｜寄'], i + (i >> 3)),
+        noteInternal: pick(['', '', '已私訊確認', '約好面交', '【好賣+退件：姓名和別筆一起】', '【好賣+退件：x】 要併單'], i * 3 + (i >> 4)),
         payStatus: pick(['下單成功', '待對帳', '已取消', '已退款'], i >> 1), shipStatus: pick(['未匯入', '未匯入', '已匯入好賣+', '已出貨'], i >> 2), amountCheck: pick(['相符', '不符（多 21）', '不符（多 16）', '不符（多 50）', '不符（少 21）', '未填', ''], i),
-        wishSeen: pick(['', '照常寄｜t｜0｜', '同一包｜t｜1｜一起寄', '面交｜t｜0｜面交', '照常寄｜t｜0｜一起｜寄', '｜t｜0｜'], i * 13 + (i >> 5)), noCut: pick(['', '是'], i >> 3), deliver: pick(['', '', '面交'], i) };
+        wishSeen: pick(['', '照常寄｜t｜0｜', '同一包｜t｜1｜一起寄', '面交｜t｜0｜面交', '照常寄｜t｜0｜一起｜寄', '｜t｜0｜', '照常寄｜t｜0｜｜🔒約好面交', '照常寄｜t｜0｜謝謝｜🔒要併單', '面交｜t｜0｜一起寄｜🔒約好面交'], i * 13 + (i >> 5)), noCut: pick(['', '是'], i >> 3), deliver: pick(['', '', '面交'], i) };
       Object.keys(o).forEach((k) => { r[F[k]] = o[k]; });
       rows.push(r);
     }
@@ -171,6 +172,33 @@ const pay = async (B, email, id) => { const o = (await B.api(email, 'myOrders'))
     await B.say(id, 'wish.zero@gmail.com', '謝謝');
     const ok = await batch(B, [id]);
     assert.strictEqual(ok.ok && ok.rows.length, 1, '和怎麼寄無關的留言不會再跳出來 ' + JSON.stringify(ok).slice(0, 200));
+  });
+
+  await both('團主自己的備註提到也算：沒選不能分批；選照常寄後才寫的再跳出來；選了面交、同一包後自己補寫的不用再選', async (B) => {
+    await clean(B, { 0: { noteInternal: '他私訊說要一起寄' }, 1: { noteInternal: '已私訊確認' }, 2: { noteInternal: '【好賣+退件：姓名和別筆一起】' } });
+    const [a, b] = IDS;
+    const send = async (what, id, seen) => B.api(B.admin, 'setWish', { act: what, orderIds: [id], seen: seen || await see(B, [id]) });
+    const stuck = async (id) => /要先看的/.test((await batch(B, [id])).message || '');
+    assert.strictEqual(await stuck(a), true, '自己的備註提到');
+    assert.doesNotMatch((await batch(B, [IDS[2]])).message || '', /要先看的/, '好賣+退件的原因是系統寫的，不算');
+    assert.ok((await send('send', a, { [a]: { note: '', msgs: 99 } })).ok);
+    assert.strictEqual(await stuck(a), true, '畫面上沒看到自己的備註（別人剛寫的）：不當成看過');
+    assert.ok((await send('send', a)).ok);
+    const v = (await B.get(a)).version;
+    assert.ok((await send('send', a)).ok);
+    assert.strictEqual((await B.get(a)).version, v, '按兩次什麼都不變');
+    const note = async (id, text) => { const o = await B.get(id); const r = await B.api(B.admin, 'update', { changes: [{ orderId: id, version: o.version, fields: { noteInternal: text } }] }); assert.ok(r.results[0].ok, JSON.stringify(r)); };
+    await note(a, '改成面交');
+    assert.strictEqual(await stuck(a), true, '照常寄之後才備註要面交');
+    assert.ok((await send('meet', a)).ok);
+    await note(a, '約週六車站面交');
+    const ix = wish.index([await B.get(a)], [], 21);
+    assert.strictEqual(wish.seen(await B.get(a), ix), '面交', '選了面交，自己補寫不用再選');
+    const mine = (await B.api('wish0@example.com', 'myOrders')).orders.find((x) => x.orderId === a);
+    assert.doesNotMatch(JSON.stringify(mine), /週六|🔒/, '客人看不到團主自己的備註');
+    assert.ok((await send('send', a)).ok);
+    await note(a, '');
+    assert.strictEqual((await batch(B, [a, b])).rows.length, 2, '刪掉備註、和怎麼寄無關的備註都能分批');
   });
 
   await both('裝同一包：沒先扣的 21 抵掉、不再退；同序號；客人看到的筆數和金額一樣；按兩次不重複', async (B) => {

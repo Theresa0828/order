@@ -839,10 +839,10 @@
   }
 
   // ---------- 📌 要先看的：備註或留言提到併單、面交，剛好多匯 21，同一個人下兩筆 → 選好怎麼寄才能分批 ----------
-  const WHY = { note: '備註有要求', msg: '留言有要求', same: '同團下了兩筆以上', maybe: '可能是同一人' };
+  const WHY = { note: '備註有要求', own: '你的備註有寫', msg: '留言有要求', same: '同團下了兩筆以上', maybe: '可能是同一人' };
   const isCut = (o) => (o.noCut === '是' || !!o.join || isMeet(o) ? o.noCut === '是' : GB.wish.cut(o, hmItem())); // 這筆沒先扣 21：還沒選過的照匯款金額先勾好
   /** 送出時附上「畫面上看到的備註和留言」：他剛好又改、又留言的話，後端才知道團主還沒看過新的 */
-  const seenOf = (os) => Object.fromEntries(os.map((o) => [o.orderId, { note: String(o.buyerNote || '').trim(), msgs: wx().msgs.get(o.orderId) || 0 }]));
+  const seenOf = (os) => Object.fromEntries(os.map((o) => [o.orderId, { note: String(o.buyerNote || '').trim(), own: GB.wish.own(o), msgs: wx().msgs.get(o.orderId) || 0 }]));
   /** 這樣寄要收多少、另外退多少。how：pack 裝同一包、meet 面交、send 分開寄 */
   function billOf(os, cuts, how) {
     const item = hmItem();
@@ -895,7 +895,7 @@
   const whyPills = (os) => {
     const ks = new Set([].concat(...os.map((o) => GB.wish.why(o, wx()))));
     const over = Array.from(new Set(os.filter((o) => GB.wish.cut(o, hmItem())).map((o) => payDiff(o))));
-    return ['note', 'msg', 'over', 'same', 'maybe'].filter((k) => ks.has(k)).map((k) => h('span', { class: 'pill ' + (k === 'maybe' ? 'gray' : 'o') }, k === 'over' ? '剛好多匯 ' + over.join('、') : WHY[k]));
+    return ['note', 'own', 'msg', 'over', 'same', 'maybe'].filter((k) => ks.has(k)).map((k) => h('span', { class: 'pill ' + (k === 'maybe' ? 'gray' : 'o') }, k === 'over' ? '剛好多匯 ' + over.join('、') : WHY[k]));
   };
   /** 同一團、同一個人的放一起（和「同團共 N 筆」一樣用 Email 或手機認人） */
   function byPerson(rows) {
@@ -946,20 +946,20 @@
   function viewWish() {
     if (!hasWish()) { body.appendChild(h('p', { class: 'card' }, '後端還沒更新，這個功能暫時不能用')); return; }
     const q = S.q.wish.trim();
-    const hit = (o) => matches(o, q) || String(o.buyerNote).includes(q);
+    const hit = (o) => matches(o, q) || String(o.buyerNote).includes(q) || String(o.noteInternal).includes(q);
     const all = mine().filter((o) => !closed(o) && o.shipStatus !== '已出貨').sort(byTime);
     const now = byPerson(all.filter(wishWait)).filter((os) => os.some(hit));
-    body.appendChild(h('p', { class: 'fine pad' }, '備註或留言提到併單、面交、追加，剛好多匯 ' + hmItem() + '，或同團下了兩筆的人。每筆選好怎麼寄才能分批，其他人照常。'));
+    body.appendChild(h('p', { class: 'fine pad' }, '客人備註、留言或你自己的備註提到併單、面交、追加，剛好多匯 ' + hmItem() + '，或同團下了兩筆的人。每筆選好怎麼寄才能分批，其他人照常。'));
     now.slice(0, S.limit).forEach((os) => body.appendChild(wishCard(os)));
     if (now.length > S.limit) body.appendChild(h('button', { class: 'btn showmore', onclick: () => { S.limit += PAGE; renderBody(); } }, '再看 ' + Math.min(PAGE, now.length - S.limit) + ' 人'));
     if (!now.length) body.appendChild(h('div', { class: 'card done-state' }, GB.drop('drop-big'), h('div', { class: 'big' }, q ? '找不到「' + q + '」' : '都選好了')));
     const rest = all.filter(hit);
     const flag = (o, ...more1) => more1.concat(whyPills([o]));
-    more('已經分批才看到的', rest.filter(wishLate), (o) => ({ key: 'seq', flags: flag(o), said: true, actions: [['看過了，照常寄', 'sm', () => setSend(mates(o))]] }), true);
-    more('還沒對帳的，對好帳再選', rest.filter((o) => !o.batch && !ok(o) && wishOpen(o)), (o) => ({ key: 'name+5', said: true, flags: flag(o, h('span', { class: 'pill ' + stageText(o)[1] }, stageText(o)[0])) }));
-    more('已經選好的', rest.filter((o) => toShip(o) && !wishOpen(o) && GB.wish.seen(o, wx())), (o) => ({ key: 'name', said: true, flags: [h('span', { class: 'pill green' }, '選了：' + GB.wish.seen(o, wx()))],
+    more('已經分批才看到的', rest.filter(wishLate), (o) => ({ key: 'seq', flags: flag(o), said: true, showInternal: true, actions: [['看過了，照常寄', 'sm', () => setSend(mates(o))]] }), true);
+    more('還沒對帳的，對好帳再選', rest.filter((o) => !o.batch && !ok(o) && wishOpen(o)), (o) => ({ key: 'name+5', said: true, showInternal: true, flags: flag(o, h('span', { class: 'pill ' + stageText(o)[1] }, stageText(o)[0])) }));
+    more('已經選好的', rest.filter((o) => toShip(o) && !wishOpen(o) && GB.wish.seen(o, wx())), (o) => ({ key: 'name', said: true, showInternal: true, flags: [h('span', { class: 'pill green' }, '選了：' + GB.wish.seen(o, wx()))],
       actions: [['重選', 'sm', () => sendWish(['setWish', { act: 'clear', orderIds: [o.orderId] }], mates(o), whoName([o]) + ' 回到上面重選', null)]] }));
-    more('其他有寫備註的，不影響分批', rest.filter((o) => String(o.buyerNote || '').trim() && !GB.wish.word(o.buyerNote) && !wishOpen(o)), (o) => ({ key: 'name', flags: [h('span', { class: 'pill ' + stageText(o)[1] }, stageText(o)[0])] }));
+    more('其他有寫備註的，不影響分批', rest.filter((o) => (String(o.buyerNote || '').trim() || String(o.noteInternal || '').replace(HM_BACK, '').trim()) && !GB.wish.word(o.buyerNote) && !GB.wish.own(o) && !wishOpen(o)), (o) => ({ key: 'name', showInternal: true, flags: [h('span', { class: 'pill ' + stageText(o)[1] }, stageText(o)[0])] }));
   }
 
   // ---------- 🤝 面交：不寄，不用門市、不用核對手機、不進好賣+ ----------
