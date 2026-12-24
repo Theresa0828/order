@@ -2686,12 +2686,12 @@ function apiLabelPrint_(user, req) {
   });
 }
 
-/** 出貨幫手看到的一筆：只有包貨、貼單需要的資料（不給 Email、完整電話、金額、匯款資料） */
 /** 團主自己寫的備註（內部、給消費者）提到多匯、要退錢：一定排最後包。沒先扣的 21 已經抵掉的不算。和 common.js 的 GB.pile.over 一樣 */
 var OVER_RE = /多匯|匯多|溢匯|多付|退款|要退/;
 function noteOver_(r) {
   return String(r[F.noCut]) !== '是' && [r[F.noteInternal], r[F.noteCustomer]].some(function (v) { return OVER_RE.test(toHalf_(String(v || '').replace(HM_BACK_RE, '')).replace(/\s+/g, '')); });
 }
+/** 出貨幫手看到的一筆：只有包貨、貼單需要的資料（不給 Email、完整電話、金額、匯款資料） */
 function shipItem_(r) {
   var d = normPhone_(r[F.phone]);
   return {

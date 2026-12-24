@@ -1160,7 +1160,7 @@ button.said { cursor: pointer; }
 .wish .name { font-size: 20px; font-weight: 900; overflow-wrap: anywhere; }
 .wish .btn.sm { min-height: 44px; }
 .wish a.btn { margin-top: 8px; }
-.rf-miss { display: block; font-size: 14px; color: var(--red); }
+.rf-miss { display: block; font-size: 14px; color: #B93A1D; } /* 比 --red 深：小字在白底要看得清楚 */
 .rf-pick label small { overflow-wrap: anywhere; }
 .wish .flags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .w-acts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
