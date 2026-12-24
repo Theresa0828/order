@@ -97,6 +97,9 @@
     if (p === '已取消' || p === '已退款') return { closed: true, pill: [p, 'gray'], tab: 'all', msg: ['gray', '這筆訂單' + p] };
     if (p === '金額有誤') return { at: 0, bad: true, todo: true, store, pill: ['金額不對', 'red'], tab: 'pay', msg: ['bad', '匯款金額不對', '請看下方團主的話，或私訊團主'] };
     if (p === '未匯款') return { at: 0, todo: true, store, pill: ['未匯款', 'gray'], tab: 'pay', msg: ['act', '未收到款項', '請匯好後，在下方「訂單問題聯絡」內，回覆您的匯款末五碼'] };
+    if (o.meet === 'done') return { at: 3, pill: ['已面交', 'green'], tab: 'shipped', msg: ['ok', '🤝 已面交', '商品已經交給你了'] };
+    if (o.meet && p === '待對帳') return { at: 0, pill: ['對帳中', 'b'], tab: 'pay', msg: ['wait', '⏳ 團主對帳中', '這筆改成面交，對好帳後，團主會跟你約時間地點'] };
+    if (o.meet && s !== '缺貨') return { at: 2, pill: ['等面交', 'b'], tab: 'ok', msg: ['ok', '🤝 團主會跟你約面交', '不用填取貨門市。' + meetPay(o)] };
     const asking = { asked: true, store, pill: ['等團主改手機', 'b'], msg: ['wait', '⏳ 等團主改手機', '改好後，請再核對一次才能寄出'] };
     if (o.phoneBad && askedLeader(o)) return Object.assign({ at: p === '待對帳' ? 0 : o.packing ? 3 : 2, tab: p === '待對帳' ? 'pay' : 'ok' }, asking);
     if (o.phoneBad) {
@@ -108,7 +111,7 @@
       return { at: wait ? 0 : o.packing ? 3 : 2, bad: !wait, todo: true, store, pill: ['門市要改', 'red'], tab: wait ? 'pay' : 'ok', msg: ['bad', '⚠ 店號和店名對不起來', '請在下面選出正確的門市，不然團主沒辦法寄出'] };
     }
     if (p === '待對帳') return { at: 0, store, pill: ['對帳中', 'b'], tab: 'pay', msg: ['wait', '⏳ 團主對帳中', hasStore ? '取貨門市已填好，對帳需要時間，謝謝耐心等待' : '對帳需要時間，可以先在下方填好取貨門市'] };
-    if (s === '缺貨') return { at: 3, bad: true, pill: ['缺貨', 'red'], tab: 'ok', msg: ['bad', '部分商品缺貨', '請看下方團主的話'] };
+    if (s === '缺貨') return { at: o.meet ? 2 : 3, bad: true, pill: ['缺貨', 'red'], tab: 'ok', msg: ['bad', '部分商品缺貨', '請看下方團主的話'] };
     if (s === '已出貨') return { at: 5, pill: ['已出貨', 'green'], tab: 'shipped', msg: ['ok', '📦 已出貨', (o.ship ? '預計 ' + GB.ship.text(o.ship.arrive) + '到店，' + GB.ship.text(o.ship.pickBy) + '前取貨。' : '') + '包裹到店時全家會傳簡訊，' + (o.ship ? '日期以簡訊為準' : '收到後 7 天內到店取貨') + pickupPay(o)] };
     if (needPhone([o]).length) { // 沒核對手機，團主不能寄出（交給好賣+後就不能改）
       return { at: o.packing ? 3 : 2, todo: true, store, pill: ['請核對手機', 'o'], tab: 'ok', msg: ['act', '👉 請核對手機' + (hasStore ? '' : '、填取貨門市'), '沒核對，團主不能寄出'] };
@@ -129,17 +132,24 @@
     return { at: 3, store, pill: ['等包貨', 'green'], tab: 'ok', msg: ['ok', '✓ 下單成功，門市已填好', '團主開始包貨時，這裡會更新'] };
   }
   // 取貨時要付的錢（好賣+取貨付款：商品金額＋運費）
-  // 幾筆合成一包（together）：每筆匯款時都先扣了商品金額，所以商品算幾筆、運費只算一次
+  // 幾筆合成一包（together）：運費只算一次；payUnits＝商品金額收幾份（匯款時沒先扣的不用再付）
   function pickupPay(o) {
     const s = (last && last.settings) || {};
     const k = o.together || 1;
-    const n = Number(s.hmItem) * k + Number(s.hmShip);
+    const n = Number(s.hmItem) * (o.payUnits === undefined ? k : o.payUnits) + Number(s.hmShip);
     return n > 0 ? (k > 1 ? '。和你的另外 ' + (k - 1) + ' 筆裝同一包，取貨時一次付 ' : '・取貨時要付 ') + money(n) : '';
   }
 
+  // 面交時要付的錢：只有商品金額，沒有運費
+  function meetPay(o) {
+    const n = Number(((last && last.settings) || {}).hmItem) * (o.payUnits === undefined ? 1 : o.payUnits);
+    return n > 0 ? '見面時這筆要付 ' + money(n) : n === 0 ? '這筆的錢都付清了，見面不用再付' : '';
+  }
+
   const STEPS = ['對帳', '下單成功', '填門市', '包貨', '出貨'];
-  function track(pr) {
-    return h('div', { class: 'track', 'aria-label': '進度' }, STEPS.map((label, i) => {
+  const MEET_STEPS = ['對帳', '下單成功', '面交'];
+  function track(pr, meet) {
+    return h('div', { class: 'track', 'aria-label': '進度' }, (meet ? MEET_STEPS : STEPS).map((label, i) => {
       let cls = 'st';
       if (i < pr.at) cls += ' done';
       else if (i === pr.at) cls += pr.bad ? ' bad' : ' now';
@@ -839,12 +849,12 @@
         h('div', { class: 'side' }, h('span', { class: 'pill ' + pr.pill[1] }, pr.pill[0]), h('div', { class: 'amt' }, money(o.amount))),
         h('span', { class: 'chev', 'aria-hidden': 'true' })),
       h('div', { class: 'co-body' },
-        pr.closed ? null : track(pr),
+        pr.closed ? null : track(pr, o.meet),
         h('div', { class: 'msg ' + mc }, title, sub ? h('small', null, sub) : null),
         o.phoneBad && !pr.closed && !pr.asked ? phoneBox(o) : null,
         !pr.closed && needPhone([o]).length ? h('div', { class: 'store-now fine' }, '📱 還沒核對手機') : null,
         pr.asked ? h('button', { class: 'btn full store-pre', type: 'button', onclick: () => { pc.again = true; render(); window.scrollTo(0, 0); } }, '📱 團主改好了，再核對一次') : null,
-        pr.store ? storeBox(o, pr) : (o.storeCode ? h('div', { class: 'store-now' },
+        o.meet ? null : pr.store ? storeBox(o, pr) : (o.storeCode ? h('div', { class: 'store-now' },
           h('div', { class: 'grow' }, h('div', { class: 'fine' }, '📍 取貨門市'), h('b', null, storeLabel(o.storeCode, o.storeName)),
             o.storeLocked && !pr.closed ? h('div', { class: 'fine' }, '🔒 已交給好賣+寄送，不能再改。有問題請在下方「訂單問題聯絡」留言') : null)) : null),
         pr.closed ? null : timeRow(o),
