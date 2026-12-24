@@ -1157,6 +1157,9 @@ button.said { cursor: pointer; }
 .w-cut input { width: 24px; height: 24px; flex: none; accent-color: var(--o); }
 .w-cut small { display: block; font-size: 13px; color: var(--muted); }
 .wish .acts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+.wish .name { font-size: 20px; font-weight: 900; overflow-wrap: anywhere; }
+.wish .btn.sm { min-height: 44px; }
+.wish a.btn { margin-top: 8px; }
 .wish .flags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .w-acts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
 .w-go { flex: 1 1 130px; display: flex; flex-direction: column; gap: 2px; min-height: 60px; white-space: normal; }
