@@ -324,6 +324,23 @@ const mock = async (who, action, p) => JSON.parse(JSON.stringify(await win.MockA
       assert.deepStrictEqual([W.ids('T').length, W.group('T'), W.sheet('訂單問題').data.filter((x) => x[1] === 'T-0001').length], [0, undefined, 0]);
     }
   });
+  await test('刪列真的生效以後，才換快取版本、才放開鎖：別人不會拿到舊的列號', () => {
+    const W = world();
+    busy(W);
+    W.off('T');
+    const steps = [];
+    ['訂單', '訂單問題'].forEach((n) => { const s = W.sheet(n); const del = s.deleteRows; s.deleteRows = function (...a) { steps.push('刪' + n); return del.apply(s, a); }; });
+    const app = W.E.env.SpreadsheetApp;
+    const flush = app.flush;
+    app.flush = () => { steps.push('flush'); if (flush) flush(); };
+    const set = W.E.props.set;
+    W.E.props.set = function (k, v) { if (/^(MSG|DATA)_VERSION$/.test(k)) steps.push(k); return set.call(this, k, v); };
+    W.ok('clearTest', { code: 'T', count: 3 });
+    const from = (x) => steps.slice(steps.lastIndexOf(x));
+    assert.deepStrictEqual(from('刪訂單問題').slice(0, 3), ['刪訂單問題', 'flush', 'MSG_VERSION']);
+    assert.deepStrictEqual(from('刪訂單').slice(0, 3), ['刪訂單', 'flush', 'DATA_VERSION']);
+  });
+
   await test('清掉之後連續三天備份：不亮紅、不寄信，每週報告說一切正常；和每一份舊備份比都說沒有少', () => {
     const W = world();
     busy(W);

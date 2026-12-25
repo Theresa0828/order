@@ -4075,6 +4075,7 @@ function apiClearTest_(user, req) {
     var msgs = ss_().getSheetByName(SHEETS.MSG);
     var hit = testLines_(msgs, MSG_COL, g.ids, [mark]);
     deleteRows_(msgs, hit, function (r) { return clearedLine_([mark], r[MSG_COL.id], r[MSG_COL.t]); });
+    SpreadsheetApp.flush(); // 真的刪完才換版本，不然別人會把舊的留言又存進快取
     props.setProperty('MSG_VERSION', Date.now() + '_clear');
     var imgs = null;
     try { imgs = imgSheet_(false); } catch (e) { imgs = null; } // 圖片試算表打不開：不影響清除，備份頁另外會提醒
@@ -4103,6 +4104,7 @@ function apiClearTest_(user, req) {
     var at = [];
     t.rows.forEach(function (r, i) { if (r[F.orderId] && String(r[F.product]) === code && isTestName_(r[F.productName])) at.push(i + 2); });
     deleteRows_(t.sh, at, function (r) { return String(r[F.product]).trim() === code && isTestName_(r[F.productName]); });
+    SpreadsheetApp.flush(); // 刪列會讓下面的列號往上移：真的刪完才放開鎖，下一個人才不會寫到別筆
     bumpDataVersion_();
     return { ok: true, code: code, name: g.name, count: g.ids.length, msgs: hit.length, lost: !!made.w }; // lost＝備份時發現別的資料少了，後台會亮紅色
   });
