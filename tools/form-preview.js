@@ -11,6 +11,7 @@ vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(process.argv[2] || 'tools/cod-form.gs', 'utf8'), ctx);
 const g = ctx['這一團'];
 g.測試 = false;
+g.聯絡信箱 = 'help@example.com'; // 試用版可能會放到網路上，不放真的信箱
 if (g.VIP驗證碼) g.VIP驗證碼 = 'test1234';
 const t = ctx.formText_(g);
 const pic = ctx['照片'].replace(/\s/g, '');

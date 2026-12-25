@@ -57,6 +57,7 @@ class Form {
     this.sheet.appendRow([at, email].concat(head.slice(2).map((t) => { const k = asks.findIndex((i) => i.title === t); return k < 0 ? '' : row[k]; })));
   }
 }
+const MAIL = 'help@example.com';
 function run(E, more) {
   const forms = [];
   const saved = {};
@@ -69,6 +70,7 @@ function run(E, more) {
   };
   vm.createContext(ctx);
   vm.runInContext((more || {}).code || code, ctx);
+  if (!(more || {}).code) ctx['這一團'].聯絡信箱 = MAIL; // 公開的範本是空白的，團主自己填
   Object.assign(ctx['這一團'], more);
   let out = '', err = '';
   try { out = ctx['建立表單'](); } catch (e) { err = e.message; }
@@ -180,17 +182,40 @@ test('每人限購 1 組：不問數量；每個帳號只能填一次；說明�
   assert.match(real.form.items.find((i) => i.title === '款式').help, /^一組 3 個。一組 \$195＋包材 5 元＋好賣\+運費 39 元，取貨時付 \$239$/);
   assert.match(real.form.description, /每人限購 1 組。共 180 組/);
   assert.match(real.form.description, /前 180 份成立.*同一支手機只算最早/);
-  assert.match(real.form.description, /會在 LINE 社群公告名單.*名單上有你，才算買到/);
+  assert.match(real.form.description, /會在 LINE 社群公告名單.*名單上有您，才算買到/);
   assert.ok(!/填「無」/.test(real.form.items.find((i) => i.title === 'LINE 社群暱稱').help), 'VIP 都在社群裡');
   assert.ok(!/https?:/.test(real.form.done), '填完先等名單，不要給查詢網址');
   assert.match(real.form.done, /前 180 名[\s\S]*信箱[\s\S]*貨到付款[\s\S]*黑名單/);
-  assert.match(real.form.closed, /名單上有你才算買到/);
+  assert.match(real.form.closed, /名單上有您才算買到/);
   assert.match(real.out, /回覆副本.*一律/);
   assert.match(real.out, /工作表名稱：匯入名單/);
   assert.match(real.out, /回覆限制.*填 180/);
   const t = run(newEnv(), VIP);
   assert.deepStrictEqual([t.form.one, t.form.pub], [true, true]);
   assert.match(t.out, /填 2 →/);
+});
+
+test('客人看得到的字：一律用「您」；有問題寄信給表單管理員，不寫私訊團主', () => {
+  const ask = '有問題請寄 Email 至 ' + MAIL + '（表單管理員）';
+  [{}, VIP, Object.assign({}, VIP, { VIP驗證碼: '' })].forEach((m) => {
+    const { ctx } = run(newEnv(), m);
+    const g = Object.assign(ctx['這一團'], { 第二波數量: 60 });
+    [false, true].forEach((second) => {
+      const t = ctx.formText_(g, second);
+      const closed = ctx.closedText_(g, second);
+      const all = JSON.stringify(t) + closed + ctx.postText_(g, [{ sec: 1.8e9, name: '測試甲', tel: '0900000501' }], second);
+      assert.ok(!/[你妳]|私訊/.test(all), (all.match(/.{12}([你妳]|私訊).{12}/) || [])[0]);
+      [t.description, t.done, closed].forEach((x) => assert.ok(x.includes(ask), x));
+    });
+  });
+});
+
+test('聯絡信箱沒填、填錯會停下來，不會建出沒有聯絡方式的表單', () => {
+  ['', '  ', 'abc', 'a@b', 'a b@example.com', undefined].forEach((v) => {
+    const r = run(newEnv(), { 聯絡信箱: v });
+    assert.match(r.err, /聯絡信箱/);
+    assert.strictEqual(r.form, undefined);
+  });
 });
 
 test('限購 1 組的訂單：同步後是 1 組 $195、取貨付 $239，不會卡在要處理', () => {
@@ -396,7 +421,7 @@ test('只留姓：複姓、英文、空白', () => {
 });
 
 test('照片放在最上面，不會變成回應的一欄', () => {
-  const { form, err } = run(newEnv(), Object.assign({ code: code.replace('var 照片 = ``', 'var 照片 = `\nQUJD\nREVG\n`') }, VIP));
+  const { form, err } = run(newEnv(), Object.assign({ code: code.replace('var 照片 = ``', 'var 照片 = `\nQUJD\nREVG\n`'), 聯絡信箱: MAIL }, VIP));
   assert.strictEqual(err, '');
   assert.deepStrictEqual([form.items[0].type, form.items[0].title, String(form.items[0].blob.b), form.items[0].blob.type], ['image', '測試勳章', 'ABCDEF', 'image/jpeg']);
   assert.deepStrictEqual(form.sheet.getDataRange().getValues()[0], ['時間戳記', '電子郵件地址', CODE, '姓名', '電話', '款式', '脆 ID', 'LINE 社群暱稱', '備註']);
