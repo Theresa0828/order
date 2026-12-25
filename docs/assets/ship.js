@@ -76,7 +76,7 @@
       GB.drop('drop-big'),
       h('h2', null, '這個帳號沒有出貨權限'),
       h('p', { class: 'fine' }, '請團主把你的 Gmail 加進總表「管理員」工作表，D 欄「角色」寫「出貨幫手」。'),
-      h('button', { class: 'btn ghost', style: 'margin-top:12px', onclick: () => { GB.signOut(); showSignIn(); } }, '換帳號登入')));
+      h('button', { class: 'btn ghost', style: 'margin-top:12px', onclick: () => GB.signOut() }, '換帳號登入')));
   }
 
   let first = true;
@@ -511,6 +511,6 @@
 
   // ============ 啟動 ============
   $('#reloadBtn').addEventListener('click', () => load(true));
-  $('#logoutBtn').addEventListener('click', () => { GB.signOut(); showSignIn(); });
+  $('#logoutBtn').addEventListener('click', () => GB.signOut());
   if (GB.getToken()) load(); else showSignIn();
 })();

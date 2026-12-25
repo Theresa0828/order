@@ -160,7 +160,7 @@
       GB.drop('drop-big'),
       h('h2', null, '這個帳號不是團主'),
       h('a', { class: 'btn go big full', href: CONSUMER_URL }, '查我的訂單 ›'),
-      h('button', { class: 'btn ghost', style: 'margin-top:12px', onclick: () => { GB.signOut(); showSignIn(); } }, '換帳號登入')));
+      h('button', { class: 'btn ghost', style: 'margin-top:12px', onclick: () => GB.signOut() }, '換帳號登入')));
   }
 
   function showSignIn(msg) {
@@ -3660,7 +3660,10 @@
 
   // ============ 啟動 ============
   $('#syncBtn').addEventListener('click', () => runSync({}));
-  $('#logoutBtn').addEventListener('click', () => { GB.signOut(); showSignIn(); });
+  $('#logoutBtn').addEventListener('click', () => {
+    if (queue.length || msgWait.size) { toast('還在儲存，等幾秒再按登出', true); return; } // 登出會整頁重來，沒存完的會不見
+    GB.signOut();
+  });
 
   if (GB.getToken()) loadAll(); else showSignIn();
 })();

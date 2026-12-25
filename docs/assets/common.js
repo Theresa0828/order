@@ -16,6 +16,7 @@
     try { window.top.location = window.location.href; } catch (e) { /* 被擋就維持空白 */ }
   }
   const TOKEN_KEY = MOCK && CFG.DEMO_USERS ? 'gb_id_token_' + PAGE : 'gb_id_token';
+  const OUT_KEY = TOKEN_KEY + '_out'; // 這個分頁上次按「登出」的時間
   const SVG = 'http://www.w3.org/2000/svg';
 
   // 建立 DOM 元素。所有文字都用 textNode，避免消費者輸入的內容被當成 HTML 執行。
@@ -610,10 +611,26 @@
     return t;
   }
 
+  /** 先蓋住畫面，再整頁重來：記憶體裡的訂單、電話、末五碼、還沒回來的查詢全部丟掉 */
+  function startOver() {
+    document.documentElement.style.display = 'none';
+    window.addEventListener('beforeunload', (e) => e.stopImmediatePropagation(), true); // 不要再問「要離開嗎」
+    location.reload();
+  }
+
   function signOut() {
     ss.del(TOKEN_KEY);
+    ss.set(OUT_KEY, String(Date.now()));
     if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect();
+    startOver();
   }
+
+  // 按「上一頁」時，瀏覽器會把離開前的畫面原封不動叫回來。離開後登出過、換過人或登入過期，就不能再給人看
+  let leftAs = null;
+  window.addEventListener('pagehide', () => { leftAs = [ss.get(TOKEN_KEY), ss.get(OUT_KEY)]; });
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted && leftAs && (getToken() !== leftAs[0] || ss.get(OUT_KEY) !== leftAs[1])) startOver();
+  });
 
   let gisLoading = null;
   function loadGis() {
@@ -688,10 +705,11 @@
       google.accounts.id.initialize({
         client_id: CFG.GOOGLE_CLIENT_ID,
         callback: (resp) => { ss.set(TOKEN_KEY, resp.credential); onSignedIn(); },
-        auto_select: true,
+        auto_select: !ss.get(OUT_KEY), // 按過登出：不要又自動登入回去
         cancel_on_tap_outside: false,
         use_fedcm_for_prompt: true,
       });
+      if (ss.get(OUT_KEY)) google.accounts.id.disableAutoSelect(); // 登出那時 Google 的程式可能還沒載入，這裡補做
       clear(btn);
       google.accounts.id.renderButton(btn, { theme: 'filled_black', size: 'large', text: 'signin_with', shape: 'pill', locale: 'zh-TW', width: Math.min(320, Math.max(220, container.clientWidth || 280)) });
       google.accounts.id.prompt();
@@ -750,8 +768,8 @@
     location.reload();
   }
 
-  // 試用版：直接以示範帳號登入，不用打 email
-  if (MOCK && DEMO_USER && !ss.get(TOKEN_KEY)) ss.set(TOKEN_KEY, 'mock:' + DEMO_USER);
+  // 試用版：直接以示範帳號登入，不用打 email（按過登出就停在登入頁）
+  if (MOCK && DEMO_USER && !ss.get(TOKEN_KEY) && !ss.get(OUT_KEY)) ss.set(TOKEN_KEY, 'mock:' + DEMO_USER);
 
   function mockBanner() {
     if (!MOCK || CFG.DEMO_HIDE_BANNER) return;

@@ -981,7 +981,7 @@
         h('span', { class: 'grow' }, h('strong', null, res.email || res.phone)),
         res.isAdmin ? h('a', { class: 'btn sm', href: 'admin.html' }, '後台') : null,
         h('button', { class: 'btn sm', 'aria-label': '重新整理', onclick: () => load() }, '⟳'),
-        h('button', { class: 'btn ghost', onclick: () => { GB.signOut(); showSignIn(); } }, '登出')));
+        h('button', { class: 'btn ghost', onclick: () => GB.signOut() }, '登出')));
     }
 
     if (!res.orders.length) {
@@ -990,7 +990,7 @@
       view.appendChild(h('div', { class: 'card empty-c' },
         h('h2', null, '這個帳號沒有訂單'),
         h('p', { class: 'ec-who' }, '你現在用 ', h('b', null, who), ' 登入'),
-        res.preview ? null : h('button', { class: 'btn go big full cue' + GB.once('empty-cue'), type: 'button', onclick: () => { GB.signOut(); showSignIn(); } }, '換一個帳號試試'),
+        res.preview ? null : h('button', { class: 'btn go big full cue' + GB.once('empty-cue'), type: 'button', onclick: () => GB.signOut() }, '換一個帳號試試'),
         h('ul', { class: 'ec-ul' },
           h('li', null, h('b', null, '剛填完表單'), '：有限量的團，要等團主公告名單，名單上有你才看得到。其他團等 10 分鐘，再按上面的 ⟳'),
           h('li', null, h('b', null, '之前匯款的訂單'), '：換帳號那一頁的下面，可以用電話查'),
