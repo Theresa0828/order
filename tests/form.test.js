@@ -21,10 +21,11 @@ class Item {
   setValidation(v) { this.valid = v; return this; }
 }
 class Form {
-  constructor(files, name, pub) { Object.assign(this, { files, name, pub, items: [], got: [], edits: true, email: false }); }
+  constructor(files, name, pub) { Object.assign(this, { files, name, pub, items: [], got: [], acc: true, edits: true, email: false }); }
   add(t) { const i = new Item(t); this.items.push(i); return i; }
   addTextItem() { return this.add('text'); } addParagraphTextItem() { return this.add('long'); } addMultipleChoiceItem() { return this.add('choice'); }
-  addPageBreakItem() { return this.add('page'); } addImageItem() { return this.add('image'); } setCustomClosedFormMessage(t) { if (!this.pub) throw new Error('資料更新表單無效。'); this.closed = t; return this; } // 真的 Google：沒發布就設會停下來
+  addPageBreakItem() { return this.add('page'); } addImageItem() { return this.add('image'); } setCustomClosedFormMessage(t) { if (!this.pub || !this.acc) throw new Error('資料更新表單無效。'); this.closed = t; return this; } // 真的 Google：沒發布、或額滿關著的時候設，都會停下來
+  isAcceptingResponses() { return this.acc; } setAcceptingResponses(b) { if (!this.pub) throw new Error('還沒發布'); this.acc = b; return this; }
   setTitle(t) { this.title = t; return this; } setDescription(t) { this.description = t; return this; } setConfirmationMessage(t) { this.done = t; return this; }
   setCollectEmail(b) { this.email = b; return this; } collectsEmail() { return this.email; }
   setAllowResponseEdits(b) { this.edits = b; return this; } canEditResponse() { return this.edits; }
@@ -293,7 +294,10 @@ test('第二波：沒買到的 VIP 要重填才算、沒有優先；買過的不
   const before = fSync(E).map((r) => r.slice(0, 8).join());
   assert.throws(() => form.fill(6, man(6)), /已經填過/); // 開放之前還不能重填
   const first = posted(E, form);
+  form.acc = false; // 正式的時候：收滿就自己關了
   const log = 開放();
+  assert.strictEqual(form.acc, false, '改完字要關回去，等團主調好上限自己打開');
+  assert.match(form.closed, /脆和 LINE 社群公告/);
   assert.match(log, /買到的 5 位：不能再填/);
   assert.match(log, /沒買到的 2 份：舊的不算/);
   assert.match(log, /回覆限制改成 7 /); // 第一波 5 份還在＋第二波 2 份

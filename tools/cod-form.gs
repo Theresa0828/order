@@ -67,12 +67,18 @@ function closedText_(g, second) { return '現在沒有開放填寫：還沒開�
 /** 客人有問題找誰 */
 function ask_(g) { return '有問題請寄 Email 至 ' + String(g.聯絡信箱).trim() + '（表單管理員）'; }
 
-/** 設定「關單後顯示的字」。Google 只讓已發布的表單設，還沒發布的就先發布、設好馬上收回 */
+/** 設定「關單後顯示的字」。Google 只在表單開著時讓人設：還沒發布、或額滿關著的，先打開、設好馬上關回去 */
 function closeText_(form, text) {
   var on = form.isPublished();
   if (!on) form.setPublished(true);
-  form.setCustomClosedFormMessage(text);
-  if (!on) form.setPublished(false);
+  var open = form.isAcceptingResponses();
+  try {
+    if (!open) form.setAcceptingResponses(true);
+    form.setCustomClosedFormMessage(text);
+  } finally {
+    if (!open) form.setAcceptingResponses(false);
+    if (!on) form.setPublished(false);
+  }
 }
 
 /** 有限量的團：額滿後先公告前幾名，名單上的人才進系統 */
