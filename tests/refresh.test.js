@@ -110,9 +110,18 @@ const NEW = () => html('new1');
   {
     const s = {};
     const a = open({ session: s, live: NEW }); await a.show();
-    s.gb_ver_try = JSON.stringify(Object.assign(JSON.parse(s.gb_ver_try), { [VER]: a.now }));
+    const K = 'gb_ver_try_/order/admin.html';
+    s[K] = JSON.stringify(Object.assign(JSON.parse(s[K]), { [VER]: a.now }));
     const b = open({ session: s, live: NEW }); await b.show();
     assert.strictEqual(a.reloads + b.reloads, 1);
+  }
+
+  // 3c 後台更新過，同一個分頁換到幫手頁，那一頁也是暫存的舊版：一樣會更新
+  {
+    const s = {};
+    await open({ session: s, live: NEW }).show();
+    const b = open({ session: s, live: NEW, path: '/order/ship.html' }); await b.show();
+    assert.strictEqual(b.reloads, 1);
   }
 
   // 4 打開就是舊的（瀏覽器拿暫存的）：也會更新；退回舊版也一樣（只看一不一樣，不看誰比較新）
@@ -127,6 +136,25 @@ const NEW = () => html('new1');
     p.live = NEW; p.leave(); await p.back();
     assert.strictEqual(p.reloads, 1);
   }
+
+  // 5b 已經知道有新版，但現在沒有網路：不能重新整理（會變成「沒有網路」的畫面），按「更新」也一樣；網路回來才更新
+  {
+    const p = open(); await p.show();
+    p.live = NEW; p.GB.page.hold = () => true; p.leave(); await p.back();
+    assert.ok(p.bar());
+    p.GB.page.hold = () => false; p.live = () => { throw new Error('offline'); }; p.leave(); await p.back();
+    assert.strictEqual(p.reloads, 0);
+    p.bar().querySelector('button').click(); await settle();
+    assert.strictEqual(p.reloads, 0);
+    assert.ok(p.doc.documentElement.style.display !== 'none');
+    assert.ok(p.body.querySelector('.ask').textContent.includes('連不上網路'));
+    p.body.querySelector('.ask').remove();
+    p.live = NEW; p.leave(); await p.back();
+    assert.strictEqual(p.reloads, 1);
+  }
+
+  // 5c 有提示之後，線上又退回這一版：提示收起來
+  { const p = open(); await p.show(); p.live = NEW; p.GB.page.hold = () => true; p.leave(); await p.back(); assert.ok(p.bar()); p.live = () => html(VER); p.leave(); await p.back(); assert.ok(!p.bar()); }
 
   // 6 在忙：不重新整理，放提示；忙完再切回來才更新
   const busy = async (name, start, stop) => {
@@ -170,7 +198,7 @@ const NEW = () => html('new1');
   }
 
   // 6d 等的時候又切走了：先不動，下次回來再更新
-  { const p = open(); await p.show(); p.leave(); p.live = async () => { p.hidden = true; return NEW(); }; await p.back(); assert.strictEqual(p.reloads, 0); assert.ok(!p.bar()); await p.back(); assert.strictEqual(p.reloads, 1); }
+  { const p = open(); await p.show(); p.leave(); p.live = async () => { p.hidden = true; return NEW(); }; await p.back(); assert.strictEqual(p.reloads, 0); assert.ok(!p.bar()); p.live = NEW; await p.back(); assert.strictEqual(p.reloads, 1); }
 
   // 7 儲存空間被封鎖，記不住重來過幾次：不自動更新，只提示
   { const p = open({ session: null, live: NEW }); await p.show(); p.leave(); await p.back(); assert.strictEqual(p.reloads, 0); assert.ok(p.bar()); }

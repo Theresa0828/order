@@ -25,9 +25,9 @@
   // 有新版本時（common.js 的 checkNew）：還沒存完、草稿還在就先問；開著對話、在備份頁、在讀檔案就先不動；更新後回到同一頁
   GB.page.unsaved = () => (queue.length || msgWait.size ? '剛剛按的可能沒有存到。' : editDraft.size || addDraft || Array.from(replyDraft.values()).some((d) => d.text || d.image) ? '打到一半的內容會不見。' : '');
   GB.page.hold = () => !!S.thread || S.view === 'backup' || (!!xlsxP && !window.XLSX);
-  GB.page.keep = () => ({ view: S.view, product: S.product });
+  GB.page.keep = () => ({ view: S.view, product: S.product, filter: S.filter, from: S.from, to: S.to, bopen: S.bopen, early: S.early, bpick: S.bpick });
   const back = GB.kept();
-  if (back.view in S.q) { S.view = back.view; S.product = String(back.product || ''); }
+  if (back.view in S.q) Object.assign(S, back);
   const EDIT_KEYS = ['payStatus', 'shipStatus', 'noteCustomer', 'noteInternal', 'email', 'changed', 'haomaiNo', 'storeCode', 'storeName', 'shipNo'];
 
   // ---------- 階段判斷 ----------

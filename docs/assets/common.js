@@ -641,7 +641,7 @@
   // VER＝這支程式的版本，和四個 html 的 ?v= 一起換（tests/refresh.test.js 會檢查）。寫在程式裡，不看網址上的 ?v=：
   // GitHub 的暫存不分 ?v=，剛上線時可能是新的網頁配到舊的程式，那樣還是要再更新一次
   const VER = '20261226c';
-  const TRY_KEY = 'gb_ver_try'; // 為了哪一版、什麼時候自動重新整理過
+  const TRY_KEY = 'gb_ver_try_' + location.pathname; // 這一頁為了哪一版、什麼時候自動重新整理過（每一頁的暫存各自不同）
   const AGAIN = 10 * 60e3; // 同一版 10 分鐘內只自動重來一次（GitHub 的網頁最多暫存 10 分鐘）
   const KEEP_KEY = 'gb_keep_' + PAGE;
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -665,7 +665,7 @@
   const inUse = () => writing > 0 || !!unsaved() || typing(true) || page.hold()
     || !!document.querySelector('.sheet-bg, .img-view, .cv-bg, .toast.error, .toast button') || (document.activeElement || {}).tagName === 'IFRAME';
 
-  /** 線上的版本和這一頁不一樣就回傳新的版本號；一樣、沒有網路、看不懂都回傳空字串 */
+  /** 線上現在是哪一版；沒有網路、看不懂就回傳空字串 */
   async function liveVersion() {
     let timer;
     try {
@@ -674,7 +674,7 @@
       // reload＝不看瀏覽器的暫存，而且把暫存換成新的，等一下重新整理才會拿到新版
       const r = await fetch(location.href.split('#')[0], { cache: 'reload', credentials: 'omit', signal: stop.signal });
       const m = r.ok && (await r.text()).match(/assets\/common\.js\?v=([\w.-]+)/);
-      return m && m[1] !== VER ? m[1] : '';
+      return m ? m[1] : '';
     } catch (e) { return ''; } finally { clearTimeout(timer); }
   }
 
@@ -691,10 +691,13 @@
     if (document.hidden || checking || (!newer && at - checkedAt < 30e3)) return;
     checking = true;
     try {
-      if (!newer) checkedAt = at;
+      checkedAt = at;
       // 等 1 秒：剛從 Google 登入、選檔案回來的，結果會晚一點點才到
-      const [v] = await Promise.all([newer || liveVersion(), wait(1000)]);
-      newer = v;
+      const [v] = await Promise.all([liveVersion(), wait(1000)]);
+      if (!v) return; // 連不上：就算知道有新版也先不動，重新整理會變成「沒有網路」的畫面
+      newer = v === VER ? '' : v;
+      const bar = document.querySelector('.new-ver');
+      if (!newer && bar) bar.remove(); // 線上退回這一版了
       if (!newer || document.hidden || Date.now() - (tries()[newer] || 0) < AGAIN) return;
       if (touched > at - 2000 || inUse() || !markTry(newer)) { showNewBar(); return; }
       keepPlace();
@@ -714,7 +717,12 @@
   function showNewBar() {
     if (document.querySelector('.new-ver')) return;
     document.body.appendChild(h('div', { class: 'new-ver', role: 'status' }, h('span', null, '網頁有新版本，忙完再按'),
-      h('button', { type: 'button', onclick: async () => {
+      h('button', { type: 'button', onclick: async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        const v = await liveVersion();
+        btn.disabled = false;
+        if (!v) { tell('現在連不上網路，等一下再按「更新」。'); return; }
         if (writing) { tell('還在儲存，請等幾秒再按「更新」。'); return; }
         const lose = unsaved();
         if (lose && !(await ask('現在更新，' + lose, '更新', false, false, '等一下'))) return;
