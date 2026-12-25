@@ -112,7 +112,7 @@ function formText_(g) {
     ]).join('\n'),
     done: ['收到了，不用匯款！', '', '請等 10 分鐘，再用剛剛填的 Gmail 登入這裡，核對手機、填取貨門市：', g.查詢網址, '', '沒填門市，團主不能寄出。'].join('\n'),
     items: (g.VIP驗證碼 ? [
-      { type: 'code', title: 'VIP 驗證碼', help: '這次先開放給 VIP。輸入團主給你的驗證碼，才能按「下一頁」下單', required: true, code: g.VIP驗證碼 },
+      { type: 'code', title: 'VIP 驗證碼', help: '這次先開放給 VIP。輸入團主給你的驗證碼，才能繼續往下填', required: true, code: g.VIP驗證碼 },
       { type: 'page', title: '下單資料', help: '' },
     ] : []).concat([
       { type: 'text', title: '姓名', help: '寄件會用這個名字，請填真實姓名', required: true },
