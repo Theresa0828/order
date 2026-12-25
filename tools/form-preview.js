@@ -27,6 +27,8 @@ const head = (d) => `<div class="c head"><h1>${e(t.title)}</h1>${d ? `<p class="
 const page = (items, k) => `<section${k ? ' hidden' : ''}>${head(k ? '' : t.description)}${!k && pic ? `<div class="c"><p class="t">${e(g.團名)}</p><img src="data:image/jpeg;base64,${pic}" alt="${e(g.團名)}"></div>` : ''}
 ${items.map(ask).join('\n')}<p class="b">${k ? '<button class="w" data-go="-1">返回</button>' : ''}<button data-go="1">${k === pages.length - 1 ? '提交' : '繼續'}</button></p></section>`;
 
+const NEXT = '<button id="next">用同一個帳號去查訂單 ›</button>';
+const POST = ['money_', 'surname_', 'when_', 'who_', 'postText_'].map((n) => ctx[n].toString()).join('\n') + '\nconst TWO_CHAR = ' + JSON.stringify(ctx.TWO_CHAR) + ';';
 const out = process.argv[3] || 'demo/dist/form.html';
 const demo = { 'VIP 驗證碼': 'test1234', 姓名: '魏試填', 電話: '0900000777', '脆 ID': 'demo_vip', 'LINE 社群暱稱': '小試', 備註: '' };
 // 試用後台多一團：名稱、價錢、上限都和表單一樣
@@ -48,12 +50,14 @@ main{max-width:640px;margin:0 auto;padding:12px}.n{background:#2F2C2A;color:#fff
 </style></head><body>
 <div class="n">試用表單：填了只會進試用後台，請填假資料${g.VIP驗證碼 ? '<br>試用驗證碼：test1234（正式表單才用您設定的那組）' : ''}<br><button id="fill">✏️ 幫我填這一頁</button> <button id="full">看額滿的樣子</button></div>
 <main><div class="c who"><label>用哪個 Google 帳號填（真的表單會自動帶入）<input id="who" type="email" value="vip.buyer@gmail.com"></label></div>
-${pages.map(page).join('\n')}<section hidden>${head(t.done)}<p class="b"><button id="next">用同一個帳號去查訂單 ›</button><button class="w" data-go="0">再填一份</button></p></section>
-<section hidden id="closed">${head('')}<div class="c"><p class="t">${e(ctx.CLOSED_TEXT)}</p></div><p class="b"><button class="w" data-go="0">回到表單</button></p></section></main>
+${pages.map(page).join('\n')}<section hidden>${head(t.done)}<p class="b">${ctx.listed_(g) ? '<button id="post">額滿了，看社群公告的樣子 ›</button>' : NEXT}<button class="w" data-go="0">再填一份</button></p></section>
+<section hidden id="list"><div class="c"><p class="h">團主會把這段貼到 LINE 社群。試用只放幾個假的人，最後一個是你；試用版已經幫你匯入系統了</p><p class="d" id="ptext"></p></div><p class="b">${ctx.listed_(g) ? NEXT : ''}</p></section>
+<section hidden id="closed">${head('')}<div class="c"><p class="t">${e(ctx.closedText_(g))}</p></div><p class="b"><button class="w" data-go="0">回到表單</button></p></section></main>
 <script>if (!window.name) window.name = 'form'; // 單獨打開也和試用頁裡一樣：下一頁先看到登入，不會自動變成別人</script>
 <script src="config.js"></script><script src="assets/common.js"></script><script src="assets/mock.js"></script>
 <script>
-const S = [...document.querySelectorAll('section:not(#closed)')];
+const S = [...document.querySelectorAll('section:not(#closed):not(#list)')];
+const list = document.getElementById('list');
 const who = document.getElementById('who');
 const closed = document.getElementById('closed');
 const DEMO = ${JSON.stringify(demo)};
@@ -65,17 +69,27 @@ const check = (q) => { // 和 Google 表單一樣：必填沒填、格式不對�
   const p = q.querySelector('.err'); p.textContent = msg; p.hidden = !msg; q.classList.toggle('bad', !!msg);
   return !msg;
 };
-const show = () => { closed.hidden = true; S.forEach((s, i) => { s.hidden = i !== at; }); who.closest('.c').hidden = at >= S.length - 1; scrollTo(0, 0); };
-const full = () => { S.forEach((s) => { s.hidden = true; }); closed.hidden = false; scrollTo(0, 0); };
+const show = () => { closed.hidden = list.hidden = true; S.forEach((s, i) => { s.hidden = i !== at; }); who.closest('.c').hidden = at >= S.length - 1; scrollTo(0, 0); };
+${POST}
+const G = ${JSON.stringify({ 團名: g.團名, 款式: g.款式, 包材: g.包材, 運費: g.運費, 查詢網址: g.查詢網址 })};
+let me = null;
+const post = () => { // 和正式的公告用同一段程式排
+  const at = Date.now();
+  const fake = [['陳小美', '0900000118'], ['歐陽小明', '0900000302'], ['林大同', '0900000556'], ['Amy', '0900000940']].map((x, i) => ({ time: at - 9e4 + i * 7e3, name: x[0], tel: x[1] }));
+  document.getElementById('ptext').textContent = postText_(G, fake.concat(me || { time: at, name: DEMO.姓名, tel: DEMO.電話 }));
+  S.forEach((s) => { s.hidden = true; }); list.hidden = false; scrollTo(0, 0);
+};
+const full = () => { list.hidden = true; S.forEach((s) => { s.hidden = true; }); closed.hidden = false; scrollTo(0, 0); };
 const send = async (btn) => { // 送進試用後台：看不出是哪一題就不送
   const a = { email: who.value };
   document.querySelectorAll('.q').forEach((q) => { a[q.dataset.title] = val(q); });
   btn.disabled = true;
   const res = await MockAPI.handle({ action: 'mockForm', answers: a });
   btn.disabled = false;
-  if (res.ok) { GB.ls.set('gb_mock_form', who.value.trim().toLowerCase()); GB.ls.set('gb_mock_tel', GB.normPhone(a.電話)); at++; show(); } else if (res.error === 'FULL') full(); else alert(res.message);
+  if (res.ok) { me = { time: Date.now(), name: a.姓名, tel: GB.normPhone(a.電話) }; GB.ls.set('gb_mock_form', who.value.trim().toLowerCase()); GB.ls.set('gb_mock_tel', GB.normPhone(a.電話)); at++; show(); } else if (res.error === 'FULL') full(); else alert(res.message);
 };
 document.getElementById('full').addEventListener('click', full);
+if (document.getElementById('post')) document.getElementById('post').addEventListener('click', post);
 document.getElementById('next').addEventListener('click', () => { GB.signOut(); location.href = 'consumer.html'; });
 document.getElementById('fill').addEventListener('click', () => {
   S[at].querySelectorAll('.q').forEach((q) => { const x = q.querySelector('.x'); if (x) x.value = DEMO[q.dataset.title] || ''; else q.querySelector('input').checked = true; check(q); });

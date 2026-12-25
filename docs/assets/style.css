@@ -223,6 +223,7 @@ a { color: var(--drop2); }
 .msg.act .btn { margin-top: 10px; }
 .msg.bad { background: var(--red-soft); border-color: var(--red); }
 .msg.gray { background: #F2EDE6; border-color: #CFC6BA; color: var(--muted); }
+.cod-warn { margin-top: 4px; font-size: 14px; font-weight: 800; color: #A5331A; }
 .note { margin-top: 10px; background: var(--cream); border-left: 5px solid var(--o); border-radius: 8px; padding: 8px 12px; font-size: 15px; white-space: pre-wrap; }
 .who { margin-top: 10px; font-size: 13px; color: var(--muted); }
 
