@@ -3622,7 +3622,7 @@
     }
     body.appendChild(h('p', { class: 'fine pad' }, '測試完的團，可以整團清掉。這裡只列產品名稱開頭是「【測試】」的團，真的團不會出現。'));
     CT.list.forEach((g) => body.appendChild(h('div', { class: 'card' },
-      h('h2', null, g.name),
+      h('h2', { style: 'overflow-wrap:anywhere' }, g.name),
       h('p', null, '代碼 ' + g.code + '・' + clearWhat(g), g.n ? [h('br'), g.first + (g.n > 1 ? ' ～ ' + g.last : '')] : null),
       g.why ? h('p', null, h('b', null, '還不能清除：'), g.why + '。') : [
         g.hm ? h('p', null, h('b', null, '⚠ 有 ' + g.hm + ' 筆匯出過好賣+。'), '這裡清掉不會取消好賣+的訂單，請先到好賣+取消。') : null,

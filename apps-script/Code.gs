@@ -4020,13 +4020,17 @@ function apiTestGroups_(user) {
   };
 }
 
-/** 刪掉這幾列（由小到大）；從下面刪上來，上面的列號才不會跑掉 */
-function deleteRows_(sh, rows) {
+/**
+ * 刪掉這幾列（由小到大）；從下面刪上來，上面的列號才不會跑掉。
+ * ok(那一列的內容)：刪之前再看一次是不是要刪的。有人剛好直接在試算表排序、插入列，就停下來，不會刪到別人的。
+ */
+function deleteRows_(sh, rows, ok) {
   if (!rows.length) return;
   if (sh.getMaxRows() - rows.length < 2) sh.insertRowsAfter(sh.getMaxRows(), 10); // Google 不准把標題以外的列刪光
   for (var end = rows.length - 1; end >= 0;) {
     var k = end;
     while (k > 0 && rows[k - 1] === rows[k] - 1) k--;
+    if (!sh.getRange(rows[k], 1, end - k + 1, sh.getLastColumn()).getValues().every(ok)) throw userErr_('STATE', '有人正在動試算表，先停下來，沒有刪到別的資料。請等他弄完，再按一次清除');
     sh.deleteRows(rows[k], end - k + 1);
     end = k - 1;
   }
@@ -4070,12 +4074,12 @@ function apiClearTest_(user, req) {
 
     var msgs = ss_().getSheetByName(SHEETS.MSG);
     var hit = testLines_(msgs, MSG_COL, g.ids, [mark]);
-    deleteRows_(msgs, hit);
+    deleteRows_(msgs, hit, function (r) { return clearedLine_([mark], r[MSG_COL.id], r[MSG_COL.t]); });
     props.setProperty('MSG_VERSION', Date.now() + '_clear');
     var imgs = null;
     try { imgs = imgSheet_(false); } catch (e) { imgs = null; } // 圖片試算表打不開：不影響清除，備份頁另外會提醒
     var pics = testLines_(imgs, IMG_COL, g.ids, [mark]);
-    deleteRows_(imgs, pics);
+    deleteRows_(imgs, pics, function (r) { return clearedLine_([mark], r[IMG_COL.id], r[IMG_COL.t]); });
 
     var plans = plans_();
     if (has_(plans, code)) { delete plans[code]; props.setProperty('SHIP_PLANS', JSON.stringify(plans)); }
@@ -4092,11 +4096,13 @@ function apiClearTest_(user, req) {
       props.setProperty('LAST_SYNC', JSON.stringify(last));
     }
 
-    deleteRows_(sheet_(SHEETS.SOURCES), g.lines.map(function (x) { return x.row; }));
+    deleteRows_(sheet_(SHEETS.SOURCES), g.lines.map(function (x) { return x.row; }), function (r) { // 欄位順序可能不一樣：看整列有沒有這個代碼和「【測試】」
+      return r.some(function (v) { return String(v).trim().toUpperCase() === code; }) && r.some(isTestName_);
+    });
     appendLog_([[now, user, '清除測試團', '', '產品代碼', code + ' ' + g.name, g.ids.length + ' 筆訂單、' + hit.length + ' 則留言、' + pics.length + ' 張圖片', '清除前先備份了一份（' + made.t.slice(0, 16) + '）']]);
     var at = [];
     t.rows.forEach(function (r, i) { if (r[F.orderId] && String(r[F.product]) === code && isTestName_(r[F.productName])) at.push(i + 2); });
-    deleteRows_(t.sh, at);
+    deleteRows_(t.sh, at, function (r) { return String(r[F.product]).trim() === code && isTestName_(r[F.productName]); });
     bumpDataVersion_();
     return { ok: true, code: code, name: g.name, count: g.ids.length, msgs: hit.length, lost: !!made.w }; // lost＝備份時發現別的資料少了，後台會亮紅色
   });

@@ -301,6 +301,29 @@ const mock = async (who, action, p) => JSON.parse(JSON.stringify(await win.MockA
   });
 
   // ---------- 備份 ----------
+  await test('清除的那幾秒剛好有人在試算表排序：停下來，真的單一筆都沒少；再按一次就清乾淨', () => {
+    for (const name of ['訂單', '訂單問題']) {
+      const W = world();
+      busy(W);
+      W.off('T');
+      const real = () => JSON.stringify([W.rows().filter((r) => r[W.F.product] !== 'T').map((r) => r[0]).sort(), W.sheet('訂單問題').data.filter((r) => r[1] === 'A-0001').length]);
+      const before = real();
+      const sh = W.sheet(name);
+      const old = sh.getLastColumn;
+      let hits = 0;
+      sh.getLastColumn = function () { // 清除開始後第一次問欄數，就是刪之前的最後核對：這時已經記下要刪第幾列了
+        if (W.E.props.get('TEST_CLEARED')) { sh.getLastColumn = old; hits++; sh.data.push(...sh.data.splice(1).reverse()); }
+        return old.call(sh);
+      };
+      const r = W.clear('T');
+      assert.deepStrictEqual([r.error, /有人正在動試算表/.test(r.message)], ['STATE', true], name + JSON.stringify(r));
+      assert.strictEqual(hits, 1);
+      assert.strictEqual(real(), before, name);
+      W.ok('clearTest', { code: 'T', count: W.ids('T').length });
+      assert.strictEqual(real(), before, name);
+      assert.deepStrictEqual([W.ids('T').length, W.group('T'), W.sheet('訂單問題').data.filter((x) => x[1] === 'T-0001').length], [0, undefined, 0]);
+    }
+  });
   await test('清掉之後連續三天備份：不亮紅、不寄信，每週報告說一切正常；和每一份舊備份比都說沒有少', () => {
     const W = world();
     busy(W);
