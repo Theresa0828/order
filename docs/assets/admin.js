@@ -3660,10 +3660,7 @@
 
   // ============ 啟動 ============
   $('#syncBtn').addEventListener('click', () => runSync({}));
-  $('#logoutBtn').addEventListener('click', () => {
-    if (queue.length || msgWait.size) { toast('還在儲存，等幾秒再按登出', true); return; } // 登出會整頁重來，沒存完的會不見
-    GB.signOut();
-  });
+  $('#logoutBtn').addEventListener('click', () => GB.signOut());
 
   if (GB.getToken()) loadAll(); else showSignIn();
 })();

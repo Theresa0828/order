@@ -11,17 +11,17 @@ const jwt = (email, min) => 'x.' + Buffer.from(JSON.stringify({ email, exp: Math
 /** 開一個頁面。session＝這個分頁的儲存空間，同一個分頁的頁面共用 */
 function open(session, cfg, google) {
   const on = {};
-  class Node { constructor() { this.style = {}; this.kids = []; this.classList = { add() {}, toggle() {} }; } setAttribute() {} appendChild(c) { this.kids.push(c); if (c.onload) setImmediate(c.onload); return c; } append() {} removeChild() {} addEventListener() {} prepend() {} }
+  class Node { constructor() { this.style = {}; this.kids = []; this.classList = { add() {}, toggle() {} }; } setAttribute() {} appendChild(c) { this.kids.push(c); if (c.onload) setImmediate(c.onload); return c; } append() {} removeChild() {} addEventListener(k, f) { this['on' + k] = f; } prepend() {} querySelector() { return { focus() {} }; } remove() { this.gone = true; } }
   const ss = { getItem: (k) => (k in session ? session[k] : null), setItem: (k, v) => { session[k] = String(v); }, removeItem: (k) => { delete session[k]; } };
   const doc = { documentElement: { style: {} }, head: new Node(), body: new Node(), addEventListener() {}, querySelector: () => null, querySelectorAll: () => [], createElement: () => new Node(), createTextNode: () => new Node() };
   const page = { reloads: 0 };
-  const win = { Node, google, document: doc, navigator: { userAgent: '' }, sessionStorage: ss, localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, URLSearchParams, URL, console, setTimeout, clearTimeout, atob,
+  const win = { Node, google, fetch: (u, o) => (page.fetch || (() => new Promise(() => {})))(o), document: doc, navigator: { userAgent: '' }, sessionStorage: ss, localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, URLSearchParams, URL, console, setTimeout, clearTimeout, atob,
     APP_CONFIG: Object.assign({ API_URL: 'https://example.com/exec', GOOGLE_CLIENT_ID: 'x' }, cfg), location: { pathname: '/admin.html', search: '', href: '', reload: () => { page.reloads++; } }, matchMedia: () => ({ matches: false }),
     addEventListener: (k, f) => { (on[k] = on[k] || []).push(f); } };
   win.window = win; win.top = win; win.self = win;
   vm.runInNewContext(CODE, win);
   const fire = (k, e) => (on[k] || []).forEach((f) => f(e || {}));
-  return Object.assign(page, { GB: win.GB, on, Node, leave: () => fire('pagehide'), back: (persisted) => fire('pageshow', { persisted }), hidden: () => doc.documentElement.style.display === 'none', fire });
+  return Object.assign(page, { GB: win.GB, on, Node, body: doc.body, leave: () => fire('pagehide'), back: (persisted) => fire('pageshow', { persisted }), hidden: () => doc.documentElement.style.display === 'none', fire });
 }
 const KEY = 'gb_id_token';
 
@@ -120,6 +120,35 @@ for (const [f, n] of [['consumer.js', 2], ['admin.js', 2], ['ship.js', 2]]) {
 }
 
 (async () => {
+  // 10 還在儲存就按登出：先問。選「等一下」不登出；選「還是要登出」才登出；存完了、或只是在拿資料就不問
+  {
+    const s = { [KEY]: jwt('a@example.com', 60) };
+    const p = open(s);
+    const tick = () => new Promise((r) => setTimeout(r, 5));
+    const answer = async (i) => { const bg = p.body.kids[p.body.kids.length - 1]; bg.kids[0].kids[1].kids[i].onclick(); await tick(); };
+    let done;
+    p.fetch = () => new Promise((r) => { done = () => r({ ok: true, json: async () => ({ ok: true }) }); });
+    const saved = p.GB.api('exportHaomai', {});
+    p.GB.signOut();
+    assert.strictEqual(p.body.kids.length, 1, '有問');
+    await answer(0);
+    assert.strictEqual(p.reloads, 0);
+    assert.ok(p.GB.getToken(), '等一下：還是登入的');
+    p.GB.signOut();
+    await answer(1);
+    assert.strictEqual(p.reloads, 1);
+    assert.strictEqual(p.GB.getToken(), null);
+    done();
+    await saved;
+    s[KEY] = jwt('a@example.com', 60);
+    p.fetch = async () => { throw new Error('x'); };
+    await assert.rejects(p.GB.api('ask', {})); // 失敗也算結束
+    p.fetch = null;
+    p.GB.api('adminList');
+    p.GB.signOut();
+    assert.strictEqual(p.reloads, 2);
+    assert.strictEqual(p.body.kids.length, 2, '沒有再問');
+  }
   assert.deepStrictEqual(await gis({}), { off: 0, auto: true });
   const s = { [KEY]: jwt('a@example.com', 60) };
   open(s).GB.signOut();

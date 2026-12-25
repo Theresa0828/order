@@ -618,7 +618,9 @@
     location.reload();
   }
 
-  function signOut() {
+  async function signOut() {
+    // 整頁重來後，還沒存完的結果（匯出檔、送出失敗的提醒）就看不到了，先問過
+    if (writing && !(await ask('還在儲存，請等幾秒。\n現在登出，剛剛按的可能沒有存到。', '還是要登出', true, false, '等一下'))) return;
     ss.del(TOKEN_KEY);
     ss.set(OUT_KEY, String(Date.now()));
     if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect();
@@ -724,8 +726,16 @@
   const mailTo = (subject, body) => 'mailto:' + adminMail() + '?subject=' + encodeURIComponent(subject) + (body ? '&body=' + encodeURIComponent(body) : '');
 
   // ---------- 呼叫後端 ----------
-  // open = true：不用登入的查詢（電話＋末五碼）
+  // 只拿資料的動作；其他都算「正在儲存」，登出前要先問
+  const READS = /^(adminList|shipList|myOrders|lookup|contact|previewAs|getImage|messages|log|checkStore|checkStores|checkPhone|backupList|backupCompare|backupRead)$/;
+  let writing = 0;
   async function api(action, payload, open) {
+    if (READS.test(action)) return call(action, payload, open);
+    writing++;
+    try { return await call(action, payload, open); } finally { writing--; }
+  }
+  // open = true：不用登入的查詢（電話＋末五碼）
+  async function call(action, payload, open) {
     const token = open ? '' : getToken();
     if (!token && !open) { const e = new Error('請重新登入'); e.code = 'AUTH'; throw e; }
     const body = Object.assign({ action, token }, payload || {});
