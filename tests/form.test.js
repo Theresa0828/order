@@ -206,14 +206,57 @@ test('VIP 驗證碼、總數填錯會停下來', () => {
 // 要給團主貼上的那一份（不進 GitHub）：node tests/form.test.js <檔案>
 if (process.argv[2]) test('這一份可以直接用：' + path.basename(process.argv[2]), () => {
   const mine = fs.readFileSync(process.argv[2], 'utf8');
+  const blank = /VIP驗證碼:\s*'請改/.test(mine); // 程式裡本來就有「請改」兩個字，只看驗證碼那一行
   const stop = run(newEnv(), { code: mine });
-  if (/請改/.test(mine)) assert.match(stop.err, /還沒填 VIP 驗證碼/);
-  const { form, out, err } = run(newEnv(), Object.assign({ code: mine, 測試: false }, /請改/.test(mine) ? { VIP驗證碼: 'test1234' } : {}));
+  if (blank) assert.match(stop.err, /還沒填 VIP 驗證碼/); else assert.strictEqual(stop.err, '');
+  const { form, out, err } = run(newEnv(), Object.assign({ code: mine, 測試: false }, blank ? { VIP驗證碼: 'test1234' } : {}));
   assert.strictEqual(err, '');
   console.log(['【' + form.title + '】', form.description].concat(form.items.map((i) => '［' + i.type + '］' + i.title + (i.required ? ' *' : '') + (i.help ? '｜' + i.help : '') + (i.options ? '｜' + i.options.join('／') : '') + (i.blob ? '｜' + i.blob.b.length + ' bytes' : '')), '--- 送出後', form.done, '--- 執行記錄', out).join('\n'));
 });
 
-results.forEach(([m, n, e]) => console.log(m, n, e ? '\n   ' + (e.stack || String(e)).split('\n').slice(0, 12).join('\n   ') : ''));
-const bad = results.filter((r) => r[0] === '✘').length;
-console.log('\n建表單：' + (results.length - bad) + ' / ' + results.length + ' 通過');
-process.exit(bad ? 1 : 0);
+// ---------- 試用表單（demo/dist/form.html）送進試用後台的訂單，要和真的同步進來的一樣 ----------
+function mockEnv(g) {
+  const mem = {};
+  const store = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+  const win = { localStorage: store, sessionStorage: store, location: { search: '', hash: '', href: 'http://127.0.0.1/', pathname: '/' }, navigator: { userAgent: '' }, addEventListener() {}, APP_CONFIG: { API_URL: '', DEMO_FORM: { name: g.團名, opts: g.款式, max: g.每人上限, total: g.總數, adjust: 5 } } };
+  win.window = win; win.top = win.self = win;
+  win.document = { addEventListener() {}, querySelector: () => null, createElement: () => ({ style: {}, setAttribute() {}, appendChild() {} }), body: {}, documentElement: { style: {} } };
+  Object.assign(win, { URLSearchParams, URL, console, setTimeout: (f) => setTimeout(f, 0), clearTimeout, Date, JSON, Math });
+  vm.createContext(win);
+  ['common', 'mock'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(__dirname, '../docs/assets/' + f + '.js'), 'utf8'), win));
+  return { send: (answers) => win.MockAPI.handle({ action: 'mockForm', answers }), rows: () => JSON.parse(mem[Object.keys(mem).find((k) => (JSON.parse(mem[k]) || {}).rows)]).rows, call: (who, action) => win.MockAPI.handle({ action, token: 'mock:' + who }) };
+}
+async function testAsync(name, fn) { try { await fn(); results.push(['✔', name]); } catch (e) { results.push(['✘', name, e]); } }
+
+(async () => {
+  for (const [label, g, more] of [['限購 1 組', VIP, {}], ['一次可買好幾個', { 團名: '測試吊飾', 款式: [['藍色', 450], ['限定橘色', 1200]], 每人上限: 3, 總數: 0 }, { 款式: '限定橘色 $1200', 數量: '2' }]]) {
+    await testAsync('試用表單送出的訂單，每一欄都和真的同步進來的一樣（' + label + '）', async () => {
+      const a = Object.assign({ email: ' Demo.VIP@Gmail.com', 姓名: ' 測試甲 ', 電話: '０９００-000-501', '脆 ID': '@demo_id', 'LINE 社群暱稱': '小測試', 款式: '三個一組 $195', 備註: '要面交 ' }, more);
+      const E = newEnv();
+      const { form, out } = run(E, g);
+      connect(E, printed(out));
+      form.sheet.appendRow([new Date(), a.email].concat(form.asks().map((i) => a[i.title] || '')));
+      const rep = E.call(E.owner, 'sync').report.find((r) => r.product === 'F');
+      assert.ok(rep.ok, rep.message);
+      const names = E.gas.ORDER_FIELDS.map((f) => f[0]);
+      const skip = ['orderId', 'product', 'formTime', 'importedAt', 'updatedAt', 'updatedBy']; // 編號、時間、誰按的更新本來就不同
+      const obj = (r) => Object.fromEntries(names.map((k, i) => [k, String(r[i])]).filter(([k]) => !skip.includes(k)));
+      const M = mockEnv(g);
+      const res = await M.send(a);
+      assert.ok(res.ok, res.message);
+      assert.deepStrictEqual(obj(M.rows().find((r) => r[0] === res.orderId)), obj(E.gas.readOrders_().rows[0]));
+    });
+  }
+  await testAsync('試用表單：同一個帳號只能填一次、額滿會擋，試用後台更新訂單不會多出假單', async () => {
+    const M = mockEnv(Object.assign({}, VIP, { 總數: 2 }));
+    const a = (n) => ({ email: 'v' + n + '@gmail.com', 姓名: '測試', 電話: '090000050' + n, 款式: '三個一組 $195' });
+    assert.deepStrictEqual([(await M.send(a(1))).orderId, (await M.send(a(1))).error, (await M.send(a(2))).orderId, (await M.send(a(3))).error], ['G-0001', 'ONCE', 'G-0002', 'FULL']);
+    assert.ok((await M.call('admin@demo.tw', 'sync')).ok);
+    assert.strictEqual(M.rows().filter((r) => r[0].startsWith('G-')).length, 2);
+  });
+
+  results.forEach(([m, n, e]) => console.log(m, n, e ? '\n   ' + (e.stack || String(e)).split('\n').slice(0, 12).join('\n   ') : ''));
+  const bad = results.filter((r) => r[0] === '✘').length;
+  console.log('\n建表單：' + (results.length - bad) + ' / ' + results.length + ' 通過');
+  process.exit(bad ? 1 : 0);
+})();

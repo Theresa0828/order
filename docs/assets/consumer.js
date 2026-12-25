@@ -4,7 +4,7 @@
   const { h, clear, money } = window.GB;
   const $ = (s) => document.querySelector(s);
 
-  if (GB.handleInAppBrowser('沒有辦法的話，匯款的訂單可以用下面的「電話＋末五碼」查，取貨付款的請私訊團主')) return;
+  if (GB.handleInAppBrowser(true)) return;
   GB.mockBanner();
   $('#brand').prepend(GB.drop());
 
@@ -13,10 +13,29 @@
   // 沒有 Gmail 的人用電話＋末五碼查（只存在這個分頁的記憶體，關掉就忘記）
   let byPhone = null;
 
+  // 上次在這支手機是怎麼查到訂單的（Email 遮住中間）：下次打開就知道要按哪個帳號
+  const LAST = 'gb_last_login';
+  const maskEmail = (e) => { const [a, d] = String(e).split('@'); return a.slice(0, a.length > 4 ? 3 : 1) + '●●●@' + (d || ''); };
+  const lastLogin = () => { try { return JSON.parse(GB.ls.get(LAST)) || {}; } catch (e) { return {}; } };
+  const keepLogin = (res) => { if (!res.preview && res.orders.length) GB.ls.set(LAST, JSON.stringify(byPhone ? { by: 'phone' } : { by: 'google', as: maskEmail(res.email) })); };
+
+  const copy = async (text, done) => { try { await navigator.clipboard.writeText(text); GB.toast(done); } catch (e) { GB.tell(text); } };
+  const atLogin = (on) => document.body.classList.toggle('at-login', on); // 登入頁自己有大標題，把最上面那塊收起來
+
+  // 試用按鈕填的號碼：自己填過試用表單，就用表單上填的那支
+  const tryPhones = () => {
+    const ok = (last && last.email === GB.ls.get('gb_mock_form') && GB.ls.get('gb_mock_tel')) || '0957641327';
+    return [['試試：打對', ok], ['試試：打錯一碼', ok.slice(0, 9) + (Number(ok[9]) + 1) % 10]];
+  };
+
+  /** 登入頁：只有一顆主要按鈕。電話查詢、忘記帳號收在下面，要用才打開（206 手風琴） */
   function showSignIn(message) {
     const prev = byPhone; // 查詢失敗時保留剛剛打的號碼，不用重打
     byPhone = null;
     clear(view);
+    atLogin(true);
+    const mem = lastLogin();
+    const app = GB.inApp(); // 在 IG、FB、脆裡面打開：Google 登入會被擋，先教他換瀏覽器
     const btnBox = h('div');
     const phone = h('input', { type: 'tel', inputmode: 'numeric', autocomplete: 'tel', placeholder: '下單時的手機', maxlength: 13, 'aria-label': '下單時的手機' });
     const last5 = h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', placeholder: '匯款末五碼', maxlength: 5, 'aria-label': '匯款末五碼' });
@@ -30,21 +49,39 @@
       byPhone = { phone: p, last5: l };
       load();
     };
-    view.appendChild(h('div', { class: 'card signin' },
-      h('h2', null, '用下單時填的 Gmail 登入'),
-      message ? h('p', { class: 'fine err' }, message) : null,
-      btnBox,
-      h('div', { class: 'or' }, h('span', null, '沒有 Gmail')),
-      h('form', { class: 'phone-form', onsubmit: go },
-        phone, last5,
-        h('button', { class: 'btn big full', type: 'submit' }, '用電話＋末五碼查'),
-        GB.MOCK ? h('button', { class: 'btn sm', type: 'button', onclick: () => { phone.value = '0912345678'; last5.value = '11223'; } }, '試用：填入 0912345678＋11223') : null),
-      h('p', { class: 'fine' }, '取貨付款的訂單沒有末五碼，請用 Gmail 登入。沒有 Gmail 請私訊團主'),
-      h('p', { class: 'fine', style: 'margin-top:16px' }, '🔒 只看得到自己的訂單・', h('a', { href: 'privacy.html' }, '隱私權政策'))));
-    GB.renderSignIn(btnBox, load, {
+    const url = location.origin + location.pathname;
+    const fold = (title, open, kids) => h('details', { class: 'lg-more', open }, h('summary', null, title), h('div', null, kids));
+    const err = message ? h('p', { class: 'lg-err', role: 'alert' }, message) : null;
+    view.appendChild(h('div', { class: 'card signin lg' },
+      GB.loginScene(),
+      h('p', { class: 'lg-brand' }, '一滴成島'),
+      h('h1', null, '看我的訂單'),
+      prev ? null : err,
+      app ? h('div', { class: 'lg-app' },
+        h('b', null, '這裡不能用 Google 登入'),
+        h('ol', null, h('li', null, '點右上角「⋯」'), h('li', null, '選「在瀏覽器中開啟」')),
+        h('button', { class: 'btn full', type: 'button', onclick: () => copy(url, '複製好了，貼到手機瀏覽器的網址列') }, '📋 沒有這個選項，複製網址'))
+        : [h('p', { class: 'lg-same' }, '填表單用哪個 Google 帳號，', h('br'), '這裡就選', h('span', { class: 'hl' + GB.once('login-hl') }, '同一個')),
+          h('div', { class: 'lg-go cue' + GB.once('login-cue') }, btnBox),
+          mem.by === 'google' ? h('p', { class: 'lg-last' }, '上次看到訂單的帳號', h('br'), h('b', null, mem.as)) : null],
+      h('div', { class: 'lg-help' },
+        app ? null : fold('忘記是哪個帳號？', false, [h('ol', null,
+          h('li', null, '按上面的按鈕，選一個帳號'),
+          h('li', null, '不是那個帳號，會馬上告訴你'),
+          h('li', null, '換下一個再試，不會弄壞訂單')), h('p', null, '都找不到，就私訊團主幫你查。')]),
+        fold('之前匯款的訂單，用電話查', !!prev || mem.by === 'phone', [
+          prev ? err : null,
+          h('form', { class: 'phone-form', onsubmit: go },
+            phone, last5,
+            h('button', { class: 'btn big full', type: 'submit' }, '查訂單'),
+            GB.MOCK ? h('button', { class: 'btn sm', type: 'button', onclick: () => { phone.value = '0912345678'; last5.value = '11223'; } }, '試用：填入 0912345678＋11223') : null),
+          h('p', { class: 'fine' }, '取貨付款的訂單沒有末五碼，要用 Google 帳號登入。')])),
+      h('p', { class: 'fine lg-foot' }, '🔒 只看得到自己的訂單・', h('a', { href: 'privacy.html' }, '隱私權政策'))));
+    if (!app) GB.renderSignIn(btnBox, load, {
+      forBuyer: true,
       mockSuggestions: [
-        { label: '試試：有好幾筆訂單的人', email: 'demo.buyer@gmail.com' },
-        { label: '試試：查不到訂單的人', email: 'nobody@gmail.com' },
+        { label: '有好幾筆訂單的人', email: 'demo.buyer@gmail.com' },
+        { label: '查不到訂單的人', email: 'nobody@gmail.com' },
       ],
     });
   }
@@ -75,6 +112,7 @@
 
   async function load(quiet) {
     if (GB.PREVIEW_AS) return loadPreview(quiet);
+    atLogin(false);
     if (quiet !== true) clear(view).appendChild(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), '查詢中'));
     let res;
     try {
@@ -86,6 +124,7 @@
         h('button', { class: 'btn go', onclick: load }, '再試一次')));
       return;
     }
+    keepLogin(res);
     render(res);
   }
 
@@ -403,7 +442,7 @@
           h('p', null, '包裹到店會傳簡訊，錯一碼就收不到，寄出後不能改。'))),
       h('form', { onsubmit: submit }, row, say, btn),
       h('p', { class: 'fine pc-for' }, groups.size > 1 ? '你的訂單填了 ' + groups.size + ' 支手機，先核對這支：' : '核對的訂單：', names.join('、')),
-      GB.MOCK && !GB.PREVIEW_AS ? h('div', { class: 'row pc-try' }, [['試試：打對', '0957641327'], ['試試：打錯一碼', '0957641328']].map(([t, v]) => h('button', { class: 'btn sm', type: 'button', onclick: () => { pc.val = v; pc.res = null; input.value = v; draw(); } }, t))) : null);
+      GB.MOCK && !GB.PREVIEW_AS ? h('div', { class: 'row pc-try' }, tryPhones().map(([t, v]) => h('button', { class: 'btn sm', type: 'button', onclick: () => { pc.val = v; pc.res = null; input.value = v; draw(); } }, t))) : null);
   }
   // ---------- 確認取貨時間 ----------
   // 團主選好寄出日，就問他那幾天能不能去取。同一天寄的一起問；團主改日期會再問一次
@@ -935,14 +974,18 @@
     }
 
     if (!res.orders.length) {
+      const who = res.email || res.phone;
+      const ask = '團主您好，我登入訂單查詢頁，但看不到訂單。\n我登入的帳號：' + who + '\n下單時填的姓名：\n下單時填的手機末 3 碼：\n麻煩幫我把訂單改到這個帳號，謝謝！';
       view.appendChild(h('div', { class: 'card empty-c' },
-        h('h2', null, '找不到這個帳號的訂單'),
-        h('ol', null,
-          h('li', null, '換成下單時填的 Gmail 登入'),
-          h('li', null, '下單時填的不是 Gmail → 私訊團主幫你綁定'),
-          h('li', null, '剛填完表單 → 過幾分鐘再查')),
-        s.contact ? h('p', null, '團主：', h('strong', null, s.contact)) : null,
-        res.preview ? null : h('button', { class: 'btn', onclick: () => { GB.signOut(); showSignIn(); } }, '換帳號登入')));
+        h('h2', null, '這個帳號沒有訂單'),
+        h('p', { class: 'ec-who' }, '你現在用 ', h('b', null, who), ' 登入'),
+        res.preview ? null : h('button', { class: 'btn go big full cue' + GB.once('empty-cue'), type: 'button', onclick: () => { GB.signOut(); showSignIn(); } }, '換一個帳號試試'),
+        h('ul', { class: 'ec-ul' },
+          h('li', null, h('b', null, '剛填完表單'), '：等 10 分鐘，再按上面的 ⟳'),
+          h('li', null, h('b', null, '之前匯款的訂單'), '：換帳號那一頁的下面，可以用電話查'),
+          h('li', null, h('b', null, '都找不到'), '：請團主把訂單改到這個帳號')),
+        res.preview ? null : h('button', { class: 'btn full', type: 'button', onclick: () => copy(ask, '複製好了，貼給團主' + (s.contact ? '（' + s.contact + '）' : '')) }, '📋 複製要問團主的話'),
+        s.contact ? h('p', { class: 'fine' }, '團主：', h('strong', null, s.contact)) : null));
       view.appendChild(h('p', { class: 'fine', style: 'text-align:center' }, h('a', { href: 'privacy.html' }, '隱私權政策')));
       return;
     }

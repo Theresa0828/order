@@ -61,16 +61,13 @@
     topBtns(false);
     clear(root);
     const box = h('div');
-    root.appendChild(h('div', { class: 'card signin' },
-      GB.drop('drop-big'),
-      h('h2', null, '出貨幫手登入'),
-      msg ? h('p', { class: 'fine' }, msg) : null,
-      box,
-      h('p', { class: 'fine', style: 'margin-top:16px' }, '要用團主加進「管理員」名單的 Google 帳號登入')));
-    GB.renderSignIn(box, () => load(), {
-      mockDefault: 'helper@demo.tw',
-      mockSuggestions: [{ label: '出貨幫手 helper@demo.tw', email: 'helper@demo.tw' }, { label: '團主 admin@demo.tw', email: 'admin@demo.tw' }],
-    });
+    root.appendChild(h('div', { class: 'card signin lg' },
+      GB.loginScene(),
+      h('h1', null, '出貨幫手'),
+      msg ? h('p', { class: 'lg-err', role: 'alert' }, msg) : null,
+      h('p', { class: 'lg-same' }, '用團主幫你加進名單的 Google 帳號'),
+      h('div', { class: 'lg-go cue' + GB.once('login-cue') }, box)));
+    GB.renderSignIn(box, () => load(), { mockSuggestions: [{ label: '出貨幫手', email: 'helper@demo.tw' }, { label: '團主', email: 'admin@demo.tw' }] });
   }
 
   function showNoAccess() {

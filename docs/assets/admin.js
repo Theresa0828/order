@@ -12,7 +12,7 @@
   const S = {
     fields: [], rows: [], byId: new Map(), products: [], pay: [], ship: [], user: '', staff: [],
     lastSync: null, lastReport: null,
-    product: '', view: 'pay', q: { pay: '', store: '', batch: '', ship: '', all: '', wish: '', meet: '', todo: '', closed: '', filter: '', msg: '', log: '' }, limit: PAGE,
+    product: '', view: 'home', q: { pay: '', store: '', batch: '', ship: '', all: '', wish: '', meet: '', todo: '', closed: '', filter: '', msg: '', log: '' }, limit: PAGE,
     filter: 'note', more: false, // more＝「更多」打開了沒
     from: '', to: '', // 下單日期範圍（YYYY-MM-DD，空白＝不限），① 對帳和 🔎 篩選共用
     logKind: 'manual', logWho: '', // 📜 更動紀錄：只看改單補單、只看誰
@@ -167,14 +167,14 @@
     topBtns(false);
     clear(root);
     const box = h('div');
-    root.appendChild(h('div', { class: 'card signin' },
-      GB.drop('drop-big'),
-      h('h2', null, '團主登入'),
-      msg ? h('p', { class: 'fine' }, msg) : null,
-      box,
-      h('p', { class: 'fine', style: 'margin-top:16px' }, '團主和出貨幫手都從這裡登入。出貨幫手登入後會直接進出貨幫手頁。'),
-      h('p', { class: 'fine' }, '只是要查訂單？', h('a', { href: CONSUMER_URL }, '查我的訂單 ›'))));
-    GB.renderSignIn(box, loadAll, { mockDefault: 'sys@demo.tw', mockSuggestions: [{ label: '系統管理者 sys@demo.tw', email: 'sys@demo.tw' }, { label: '團主 admin@demo.tw', email: 'admin@demo.tw' }, { label: '出貨幫手 helper@demo.tw', email: 'helper@demo.tw' }] });
+    root.appendChild(h('div', { class: 'card signin lg' },
+      GB.loginScene(),
+      h('h1', null, '團主後台'),
+      msg ? h('p', { class: 'lg-err', role: 'alert' }, msg) : null,
+      h('p', { class: 'lg-same' }, '團主、出貨幫手都按這裡'),
+      h('div', { class: 'lg-go cue' + GB.once('login-cue') }, box),
+      h('div', { class: 'lg-help' }, h('a', { class: 'btn full', href: CONSUMER_URL }, '我是來查訂單的 ›'))));
+    GB.renderSignIn(box, loadAll, { mockSuggestions: [{ label: '系統管理者', email: 'sys@demo.tw' }, { label: '團主', email: 'admin@demo.tw' }, { label: '出貨幫手', email: 'helper@demo.tw' }] });
   }
 
   async function loadAll(keepView) {
@@ -324,7 +324,7 @@
     SC.busy = false;
     if (found) {
       render();
-      toast('有 ' + found + ' 筆門市的店號和店名對不起來，請看 ② 門市', true);
+      if (S.view !== 'home') toast('有 ' + found + ' 筆門市的店號和店名對不起來，請看 ② 門市', true); // 「今天」那一頁已經寫在門市那一行
     } else {
       if (got || S.view === 'store') stagesMoved();
       showStoreState();
@@ -443,6 +443,8 @@
         class: S.product === p.code ? 'on' : '', role: 'tab', 'aria-selected': S.product === p.code ? 'true' : 'false',
         onclick: () => { S.product = p.code; S.limit = PAGE; if (S.view === 'pay' && codGroup(p.code)) S.view = 'store'; render(); }, // 取貨付款的團不用對帳，不要停在空的那一步
       }, p.name))));
+    const tab = root.querySelector('.prod-tabs .on'); // 選中的團排在右邊時，捲到看得見
+    if (tab) tab.parentElement.scrollLeft = tab.offsetLeft - (tab.parentElement.clientWidth - tab.offsetWidth) / 2;
 
     const inbox = S.view === 'msg';
     $('.wrap').classList.toggle('inbox-on', inbox);
@@ -450,7 +452,7 @@
       doneBox = null; filterBar = null; dateUI = null;
       ibTabs = h('div', { class: 'prod-tabs ctabs', role: 'tablist', 'aria-label': '處理狀態' });
       root.appendChild(h('div', { class: 'ib-head' },
-        h('button', { class: 'btn', onclick: () => go('pay') }, '‹ 回訂單'),
+        h('button', { class: 'btn', onclick: () => go('home') }, '‹ 今天'),
         h('h2', null, '💬 訊息'), ibTabs,
         h('button', { class: 'btn sm', onclick: () => loadMsgs(true) }, '⟳ 更新訊息')));
       root.appendChild(searchBox('msg'));
@@ -463,7 +465,7 @@
       doneBox = null; filterBar = null; dateUI = null;
       root.appendChild(h('div', { class: 'ib-head' },
         BK.cmp ? h('button', { class: 'btn', onclick: () => { BK.cmp = null; render(); } }, '‹ 備份')
-          : h('button', { class: 'btn', onclick: () => { S.view = 'pay'; if (S.rows.length) go('pay'); else loadAll(); } }, '‹ 回訂單'),
+          : h('button', { class: 'btn', onclick: () => { S.view = 'home'; if (S.rows.length) go('home'); else loadAll(); } }, '‹ 今天'),
         h('h2', null, '💾 備份')));
       body = h('div');
       root.appendChild(body);
@@ -473,7 +475,7 @@
     if (S.view === 'log') { // 更動紀錄也是獨立的畫面
       doneBox = null; filterBar = null; dateUI = null;
       root.appendChild(h('div', { class: 'ib-head log-head' },
-        h('button', { class: 'btn', onclick: () => go('pay') }, '‹ 回訂單'),
+        h('button', { class: 'btn', onclick: () => go('home') }, '‹ 今天'),
         h('h2', null, '📜 更動紀錄'),
         h('div', { class: 'prod-tabs ctabs', role: 'tablist', 'aria-label': '看哪些紀錄' }, [['manual', '改單・補單'], ['', '全部']].map(([k, t]) => h('button', {
           class: S.logKind === k ? 'on' : '', role: 'tab', 'aria-selected': String(S.logKind === k), onclick: () => { S.logKind = k; render(); },
@@ -489,7 +491,7 @@
     if (S.view === 'wish' || S.view === 'meet') { // 📌 要先看的、🤝 面交也是獨立的畫面：不用滑過上面的提醒和步驟
       doneBox = null; filterBar = null; dateUI = null;
       root.appendChild(h('div', { class: 'ib-head' },
-        h('button', { class: 'btn', onclick: () => go('pay') }, '‹ 回訂單'),
+        h('button', { class: 'btn', onclick: () => go('home') }, '‹ 今天'),
         h('div', { class: 'prod-tabs ctabs', role: 'tablist' }, [['wish', '📌 要先看的', count(wishWait)], ['meet', '🤝 面交', count(STAGE.meet)]].map(([k, t, n]) => h('button', {
           class: S.view === k ? 'on' : '', role: 'tab', 'aria-selected': String(S.view === k), onclick: () => go(k),
         }, t, h('span', { class: 'cnt' }, n))))));
@@ -499,16 +501,15 @@
       renderBody();
       return;
     }
-    root.appendChild(nowBox(count));
-
-    const tile = (view, n, t, c, st) => h('button', {
-      class: 'step' + (st ? ' st ' + st : '') + (S.view === view ? ' on' : '') + (c ? '' : ' zero'), onclick: () => go(view),
-    }, h('div', { class: 'n' }, n), h('div', { class: 't' }, t), h('div', { class: 'c' }, c));
-    root.appendChild(h('div', { class: 'steps' },
-      tile('pay', '1', '對帳', count(STAGE.pay)),
-      tile('store', '2', '門市', count(STAGE.store)),
-      tile('batch', '3', '分批', count(STAGE.batch), 'st-batch'),
-      tile('ship', '4', '出貨', count(STAGE.ship), 'st-send')));
+    if (S.view === 'home') { // 今天：只放要做的事，沒有清單、搜尋和日期
+      doneBox = null; filterBar = null; dateUI = null;
+      body = h('div', { class: 'home' });
+      root.appendChild(body);
+      root.appendChild(toolBox(all));
+      renderBody();
+      return;
+    }
+    root.appendChild(stepBar(count));
     doneBox = S.view === 'pay' ? h('div', { class: 'done-box' }) : null;
     if (doneBox) root.appendChild(doneBox);
     const tools = toolBox(all);
@@ -527,36 +528,116 @@
     renderBody();
   }
 
+  // ============ 今天（打開後台的第一頁）============
+  /** 「要處理」的一筆是卡在哪裡 */
+  const todoWhy = (o) => (o.payStatus === '金額有誤' ? '金額有誤' : o.shipStatus === '缺貨' ? '缺貨' : hmBack(o) ? '好賣+退件' : ok(o) && o.shipStatus === '未匯入' && moneyBad(o) ? '取貨金額要填'
+    : mismatch(o) || storeBad(o) ? '門市不對' : o.sourceMissing === '是' ? '表單裡不見了' : o.changed === '是' ? '表單有改' : '電話不對');
+  const tally = (os, fn) => { const m = new Map(); os.forEach((o) => m.set(fn(o), (m.get(fn(o)) || 0) + 1)); return Array.from(m).sort((a, b) => b[1] - a[1]); };
+  const daysFrom = (d) => GB.ship.gap(String(d).slice(0, 10), GB.ship.today());
+
   /**
-   * 首頁最上面：現在有事的才出現。
-   * 急＝今天要做完、已經過期、訂單卡住 → 紅框一件一列；接著做、可以等 → 一排小按鈕。沒事的入口收在「更多」。
+   * 每個區塊現在要做的事。items＝[{ hot, tag, text, verb, go }]；沒事的區塊是空的
+   * hot＝今天要做；rank 小的先做：0 過期、1 訂單卡住、2 今天到期、3 客人等太久（訊息過 1 天、對帳過 3 天）
    */
-  function nowBox(count) {
-    const row = (tag, text, go2) => h('button', { class: 'due-i', type: 'button', onclick: go2 }, h('span', { class: 'pill red' }, tag), h('span', { class: 'grow' }, text), '›');
-    const chip = (text, n, go2, wait) => h('button', { class: 'now-chip' + (wait ? ' wait' : ''), type: 'button', onclick: go2 }, text, n ? h('b', null, n) : null);
-    const due = dueItems().filter((x) => !(x.batch && S.view === 'batch'));
-    const dueRow = (x) => row(x.when, x.text, x.go);
-    const todoN = count(STAGE.todo) + syncProblems().length;
-    const bkBad = backupTrouble(BK.health);
-    const urgent = due.filter((x) => x.late).map(dueRow)
-      .concat(bkBad ? row('備份', bkBad[0], () => openBackup()) : [], todoN ? row('要處理', todoN + ' 筆卡住了，要你看過', () => go('todo')) : [], due.filter((x) => !x.late && !x.soon).map(dueRow));
-    const wn = hasWish() ? count(wishWait) : 0;
-    const wb = hasWish() ? count(wishLate) : 0;
-    const mn = hasWish() ? count(STAGE.meet) : 0;
-    const nw = threads('待回覆').length;
-    const nd = threads('處理中').length;
-    const next = [
-      nw ? chip('訊息待回覆', nw, () => openInbox()) : null,
-      wn ? chip('要先看的', wn, () => go('wish')) : null,
-    ].concat(due.filter((x) => !x.late && x.soon).map((x) => chip(x.when + '・' + x.text, 0, x.go)), [
-      wb ? chip('分批後才看到的', wb, () => go('wish')) : null,
-      mn ? chip('等面交', mn, () => go('meet'), true) : null,
-      nd ? chip('訊息處理中', nd, () => openInbox(), true) : null,
-    ]).filter(Boolean);
-    return h('div', { class: 'now' },
-      urgent.length ? h('section', { class: 'card due now-hot', 'aria-label': '急，先做這些' }, h('h2', null, '急，先做這 ' + urgent.length + ' 件'), urgent) : null,
-      next.length ? h('section', { class: 'now-next', 'aria-label': '接著做' }, h('h2', null, '接著做'), next) : null,
-      urgent.length || next.length ? null : h('p', { class: 'now-ok' }, '✓ 沒有急的事，照下面 1 到 4 做就好'));
+  function homeBlocks() {
+    const live = mine().filter((o) => !closed(o));
+    const due = dueItems();
+    const dueOf = (batch) => due.filter((x) => !!x.batch === batch).map((x) => ({ hot: !x.soon, rank: x.late ? 0 : 2, tag: x.when, text: x.text, verb: x.verb, go: x.go }));
+    const say = (text, go2) => ({ text, go: go2 });
+    const blocks = [];
+
+    const stuck = live.filter(STAGE.todo);
+    const sync = syncProblems();
+    const bk = backupTrouble(BK.health);
+    const hot = [];
+    if (sync.length) hot.push({ hot: true, rank: 1, tag: '暫停更新', text: sync.map((r) => r.productName).join('、') + ' 的表單有問題', verb: '看怎麼處理', go: () => go('todo') });
+    if (stuck.length) hot.push({ hot: true, rank: 1, tag: '卡住了', text: tally(stuck, todoWhy).map(([k, n]) => k + '\u00A0' + n + '\u00A0筆').join('、'), verb: '處理這 ' + stuck.length + ' 筆', go: () => go('todo') });
+    if (bk) hot.push({ hot: true, rank: 1, tag: '備份', text: bk[0], verb: '看備份', go: () => openBackup() });
+    if (hot.length) blocks.push({ k: 'todo', n: '!', name: '要處理', items: hot }); // 沒有就不用出現
+
+    const pay = live.filter(STAGE.pay);
+    const old = pay.filter((o) => o.payStatus === '待對帳' && dayOf(o)).sort(byTime)[0];
+    const payWait = old ? daysFrom(dayOf(old)) : 0;
+    if (!codGroup(S.product)) blocks.push({ k: 'pay', n: '1', name: '對帳', go: () => go('pay'), items: !pay.length ? []
+      : payWait >= 3 ? [{ hot: true, rank: 3, tag: '等了 ' + payWait + ' 天', text: pay.length + ' 筆還沒對帳', verb: '去對帳', go: () => go('pay') }]
+        : [say(pay.length + ' 筆' + (old ? '等你對帳' : '，都沒填後五碼'), () => go('pay'))] });
+
+    const st = live.filter(STAGE.store);
+    const wrong = st.filter((o) => storeBad(o) || phoneBad(o)).length;
+    blocks.push({ k: 'store', n: '2', name: '門市', go: () => go('store'), items: st.length ? [say(wrong ? wrong + ' 筆填錯了，請他們改' : st.length + ' 筆等客人填，可以貼提醒', () => go('store'))] : [] });
+
+    const bt = dueOf(true);
+    const open = live.filter(S.plans ? toShip : STAGE.batch);
+    const next = S.plans ? open.map((o) => (S.plans[o.product] || {}).batchOn).filter(Boolean).sort()[0] : '';
+    if (!bt.length && open.length) bt.push(say(!S.plans ? open.length + ' 筆可以分批' : next ? '最近的一團 ' + GB.ship.md(next) + ' 分批' : '還沒選寄出日，商品到了再選', () => go('batch')));
+    const wish = hasWish() ? live.filter(wishWait).length : 0;
+    if (wish) bt.push(say(wish + ' 筆有特別要求，先選怎麼寄', () => go('wish')));
+    blocks.push({ k: 'batch', n: '3', name: '分批', go: () => go('batch'), items: bt });
+
+    const packs = live.filter(STAGE.ship);
+    const sh = dueOf(false);
+    const later = hasWish() ? live.filter(wishLate).length : 0;
+    if (later) sh.unshift({ hot: sh.some((x) => x.hot), rank: 2, tag: '寄出前先看', text: later + ' 筆分批後才說要併單、面交', verb: '看是哪幾筆', go: () => go('wish') });
+    if (!sh.length && packs.length) { // 還不急的，說最近的一批哪天寄
+      const near = batches((x) => !isDone(x)).map((x) => [batchDay(liveOf(x.os)), x.b]).filter(([d]) => d).sort((p, q) => p[0].ship.localeCompare(q[0].ship))[0];
+      sh.push(say(near ? '第 ' + near[1] + ' 批 ' + GB.ship.md(near[0].ship) + ' 寄' : packs.length + ' 筆在批次裡', () => go('ship')));
+    }
+    blocks.push({ k: 'ship', n: '4', name: '出貨', go: () => go('ship'), items: sh });
+
+    const ask = threads('待回覆');
+    const doing = threads('處理中').length;
+    const wait = ask.length ? Math.max(...ask.map((o) => daysFrom(lastTalk(o).t))) : 0;
+    blocks.push({ k: 'msg', n: '💬', name: '訊息', go: () => openInbox(), items: wait >= 1 ? [{ hot: true, rank: 3, tag: '等了 ' + wait + ' 天', text: ask.length + ' 則等你回', verb: '去回訊息', go: () => openInbox() }]
+      : ask.length ? [say(ask.length + ' 則等你回', () => openInbox())] : doing ? [say('處理中 ' + doing + ' 則', () => openInbox())] : [] });
+
+    const meet = hasWish() ? live.filter(STAGE.meet).length : 0;
+    if (meet) blocks.push({ k: 'meet', n: '🤝', name: '面交', items: [say(meet + ' 筆，和他們約時間', () => go('meet'))] });
+    return blocks;
+  }
+  const isHot = (b) => b.items.some((x) => x.hot);
+
+  /** 今天要做的放上面，一件一格：第一件最大、直接給按鈕。有空再做的在下面，一件一行；沒事的區塊打勾 */
+  function viewHome() {
+    const all = homeBlocks();
+    const each = (want) => [].concat(...all.map((b) => b.items.filter((x) => !!x.hot === want).map((x) => ({ b, x }))));
+    const hot = each(true).sort((p, q) => p.x.rank - q.x.rank);
+    const calm = each(false);
+    const none = all.filter((b) => !b.items.length);
+    const play = GB.once('home'); // 動畫只在打開時播一次（104 卡片依序浮現）
+    const num = (b) => h('span', { class: 'tb-n tb-' + b.k, 'aria-hidden': 'true' }, b.n);
+
+    body.appendChild(hot.length ? h('h1', { class: 'tb-t' }, '今天先做 ', h('span', { class: 'hl' + play }, hot.length + ' 件'))
+      : h('div', { class: 'tb-done' }, GB.doneMark(play), h('h1', { class: 'tb-t' }, '今天沒有急的事')));
+
+    hot.forEach(({ b, x }, i) => {
+      const at = { style: '--i:' + i, class: 'card tb' + (i ? '' : ' first') + play };
+      body.appendChild(i ? h('button', Object.assign({ type: 'button', onclick: x.go }, at),
+        num(b), h('span', { class: 'grow' }, h('span', { class: 'tb-k' }, h('b', null, b.name), h('span', { class: 'pill red' }, x.tag)), h('span', { class: 'tb-x' }, x.text)), h('span', { 'aria-hidden': 'true' }, '›'))
+        : h('section', Object.assign({ 'aria-label': '先做這個' }, at),
+          h('div', { class: 'tb-k' }, num(b), h('b', null, b.name), h('span', { class: 'pill red' }, x.tag), h('span', { class: 'tb-1st' }, '先做這個')),
+          h('p', null, x.text),
+          h('button', { class: 'btn go big full cue' + play, type: 'button', onclick: x.go }, (x.verb || '去看看') + ' ›')));
+    });
+
+    body.appendChild(h('section', { class: 'tb-calm' + play, style: '--i:' + hot.length },
+      hot.length ? h('h2', null, '有空再做') : null,
+      h('div', { class: 'card' },
+        calm.map(({ b, x }) => h('button', { class: 'tb-r', type: 'button', onclick: x.go }, num(b), h('b', null, b.name), h('span', { class: 'grow' }, x.tag ? x.tag + '・' + x.text : x.text), h('span', { 'aria-hidden': 'true' }, '›'))),
+        none.map((b) => h('button', { class: 'tb-r none', type: 'button', onclick: b.go }, num(b), h('b', null, b.name), h('span', { class: 'grow' }, '沒有要做的'), h('span', { class: 'tb-ok', 'aria-hidden': 'true' }, '✓'))))));
+  }
+
+  /** 步驟列：今天 → 對帳 → 門市 → 分批 → 出貨。有急事的那一步亮紅點 */
+  function stepBar(count) {
+    const blocks = homeBlocks();
+    const hot = (k) => blocks.some((b) => b.k === k && isHot(b));
+    const n = blocks.reduce((t, b) => t + b.items.filter((x) => x.hot).length, 0);
+    const tile = (view, no, t, c) => h('button', { class: 'step' + (S.view === view ? ' on' : '') + (c ? '' : ' zero'), type: 'button', 'data-k': view, 'aria-current': S.view === view ? 'page' : null, onclick: () => go(view) },
+      h('span', { class: 'tb-n tb-' + view, 'aria-hidden': 'true' }, no), h('span', { class: 't' }, t), h('span', { class: 'c' }, c),
+      view !== 'home' && hot(view) ? h('span', { class: 'dot', role: 'img', 'aria-label': '今天要做' }) : null);
+    return h('nav', { class: 'steps', 'aria-label': '步驟' },
+      tile('home', '‹', '今天', n),
+      tile('pay', '1', '對帳', count(STAGE.pay)), tile('store', '2', '門市', count(STAGE.store)),
+      tile('batch', '3', '分批', count(STAGE.batch)), tile('ship', '4', '出貨', count(STAGE.ship)));
   }
 
   /** 找人常用，放外面；其他不常用的收進「更多」，正在看的那一頁會自己打開 */
@@ -576,7 +657,7 @@
     return h('div', { class: 'findall' },
       tool('👤 找人・看他的全部訂單', 'all'),
       h('button', { class: 'btn more-btn', type: 'button', 'aria-expanded': String(!!open), 'aria-controls': 'more-box', onclick: () => {
-        if (inside) { S.more = false; go('pay'); return; }
+        if (inside) { S.more = false; go('home'); return; }
         S.more = !S.more; render(); $('.more-btn').focus({ preventScroll: true }); // 畫面重畫了，焦點放回來
       } }, open ? '收起 ▴' : '更多 ▾'), panel);
   }
@@ -607,16 +688,18 @@
     clear(body);
     // 重新算上方數字
     const all = mine();
-    const count = (fn) => all.filter((o) => !closed(o) && fn(o)).length;
-    root.querySelectorAll('.step .c').forEach((el, i) => {
-      const n = count([STAGE.pay, STAGE.store, STAGE.batch, STAGE.ship][i]);
-      el.textContent = n;
-      el.parentElement.classList.toggle('zero', !n);
+    const live = all.filter((o) => !closed(o));
+    root.querySelectorAll('.step').forEach((el) => { // 打字搜尋時只更新數字；紅點和「今天」的件數，整頁重畫時才算
+      const fn = STAGE[el.dataset.k];
+      if (!fn) return;
+      const n = live.filter(fn).length;
+      el.querySelector('.c').textContent = n;
+      el.classList.toggle('zero', !n);
     });
     PID = personIds();
     SAME = new Map();
     S.rows.forEach((o) => { if (!closed(o)) { const k = PID.get(o.orderId) + '|' + o.product; SAME.set(k, (SAME.get(k) || 0) + 1); } });
-    ({ pay: viewPay, store: viewStore, batch: viewBatch, ship: viewShip, all: viewAll, wish: viewWish, meet: viewMeet, todo: viewTodo, closed: viewClosed, filter: viewFilter, msg: viewMsg, log: viewLog })[S.view]();
+    ({ home: viewHome, pay: viewPay, store: viewStore, batch: viewBatch, ship: viewShip, all: viewAll, wish: viewWish, meet: viewMeet, todo: viewTodo, closed: viewClosed, filter: viewFilter, msg: viewMsg, log: viewLog })[S.view]();
   }
 
   // ---------- 同一個人 ----------
@@ -1626,7 +1709,7 @@
     await unbatch([o.orderId], name + ' 移出第 ' + b + ' 批' + (no ? '，下次再寄' : '，回到 ③ 分批'), no || sent ? '' : b, { no: !!no, cancelled: sent });
   }
 
-  /** 出貨提醒：該分批、該寄出、快來不及的。後台每一頁最上面都看得到 */
+  /** 出貨提醒：該分批、該寄出、快來不及的。「今天」那一頁和步驟列的紅點用這個 */
   function dueItems() {
     if (!S.plans) return [];
     const T = GB.ship.today();
@@ -1640,24 +1723,26 @@
       const kinds = os.map((o) => GB.ship.kind(timeState(o), !!held(o)));
       const n = (s) => kinds.filter((k) => k === s).length;
       const on = '・' + GB.ship.md(p.ship) + ' 寄';
-      if (p.ship < T) out.push({ d: p.ship, batch: true, late: true, when: '過期了', text: pname(code) + ' 還有 ' + os.length + ' 筆沒寄，選下一次寄出日', go: () => planSheet(code) });
-      else if (T >= p.batchOn && n('yes')) out.push({ d: p.batchOn, batch: true, late: T > p.batchOn, when: T > p.batchOn ? '該分批了' : '今天分批', text: pname(code) + ' ' + n('yes') + ' 筆' + on, go: to('batch', code) });
-      else if (T >= p.askBy && n('wait') + n('fix') && !madeFor(code, p).length) out.push({ d: p.askBy, batch: true, when: n('wait') ? '回覆截止' : '還不能分批', text: pname(code) + ' ' + [n('wait') ? '還有 ' + n('wait') + ' 筆沒回' : '', n('fix') ? n('fix') + ' 筆資料還沒好' : ''].filter(Boolean).join('、') + on, go: to('batch', code) }); // 排過批次的：剩下的等下一次，不用一直提醒
+      if (p.ship < T) out.push({ d: p.ship, batch: true, late: true, when: '過期了', text: pname(code) + ' 還有 ' + os.length + ' 筆沒寄，選下一次寄出日', verb: '選寄出日', go: () => planSheet(code) });
+      else if (T >= p.batchOn && n('yes')) out.push({ d: p.batchOn, batch: true, late: T > p.batchOn, when: T > p.batchOn ? '該分批了' : '今天分批', text: pname(code) + ' ' + n('yes') + ' 筆' + on, verb: '去分批', go: to('batch', code) });
+      else if (T >= p.askBy && n('wait') + n('fix') && !madeFor(code, p).length) out.push({ d: p.askBy, batch: true, when: n('wait') ? '回覆截止' : '還不能分批', text: pname(code) + ' ' + [n('wait') ? '還有 ' + n('wait') + ' 筆沒回' : '', n('fix') ? n('fix') + ' 筆資料還沒好' : ''].filter(Boolean).join('、') + on, verb: '看是哪些人', go: to('batch', code) }); // 排過批次的：剩下的等下一次，不用一直提醒
+      else if (n('yes') && !n('wait') && !n('fix')) out.push({ d: p.batchOn, batch: true, soon: true, when: '都回覆了', text: pname(code) + ' 可以分批', go: to('batch', code) }); // 還沒到分批那天，想先做也可以
     });
     batches((x) => !isDone(x) && liveOf(x.os).length > 0).forEach((x) => {
       const i = batchInfo(x.b, x.os);
       const go2 = to('ship', x.b.charAt(0));
+      const verb = '去第 ' + x.b + ' 批';
       const end = infoOf(x.b).noAt ? GB.ship.noEnd(infoOf(x.b)) : '';
-      if (end && GB.ship.gap(T, end) <= 3) out.push({ d: end, late: end < T, when: end < T ? '編號過期了' : '編號快過期', text: '第 ' + x.b + ' 批還有 ' + (i.n - i.shipped + i.held.length) + ' 包沒寄・' + GB.ship.md(end) + ' 到期', go: go2 });
+      if (end && GB.ship.gap(T, end) <= 3) out.push({ d: end, late: end < T, when: end < T ? '編號過期了' : '編號快過期', text: '第 ' + x.b + ' 批還有 ' + (i.n - i.shipped + i.held.length) + ' 包沒寄・' + GB.ship.md(end) + ' 到期', verb, go: go2 });
       if (!i.n || i.shipped === i.n) return; // 剩下的都是先不寄的
       const lab = GB.ship.label(infoOf(x.b));
-      if (lab) { out.push({ d: T, late: lab.over, soon: !lab.over && !lab.soon, when: lab.over ? '標籤過期了' : lab.rest, text: '第 ' + x.b + ' 批・' + (lab.over ? '要重印' : lab.until + ' 前要交寄'), go: go2 }); return; }
+      if (lab) { out.push({ d: T, late: lab.over, soon: !lab.over && !lab.soon, when: lab.over ? '標籤過期了' : lab.rest, text: '第 ' + x.b + ' 批・' + (lab.over ? '要重印' : lab.until + ' 前要交寄'), verb, go: go2 }); return; }
       const m = batchDay(i.live);
       if (!m) return;
       const g = GB.ship.gap(T, m.ship);
       if (g > 1) return;
       const left = i.waitExport.length ? '還沒匯出' : i.packed < i.n ? '包好 ' + i.packed + ' / ' + i.n : i.withNo < i.n ? '還沒拿寄件編號' : needPrint(i) ? '還沒印標籤' : i.labeled < i.n ? '貼好 ' + i.labeled + ' / ' + i.n : '都好了，下午 5 點前交寄';
-      out.push({ d: m.ship, late: g < 0, soon: g === 1, when: g < 0 ? '晚了 ' + -g + ' 天' : g ? '明天寄出' : '今天寄出', text: '第 ' + x.b + ' 批・' + left, go: go2 });
+      out.push({ d: m.ship, late: g < 0, soon: g === 1, when: g < 0 ? '晚了 ' + -g + ' 天' : g ? '明天寄出' : '今天寄出', text: '第 ' + x.b + ' 批・' + left, verb, go: go2 });
     });
     return out.sort((a, b) => a.d.localeCompare(b.d));
   }
@@ -2309,8 +2394,10 @@
       h('div', { class: 'top' },
         h('div', { class: 'key name' }, hl(names.join('／') || '（沒填姓名）', q.trim())),
         h('div', { class: 'amt' }, money(total))),
-      h('div', { class: 'info' }, uniq(os.map((o) => (o.social ? socialTag(o.social) : ''))).concat(uniq(os.map((o) => o.phone)), uniq(os.map((o) => o.email)))
+      h('div', { class: 'info' }, uniq(os.map((o) => (o.social ? socialTag(o.social) : ''))).concat(uniq(os.map((o) => o.phone)))
         .map((t, i) => [i ? '・' : '', hl(t, q.trim())])),
+      h('div', { class: 'pc-login' }, h('span', { 'aria-hidden': 'true' }, '🔑'), h('span', { class: 'grow' }, uniq(os.map((o) => o.email)).map((t, i) => [i ? '、' : '', hl(t, q.trim())]), live.some((o) => !o.email) ? h('b', { class: 'warn' }, ' 有訂單沒有 Email') : live.some((o) => !isGmail(o.email)) ? h('b', { class: 'warn' }, ' 不是 Gmail') : null),
+        h('button', { class: 'btn sm', type: 'button', 'aria-label': '改 ' + (names[0] || '') + ' 的登入帳號', onclick: () => openLogin(os) }, '改登入帳號')),
       p.store ? h('div', { class: 'fine' }, '🏪 ' + p.store) : null,
       h('div', { class: 'ol' }, os.map((o) => {
         const [t, c] = stageText(o);
@@ -2326,9 +2413,15 @@
 
   function viewAll() {
     const q = S.q.all;
-    const list = people(q);
+    const every = people(q);
+    const odd = every.filter((os) => os.some((o) => !closed(o) && !isGmail(o.email))); // 可能登入不了的人
+    if (odd.length || S.odd) body.appendChild(h('div', { class: 'prod-tabs ctabs', role: 'tablist', 'aria-label': '看哪些人' }, [[false, '全部', every.length], [true, '🔑 不是 Gmail', odd.length]].map(([k, t, n]) => h('button', {
+      class: !!S.odd === k ? 'on' : '', role: 'tab', 'aria-selected': String(!!S.odd === k), onclick: () => { S.odd = k; S.limit = PAGE; renderBody(); },
+    }, t, h('span', { class: 'cnt' }, n)))));
+    if (S.odd) body.appendChild(h('p', { class: 'fine pad' }, '這些人的信箱不是 Gmail，可能登入不了。問到他的 Google 帳號後，按「改登入帳號」。'));
+    const list = S.odd ? odd : every;
     if (!list.length) {
-      body.appendChild(h('div', { class: 'card done-state' }, GB.drop('drop-big'), h('div', { class: 'big' }, q ? '找不到「' + q + '」' : '還沒有訂單')));
+      body.appendChild(h('div', { class: 'card done-state' }, GB.drop('drop-big'), h('div', { class: 'big' }, q ? '找不到「' + q + '」' : S.odd ? '大家都是 Gmail' : '還沒有訂單')));
       return;
     }
     body.appendChild(h('div', { class: 'count-line' }, list.length + ' 人・' + list.reduce((n, os) => n + os.length, 0) + ' 筆'));
@@ -2669,7 +2762,6 @@
       shipStatus: h('select', { 'aria-label': '出貨' }, S.ship.filter((v) => !(isMeet(o) && v === '已匯入好賣+')).map((v) => h('option', { value: v, selected: v === o.shipStatus }, v))),
       noteCustomer: h('textarea', { maxlength: 500, placeholder: '例：少匯 50 元，請補匯' }, o.noteCustomer),
       noteInternal: h('textarea', { maxlength: 500, placeholder: '只有後台看得到' }, o.noteInternal),
-      email: h('input', { type: 'email', value: o.email }),
       haomaiNo: h('input', { type: 'text', value: o.haomaiNo || '', maxlength: 40, autocomplete: 'off', placeholder: '匯入好賣+訂單檔後自動填' }),
       storeCode: h('input', { type: 'text', inputmode: 'numeric', value: o.storeCode || '', maxlength: 6, autocomplete: 'off', placeholder: '6 碼' }),
       storeName: h('input', { type: 'text', value: o.storeName || '', maxlength: 20, autocomplete: 'off', placeholder: '例：六張黎店' }),
@@ -2714,19 +2806,6 @@
       if (n !== refundOf(get(id)) && await setRefund(get(id), n)) toast(n ? '包裹裡放退款 ' + GB.money(n) + '，會排在最後包' : '不放退款了');
       f.refund.value = get(id).refund || '';
     });
-    // 查詢 Gmail 改了會影響誰查得到這筆，先確認再存；按「不要」就放回原本的
-    f.email.addEventListener('change', async () => {
-      const v = f.email.value.replace(/\s+/g, '').toLowerCase();
-      const cur = get(id).email;
-      if (v === String(cur)) { f.email.value = cur; return; }
-      if (!v) { toast('查詢 Gmail 不能空白', true); f.email.value = cur; return; }
-      if (v.length > 120 || !/^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(v)) {
-        toast('Email 格式不對，只能有英文、數字和 . _ - +', true); f.email.value = cur; return;
-      }
-      const ok = await GB.ask('把查詢 Gmail 改成\n' + v + '？\n改了之後，只有這個 Gmail 登入才查得到這筆', '改成這個');
-      if (!ok) { f.email.value = cur; return; }
-      autoSave({ email: v }, '查詢 Gmail 已改成 ' + v);
-    });
     f.shipStatus.disabled = o.payStatus !== '下單成功';
     const kv = [['產品', pname(o.product)], ['款式', [o.variant, o.qty > 1 ? '×' + o.qty : ''].join(' ')], ['金額', money(o.amount)],
       cod(o) ? ['收款方式', '取貨付款（不用匯款、不用對帳）'] : null,
@@ -2755,7 +2834,7 @@
           h('label', null, '自己的備註', f.noteInternal),
           h('div', { class: 'two' }, h('label', null, '好賣+訂單編號', f.haomaiNo), h('label', null, '寄件編號', f.shipNo)),
           S.fields.indexOf('refund') >= 0 ? h('label', null, '包裹裡要放多少退款（最後包）', f.refund) : null,
-          h('label', null, '消費者登入用的 Gmail', f.email)),
+          h('div', { class: 'pc-login' }, h('span', { class: 'grow' }, '🔑 他登入用的帳號', h('br'), h('b', null, o.email || '（沒有，登入不了）')), h('button', { class: 'btn sm', type: 'button', onclick: () => { close(); openLogin(personOf(o)); } }, '改登入帳號'))),
         h('div', { class: 'row', style: 'margin-top:12px' },
           h('a', { class: 'btn sm', href: (GB.CFG.DEMO_USERS ? 'consumer.html' : './') + '?as=' + encodeURIComponent(o.orderId) }, '👀 看他的畫面'),
           h('div', { class: 'grow' }),
@@ -2773,6 +2852,71 @@
       if (!res.entries.length) hist.appendChild(h('div', { class: 'fine' }, '沒有紀錄'));
       logGroups(res.entries).forEach((g) => hist.appendChild(logCard(g, true)));
     } catch (e) { clear(hist).appendChild(h('div', { class: 'fine' }, e.message)); }
+  }
+
+  // ============ 登入帳號：幫客人改成他登入得了的 Google 帳號 ============
+  const isGmail = (e) => /@(gmail|googlemail)\.com$/i.test(String(e || '').trim());
+  const emailOk = (v) => v.length <= 120 && /^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(v); // 和 Code.gs 的 sanitizeField_ 一樣
+  const personOf = (o) => S.rows.filter((x) => personKey(x) === personKey(o));
+  /** 這個人的所有訂單一起改；改好給一段話貼給他。os＝同一個人的訂單 */
+  function openLogin(os) {
+    os = os.slice().sort((a, b) => closed(a) - closed(b));
+    const on = new Set(os.filter((o) => !closed(o)).map((o) => o.orderId));
+    if (!on.size) os.forEach((o) => on.add(o.orderId));
+    const now = Array.from(new Set(os.map((o) => o.email).filter(Boolean)));
+    const who = os[0].name || os[0].orderId;
+    const input = h('input', { type: 'email', inputmode: 'email', autocomplete: 'off', maxlength: 120, placeholder: '例：abc123@gmail.com', oninput: () => { bad.textContent = ''; draw(); } });
+    const say = h('p', { class: 'li-say', role: 'status' });
+    const bad = h('p', { class: 'lg-err', role: 'alert' });
+    const btn = h('button', { class: 'btn go big full', type: 'button', onclick: () => send() });
+    const val = () => String(input.value).replace(/\s+/g, '').toLowerCase();
+    const draw = () => {
+      const v = val();
+      say.textContent = !emailOk(v) ? '' : isGmail(v) ? '✓ 是 Gmail，可以直接登入' : '⚠ 不是 Gmail。他要先用這個信箱申請 Google 帳號（免費、不用換信箱）才登入得了，下一步會給你教學貼給他';
+      say.className = 'li-say' + (isGmail(v) ? ' ok' : '');
+      bad.classList.toggle('hidden', !bad.textContent);
+      btn.textContent = '確認是本人，改這 ' + on.size + ' 筆';
+      btn.disabled = !on.size;
+    };
+    const send = async () => {
+      const v = val();
+      const fail = (t) => { bad.textContent = t; draw(); input.focus(); };
+      if (!emailOk(v)) return fail(v ? 'Email 格式不對，請再看一次' : '請填他的 Google 帳號');
+      const list = os.filter((o) => on.has(o.orderId)).map((o) => get(o.orderId)).filter(Boolean);
+      const before = list.map((o) => [o.orderId, o.email]);
+      const ch = list.map((o) => change(o, { email: v })).filter((c) => Object.keys(c.fields).length);
+      if (!ch.length) return fail('這幾筆本來就是這個帳號');
+      // 等 Google 那邊真的存好才說「改好了」，因為接著就要貼給客人
+      btn.disabled = true;
+      btn.textContent = '儲存中…';
+      let res;
+      try { res = await GB.api('update', { changes: ch }); } catch (e) {
+        if (e.code === 'AUTH') { sheet.close(); showSignIn(e.message); return; }
+        return fail('沒有存到：' + e.message);
+      }
+      applyRows(res.rows);
+      const miss = res.results.filter((r) => !r.ok).length;
+      if (miss) { await loadAll(true); return fail('有 ' + miss + ' 筆剛剛被改過，還沒存到，請再按一次'); }
+      sheet.close();
+      render();
+      const undo = async () => { await save(before.filter(([id, e]) => e && get(id)).map(([id, e]) => change(get(id), { email: e }))); render(); toast('已改回原本的帳號'); };
+      const text = '你的訂單改好了，現在可以自己登入看：\n' + (isGmail(v) ? '' : '1. 先用 ' + v + ' 申請 Google 帳號（免費、不用換信箱）：\nhttps://accounts.google.com/SignUpWithoutGmail\n2. 再打開訂單查詢頁：\n')
+        + new URL(CONSUMER_URL, location.href).href + '\n按「使用 Google 帳戶登入」，選 ' + v;
+      const again = before.every(([, e]) => e) ? h('button', { class: 'btn ghost', type: 'button', onclick: () => { done.remove(); undo(); } }, '改錯了，改回去') : null;
+      const done = h('div', { class: 'sheet-bg', onclick: (e) => { if (e.target === done) done.remove(); } }, h('div', { class: 'sheet li-done', role: 'dialog', 'aria-label': '改好了' },
+        GB.doneMark(' play'), h('h2', null, who + ' 的 ' + ch.length + ' 筆改好了'), h('p', null, '把這段貼給他：'), h('div', { class: 'li-text' }, text),
+        h('button', { class: 'btn go big full', type: 'button', onclick: async () => { await copyText(text); done.remove(); } }, '📋 複製'), again));
+      document.body.appendChild(done);
+    };
+    const sheet = formSheet('幫 ' + who + ' 改登入帳號', [
+      h('p', null, '現在用：', h('b', null, now.join('、') || '（沒有 Email，登入不了）')),
+      h('div', { class: 'form' }, h('label', null, '改成他的 Google 帳號', input)), say, bad,
+      h('div', { class: 'note' }, h('b', null, '先確認是本人'), h('br'), '請他用下單時的脆或 LINE 帳號私訊你，再說出手機號碼。改錯人，別人就看得到他的訂單。'),
+      h('fieldset', { class: 'li-os' }, h('legend', null, '要改哪幾筆'), os.map((o) => h('label', null,
+        h('input', { type: 'checkbox', checked: on.has(o.orderId), onchange: (e) => { if (e.target.checked) on.add(o.orderId); else on.delete(o.orderId); draw(); } }),
+        h('span', null, pname(o.product) + '　', h('small', null, o.orderId + '・' + (o.name || '沒有姓名') + '・' + stageText(o)[0])))))], btn, () => !!val());
+    draw();
+    input.focus();
   }
 
   // ============ 改單、補單 ============
@@ -3449,7 +3593,7 @@
       h('p', null, '選一種狀況，看系統會怎麼提醒、怎麼救回來。全部是假資料。'),
       DEMO_BREAK.map(([t, d], i) => h('button', { class: 'bk-try', onclick: async () => {
         if (i === 9) { await GB.tell('網頁上看不到這種狀況，因為整個 Google 帳號都進不去。\n\n這時候系統也寄不出信。但每週都會有一封「一切正常」，哪週沒收到就是警訊。\n\n救法：用另一個 Google 帳號，把下載到電腦的 Excel 上傳到雲端硬碟，照 README「換新帳號重建」做。\n\n所以要先按上面的「⬇ 下載 Excel」，每週一次。'); return; }
-        S.view = 'pay'; // 從平常的首頁開始看，才知道會怎麼被提醒
+        S.view = 'home'; // 從平常的首頁開始看，才知道會怎麼被提醒
         await demoDo('mockBreak', { n: i + 1 }, '已經假裝：' + t);
         if (i === 4) openBackup(BK.health.last.slot);
       } }, h('b', null, i + 1), h('span', { class: 'grow' }, t, h('span', { class: 'fine' }, d)), '›')),

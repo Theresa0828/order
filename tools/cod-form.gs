@@ -47,13 +47,15 @@ function 建立表單() {
 
   var problems = checkForm_(form);
   if (problems.length) throw new Error('表單建好了但檢查沒過，先不要開放：' + problems.join('；') + '。' + form.getEditUrl());
-  form.setCustomClosedFormMessage('現在沒有開放填寫：還沒開始，或是已經額滿。有問題請私訊團主。');
+  form.setCustomClosedFormMessage(CLOSED_TEXT);
   if (g.測試) form.setPublished(true);
 
   var out = report_(g, form, sheet);
   console.log(out);
   return out;
 }
+
+var CLOSED_TEXT = '現在沒有開放填寫：還沒開始，或是已經額滿。有問題請私訊團主。';
 
 /** 每個 Google 帳號只能填一次（測試表單不限，才能多填幾次試） */
 function once_(g) { return g.每人上限 === 1 && !g.測試; }
@@ -192,6 +194,7 @@ function report_(g, form, sheet) {
     '',
     '⚠ 到編輯頁設定（Google 不讓小程式代設）：',
     '　設定 → 回覆 →「收集電子郵件地址」選「已驗證」。這樣客人填的一定是他登入得了的帳號，不會打錯',
+    '　（建議）同一頁把「回覆副本」設成每次都寄給填的人。他會收到一封信，以後忘記用哪個帳號填，找那封信就知道',
   ].concat(g.總數 ? ['　回覆 → 設定結束日期或回覆上限 → 打開「達到指定回覆數之後」→ 填 ' + (g.測試 ? '2（測試填 2 份就好，看第 3 份是不是進不去）' : g.總數)] : [], last, [
     '',
     '⚠ 回應試算表不要開「知道連結的人都能看」，裡面有客人的電話',

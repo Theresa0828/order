@@ -31,6 +31,10 @@
     { code: 'E', name: '機甲吊飾', opts: [['銀色', 250], ['黑色', 250], ['金色', 280]] },
     { code: 'F', name: '小魚燈籠吊飾', opts: [['藍色', 450], ['橘色', 450]], n: 14, cod: true, adjust: 5 }, // 取貨付款：不用匯款，應收 = 訂購金額 + 5（包材）
   ];
+  // 試用表單的那一團（demo/dist/config.js 的 DEMO_FORM，由 tools/form-preview.js 寫進去）：一開始沒有訂單，自己填單才有
+  const FORM = window.APP_CONFIG && window.APP_CONFIG.DEMO_FORM;
+  let formP = FORM ? PRODUCTS.find((p) => p.name === FORM.name) : null;
+  if (FORM && !formP) { formP = { code: 'G', name: FORM.name, opts: FORM.opts, n: 0, cod: true, adjust: FORM.adjust, form: true }; PRODUCTS.push(formP); }
   const F = {}; FIELDS.forEach((f, i) => { F[f] = i; });
   const adjustOf = (p) => (p.adjust === undefined ? ADJUST : p.adjust);
   const isCod = (r) => r[F.payWay] === GB.pile.COD;
@@ -86,7 +90,7 @@
 
   function seedDb() {
     const rows = [];
-    PRODUCTS.forEach((p) => { for (let i = 0; i < (p.n || 40); i++) rows.push(fakeRow(p, i)); });
+    PRODUCTS.forEach((p) => { for (let i = 0; i < (p.n === undefined ? 40 : p.n); i++) rows.push(fakeRow(p, i)); });
     const set = (id, o) => { const r = rows.find((x) => x[F.orderId] === id); Object.keys(o).forEach((k) => { r[F[k]] = o[k]; }); return r; };
     // 試用資料用的全家門市（店號和店名對得上）
     const STORES = [['022130', '六張黎店'], ['022131', '樹林新柑園店'], ['022132', '八德新市店']];
@@ -1125,8 +1129,31 @@
     9: ['備份失敗時馬上', '今天的自動備份沒有成功', '原因：雲端硬碟空間滿了。之前的備份都還在。', '清出空間後，到後台「備份」按「現在備份一次」。'],
   };
 
+  // ---------- 試用表單送出：和真的同步進來的訂單長一樣（tests/form.test.js 會比對）----------
+  function mockForm(db, a) {
+    const email = String(a.email || '').replace(/\s+/g, '').toLowerCase();
+    const mine = db.rows.filter((r) => r[F.product] === formP.code);
+    if (FORM.max === 1 && mine.some((r) => r[F.rawEmail] === email)) return err('ONCE', '你已經填過這份表單了，每個 Google 帳號只能填一次。');
+    if (FORM.total && mine.filter((r) => r[F.sourceRow] !== '').length >= FORM.total) return err('FULL', '額滿了');
+    const [opt, price] = FORM.opts.find((o) => o[0] + ' $' + o[1] === a.款式) || [];
+    if (!opt) return err('BAD_REQUEST', '沒有這個款式');
+    const qty = FORM.max === 1 ? 1 : Number(a.數量);
+    const n = mine.reduce((m, r) => Math.max(m, Number(r[F.sourceRow]) || 1), 1) + 1; // 第幾列；標題是第 1 列
+    const r = new Array(FIELDS.length).fill('');
+    const t = now();
+    const text = (v) => toHalf(v).trim();
+    Object.assign(r, { [F.orderId]: formP.code + '-' + pad(n - 1, 4), [F.product]: formP.code, [F.productName]: formP.name, [F.sourceRow]: n, [F.formTime]: t, [F.rawEmail]: email, [F.email]: email,
+      [F.name]: text(a.姓名), [F.phone]: GB.normPhone(a.電話), [F.variant]: opt, [F.qty]: qty, [F.amount]: price * qty, [F.expected]: price * qty + FORM.adjust, [F.social]: [a['脆 ID'], a['LINE 社群暱稱']].map(text).filter(Boolean).join(' '),
+      [F.buyerNote]: text(a.備註), [F.payStatus]: '下單成功', [F.shipStatus]: '未匯入', [F.amountCheck]: GB.pile.COD, [F.payWay]: GB.pile.COD, [F.importedAt]: t, [F.updatedAt]: t, [F.updatedBy]: '自動更新', [F.version]: 1 });
+    db.rows.push(r);
+    db.log.push([t, '自動更新', '同步新增', r[F.orderId], '', '', formP.name + ' 新增 1 筆']);
+    save(db);
+    return { ok: true, orderId: r[F.orderId] };
+  }
+
   async function handle(req) {
     await new Promise((r) => setTimeout(r, 200));
+    if (req.action === 'mockForm' && formP) return mockForm(load(), req.answers || {});
     if (req.action === 'mockReset') { save(seedDb()); return { ok: true }; }
     if (req.action === 'mockBreak') return bkBreak(Number(req.n));
     if (req.action === 'mockRebuild') { const x = load(); bkOf(x).master = false; save(x); return { ok: true }; }
@@ -1511,7 +1538,7 @@
     }
     if (req.action === 'sync') {
       const report = PRODUCTS.map((p) => {
-        const add = ri(3);
+        const add = p.form ? 0 : ri(3); // 試用表單的那一團只有自己填的
         for (let k = 0; k < add; k++) { db.rows.push(fakeRow(p, db.nextRow[p.code] - 2)); db.nextRow[p.code]++; }
         const count = db.rows.filter((r) => r[F.product] === p.code && r[F.sourceMissing] !== '是' && r[F.sourceRow] !== '').length;
         return { product: p.code, productName: p.name, ok: true, blocked: false, sourceCount: count, systemCount: count, added: add, changed: 0, missing: 0, restored: 0, verified: true, message: '', identity: [] };

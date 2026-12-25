@@ -575,8 +575,10 @@
   }
 
   // ---------- App 內建瀏覽器（LINE / FB / IG）----------
-  /** LINE、FB、IG 內建瀏覽器擋 Google 登入：LINE 自動改用手機瀏覽器開；其他的請他自己開。alt＝這一頁不用 Google 也能用的路（例：電話＋末五碼） */
-  function handleInAppBrowser(alt) {
+  /** 在 FB、IG、脆、LINE 裡面打開的（那裡不能用 Google 登入）；Barcelona 是脆的 App 名稱 */
+  const inApp = () => /FBAN|FBAV|Instagram|Barcelona|\bLine\//i.test(navigator.userAgent || '');
+  /** LINE 自動改用手機瀏覽器開；其他的請他自己開。quiet＝這一頁會自己在登入卡片上說明，不用最上面那條 */
+  function handleInAppBrowser(quiet) {
     const ua = navigator.userAgent || '';
     if (/\bLine\//i.test(ua)) {
       const u = new URL(location.href);
@@ -586,9 +588,7 @@
         return true;
       }
     }
-    if (/FBAN|FBAV|Instagram|\bLine\//i.test(ua)) {
-      document.body.prepend(h('div', { class: 'banner' }, '請點右上角「⋯」→「在瀏覽器中開啟」，才能用 Google 登入' + (alt ? '。' + alt : '')));
-    }
+    if (inApp() && !quiet) document.body.prepend(h('div', { class: 'banner' }, '請點右上角「⋯」→「在瀏覽器中開啟」，才能用 Google 登入'));
     return false;
   }
 
@@ -629,23 +629,53 @@
     return gisLoading;
   }
 
+  /**
+   * 登入頁最上面的動畫：一滴水落下（79 彈性落下）→ 水波散開（225 同心圓擴散）→ 小島浮起來。
+   * 只播一次、約 1 秒；播的時候下面的按鈕就能按。
+   */
+  function loginScene() {
+    const el = h('div', { class: 'ls' + once('login-scene'), 'aria-hidden': 'true' });
+    el.innerHTML = '<svg viewBox="0 0 320 132">' + // 固定的圖，沒有放任何使用者的字
+      '<g class="ls-w"><ellipse cx="160" cy="108" rx="92" ry="15"/><ellipse cx="160" cy="108" rx="124" ry="21"/><ellipse cx="160" cy="108" rx="152" ry="24"/></g>' +
+      '<g class="ls-i"><path d="M88 110c10-24 40-36 72-36s62 12 72 36c-20 9-124 9-144 0z" class="ls-land"/><path d="M103 93c14-12 34-19 57-19s43 7 57 19c-16-5-31 2-45-1s-22 4-35 0-22-3-34 1z" class="ls-grass"/>' +
+      '<path d="M149 78l4-42h14l4 42z" class="ls-t"/><path d="M151.4 54h17.2l1.2 12h-19.6z" class="ls-s"/><path d="M149 36h22M153 36v-9h14v9M150 27l10-9 10 9z" class="ls-r"/></g>' +
+      '<path class="ls-d" d="M160 60s-13 17-13 25a13 13 0 0 0 26 0c0-8-13-25-13-25z"/></svg>';
+    return el;
+  }
+
+  /** 試用版的「選擇帳戶」：正式版按下去是 Google 自己的畫面，所以長得像、但不收密碼 */
+  function mockChooser(tries, go) {
+    const input = h('input', { type: 'email', placeholder: '別的 Email', 'aria-label': '用別的 Email 試' });
+    const close = () => { bg.remove(); document.removeEventListener('keydown', esc); };
+    const esc = (e) => { if (e.key === 'Escape') close(); };
+    const pick = (email) => { if (go(email)) close(); };
+    const bg = h('div', { class: 'sheet-bg', onclick: (e) => { if (e.target === bg) close(); } },
+      h('div', { class: 'sheet g-pick', role: 'dialog', 'aria-label': '選擇帳戶' },
+        h('div', { class: 'row' }, h('h2', { class: 'grow' }, '選擇帳戶'), h('button', { class: 'btn icon', type: 'button', 'aria-label': '關閉', onclick: close }, '✕')),
+        h('p', { class: 'fine' }, '試用版的假畫面。正式版這裡是 Google，會列出手機上登入過的帳號。'),
+        tries.map((s) => h('button', { class: 'g-acc', type: 'button', onclick: () => pick(s.email) },
+          h('span', { class: 'g-av', 'aria-hidden': 'true' }, s.email[0].toUpperCase()), h('span', { class: 'grow' }, h('b', null, s.label), h('small', null, s.email)))),
+        h('form', { onsubmit: (e) => { e.preventDefault(); pick(input.value); } }, input, h('button', { class: 'btn', type: 'submit' }, '用這個'))));
+    document.body.appendChild(bg);
+    document.addEventListener('keydown', esc);
+    bg.querySelector('.g-acc, input').focus();
+  }
+
   /** 在 container 畫出登入按鈕；登入成功後呼叫 onSignedIn() */
   function renderSignIn(container, onSignedIn, opts = {}) {
     clear(container);
     if (MOCK) {
-      const tries = opts.mockSuggestions || [];
-      const input = h('input', { type: 'email', placeholder: '或輸入別的 Email', 'aria-label': '用哪個 Email 試', value: '' });
       const go = (email) => {
         email = String(email || '').trim().toLowerCase();
-        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast('請輸入 email', true); return; }
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast('請輸入 email', true); return false; }
         ss.set(TOKEN_KEY, 'mock:' + email);
         onSignedIn();
+        return true;
       };
+      const filled = opts.forBuyer ? ls.get('gb_mock_form') : ''; // 剛剛在試用表單填單的帳號，放第一個
+      const tries = (filled ? [{ label: '剛剛填表單的帳號', email: filled }] : []).concat(opts.mockSuggestions || []);
       container.append( // 黑色按鈕和正式版的 Google 按鈕長得一樣
-        h('div', { class: 'signin-btn' }, h('button', { class: 'mock-g', type: 'button', onclick: () => go(input.value || opts.mockDefault || (tries[0] || {}).email) }, h('span', { 'aria-hidden': 'true' }, 'G'), '使用 Google 帳戶登入')),
-        h('div', { class: 'mock-signin' }, h('p', { class: 'fine' }, '試用才有這一框，正式版沒有'),
-          tries.map((s) => h('button', { class: 'btn sm', type: 'button', onclick: () => go(s.email) }, s.label)),
-          h('form', { onsubmit: (e) => { e.preventDefault(); go(input.value); } }, input, h('button', { class: 'btn sm', type: 'submit' }, '登入'))));
+        h('div', { class: 'signin-btn' }, h('button', { class: 'mock-g', type: 'button', onclick: () => mockChooser(tries, go) }, h('span', { 'aria-hidden': 'true' }, 'G'), '使用 Google 帳戶登入')));
       return;
     }
     if (!CFG.GOOGLE_CLIENT_ID) {
@@ -663,7 +693,7 @@
         use_fedcm_for_prompt: true,
       });
       clear(btn);
-      google.accounts.id.renderButton(btn, { theme: 'filled_black', size: 'large', text: 'signin_with', shape: 'pill', locale: 'zh-TW', width: 260 });
+      google.accounts.id.renderButton(btn, { theme: 'filled_black', size: 'large', text: 'signin_with', shape: 'pill', locale: 'zh-TW', width: Math.min(320, Math.max(220, container.clientWidth || 280)) });
       google.accounts.id.prompt();
     }).catch((e) => { clear(btn).appendChild(h('p', null, e.message)); });
   }
@@ -728,5 +758,5 @@
       h('span', null, lab.over ? lab.until + ' 到期。' + (helper ? '先不要寄，等團主重印再重新貼' : '到全家機台重印，再請出貨幫手重新貼') : lab.until + ' 前要到全家櫃檯交寄，過期要重印'));
   }
 
-  window.GB = { labelBar, askSent, CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, normPhone, normEmail, wish, phoneBad, phoneOk, ship, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, handleInAppBrowser, renderSignIn, getToken, signOut, api, mockBanner, decodeJwt };
+  window.GB = { labelBar, askSent, CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, normPhone, normEmail, wish, phoneBad, phoneOk, ship, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, inApp, handleInAppBrowser, loginScene, renderSignIn, getToken, signOut, api, mockBanner, decodeJwt };
 })();
