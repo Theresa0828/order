@@ -57,7 +57,17 @@
   window.addEventListener('popstate', () => { if (first) return; if (!GB.getToken()) { showSignIn('登入過期了，請重新登入'); return; } readUrl(); S.q = ''; render(); window.scrollTo(0, 0); });
 
   // ============ 登入與載入 ============
+  let first = true; // 還沒拿到清單（沒登入、剛登出）：按上一頁不能把登入畫面換成清單
+  let loads = 0; // 第幾次拿清單：換人之後，前一個人的才回來就不要了
+  /** 登入過期、沒有權限：前一個人的清單不能留著，不然換人登入後按上一頁又會出現 */
+  function forget() {
+    loads++;
+    first = true;
+    S.items = []; S.products = []; S.info = {}; S.isAdmin = false; S.q = '';
+  }
+
   function showSignIn(msg) {
+    forget();
     topBtns(false);
     clear(root);
     const box = h('div');
@@ -71,6 +81,7 @@
   }
 
   function showNoAccess() {
+    forget();
     topBtns(false);
     clear(root).appendChild(h('div', { class: 'card signin' },
       GB.drop('drop-big'),
@@ -79,11 +90,12 @@
       h('button', { class: 'btn ghost', style: 'margin-top:12px', onclick: () => GB.signOut() }, '換帳號登入')));
   }
 
-  let first = true; // 還沒拿到清單（沒登入、剛登出）：按上一頁不能把登入畫面換成空的清單
   async function load(keep) {
+    const run = ++loads;
     if (!keep) clear(root).appendChild(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), '載入中'));
     try {
       const res = await GB.api('shipList');
+      if (run !== loads) return;
       S.items = res.items;
       S.products = res.products || [];
       S.info = res.batchInfo || {};
@@ -91,6 +103,7 @@
       S.products.forEach((p) => { if (p.variants) GB.pile.learn(p.code, p.variants); });
       S.isAdmin = !!res.isAdmin;
     } catch (e) {
+      if (run !== loads) return;
       if (e.code === 'FORBIDDEN') return showNoAccess();
       if (e.code === 'AUTH') return showSignIn(e.message);
       clear(root).appendChild(h('div', { class: 'card done-state' }, h('div', { class: 'big' }, '載入失敗'), h('p', null, e.message),
@@ -163,6 +176,7 @@
     S.isAdmin ? h('a', { class: 'btn full', href: ADMIN_URL }, '你是團主：回後台 ④ 出貨處理 ›') : null);
 
   function render() {
+    if (first) return; // 停在登入頁：剛剛按的才存好，也不能把清單畫出來
     const gs = groups();
     const g = S.batch ? gs.find((x) => x.b === S.batch) : null;
     clear(root);

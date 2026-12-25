@@ -633,7 +633,95 @@
   window.addEventListener('pagehide', () => { leftAs = [ss.get(TOKEN_KEY), ss.get(OUT_KEY)]; });
   window.addEventListener('pageshow', () => { // leftAs 有值＝離開過又回來（第一次打開是空的）
     if (leftAs && (getToken() !== leftAs[0] || ss.get(OUT_KEY) !== leftAs[1])) startOver();
+    else checkNew();
   });
+
+  // ---------- 上線後，還開著的舊分頁自己換成新版 ----------
+  // 打開網頁、或切回這個分頁時，看線上是不是出了新版。沒在忙就重新整理；在忙就在最下面放一條提示，讓他自己按。
+  // VER＝這支程式的版本，和四個 html 的 ?v= 一起換（tests/refresh.test.js 會檢查）。寫在程式裡，不看網址上的 ?v=：
+  // GitHub 的暫存不分 ?v=，剛上線時可能是新的網頁配到舊的程式，那樣還是要再更新一次
+  const VER = '20261226c';
+  const TRY_KEY = 'gb_ver_try'; // 為了哪一版、什麼時候自動重新整理過
+  const AGAIN = 10 * 60e3; // 同一版 10 分鐘內只自動重來一次（GitHub 的網頁最多暫存 10 分鐘）
+  const KEEP_KEY = 'gb_keep_' + PAGE;
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  // 各頁自己登記。unsaved＝更新後會不見的東西（回傳要說的話，空字串＝沒有）；hold＝事情做到一半，先不要自動更新；keep＝更新後要回到哪裡
+  const page = { unsaved: () => '', hold: () => false, keep: () => null };
+  let newer = ''; // 線上的新版本，空字串＝沒有
+  let checking = false;
+  let checkedAt = 0;
+  let touched = 0; // 上次按、打字、捲動的時間
+  const typed = new Set(); // 打過字的格子
+  ['pointerdown', 'keydown', 'wheel', 'input', 'change'].forEach((k) => document.addEventListener(k, () => { touched = Date.now(); }, { capture: true, passive: true }));
+  document.addEventListener('input', (e) => {
+    typed.forEach((x) => { if (!x.isConnected) typed.delete(x); });
+    if (/^(textarea|text|search|tel|email|date)$/.test(e.target.type)) typed.add(e.target); // 勾選和選單不算
+  }, true);
+  document.addEventListener('visibilitychange', () => checkNew());
+
+  const typing = (search) => Array.from(typed).some((x) => x.isConnected && x.value && (search || x.type !== 'search'));
+  const unsaved = () => page.unsaved() || (typing() ? '打到一半的內容會不見。' : '');
+  // 正在登入 Google（焦點在 Google 的框裡）、開著視窗或對話、還沒看到的錯誤、還能按「復原」：都先不要動
+  const inUse = () => writing > 0 || !!unsaved() || typing(true) || page.hold()
+    || !!document.querySelector('.sheet-bg, .img-view, .cv-bg, .toast.error, .toast button') || (document.activeElement || {}).tagName === 'IFRAME';
+
+  /** 線上的版本和這一頁不一樣就回傳新的版本號；一樣、沒有網路、看不懂都回傳空字串 */
+  async function liveVersion() {
+    let timer;
+    try {
+      const stop = new AbortController();
+      timer = setTimeout(() => stop.abort(), 8000);
+      // reload＝不看瀏覽器的暫存，而且把暫存換成新的，等一下重新整理才會拿到新版
+      const r = await fetch(location.href.split('#')[0], { cache: 'reload', credentials: 'omit', signal: stop.signal });
+      const m = r.ok && (await r.text()).match(/assets\/common\.js\?v=([\w.-]+)/);
+      return m && m[1] !== VER ? m[1] : '';
+    } catch (e) { return ''; } finally { clearTimeout(timer); }
+  }
+
+  const tries = () => { try { return JSON.parse(ss.get(TRY_KEY)) || {}; } catch (e) { return {}; } };
+  /** 記下來才能自動重來。記不住（儲存空間被封鎖）就回傳 false，不然會一直重來 */
+  function markTry(v) {
+    const s = JSON.stringify(Object.assign(tries(), { [v]: Date.now() }));
+    ss.set(TRY_KEY, s);
+    try { return window.sessionStorage.getItem(TRY_KEY) === s; } catch (e) { return false; }
+  }
+
+  async function checkNew() {
+    const at = Date.now();
+    if (document.hidden || checking || (!newer && at - checkedAt < 30e3)) return;
+    checking = true;
+    try {
+      if (!newer) checkedAt = at;
+      // 等 1 秒：剛從 Google 登入、選檔案回來的，結果會晚一點點才到
+      const [v] = await Promise.all([newer || liveVersion(), wait(1000)]);
+      newer = v;
+      if (!newer || document.hidden || Date.now() - (tries()[newer] || 0) < AGAIN) return;
+      if (touched > at - 2000 || inUse() || !markTry(newer)) { showNewBar(); return; }
+      keepPlace();
+      location.reload();
+    } finally { checking = false; }
+  }
+
+  function keepPlace() { const k = page.keep(); if (k) ss.set(KEEP_KEY, JSON.stringify(k)); }
+  /** 更新前在哪裡（只拿得到一次） */
+  function kept() {
+    let k = null;
+    try { k = JSON.parse(ss.get(KEEP_KEY)); } catch (e) { /* 看不懂就從頭開始 */ }
+    ss.del(KEEP_KEY);
+    return k || {};
+  }
+
+  function showNewBar() {
+    if (document.querySelector('.new-ver')) return;
+    document.body.appendChild(h('div', { class: 'new-ver', role: 'status' }, h('span', null, '網頁有新版本，忙完再按'),
+      h('button', { type: 'button', onclick: async () => {
+        if (writing) { tell('還在儲存，請等幾秒再按「更新」。'); return; }
+        const lose = unsaved();
+        if (lose && !(await ask('現在更新，' + lose, '更新', false, false, '等一下'))) return;
+        keepPlace();
+        startOver();
+      } }, '更新')));
+  }
 
   let gisLoading = null;
   function loadGis() {
@@ -796,5 +884,5 @@
       h('span', null, lab.over ? lab.until + ' 到期。' + (helper ? '先不要寄，等團主重印再重新貼' : '到全家機台重印，再請出貨幫手重新貼') : lab.until + ' 前要到全家櫃檯交寄，過期要重印'));
   }
 
-  window.GB = { labelBar, askSent, CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, normPhone, normEmail, wish, phoneBad, phoneOk, ship, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, inApp, handleInAppBrowser, loginScene, renderSignIn, getToken, signOut, askAdmin, adminMail, mailTo, api, mockBanner, decodeJwt };
+  window.GB = { page, kept, labelBar, askSent, CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, normPhone, normEmail, wish, phoneBad, phoneOk, ship, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, inApp, handleInAppBrowser, loginScene, renderSignIn, getToken, signOut, askAdmin, adminMail, mailTo, api, mockBanner, decodeJwt };
 })();

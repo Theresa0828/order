@@ -95,6 +95,10 @@
     });
   }
 
+  // 有新版本時（common.js 的 checkNew）：用電話查的、填到一半的，不要自動更新
+  GB.page.unsaved = () => (byPhone ? '要再打一次手機和末五碼。' : pc.val || storeDraft.code || storeDraft.name || draftImg.size || Array.from(drafts.values()).some(Boolean) ? '打到一半的內容會不見。' : '');
+  GB.page.hold = () => mapOpened || storeEditing.size > 0 || tc.no || !!tc.again;
+
   // 團主預覽（consumer.html?as=訂單編號）：看這位消費者用 Gmail 登入／用電話查時看到的畫面
   let pv = null;
   let pvMode = '';

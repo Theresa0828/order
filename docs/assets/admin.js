@@ -22,6 +22,12 @@
     bopen: undefined, bstep: {}, blist: '', bmore: '', bshow: 100, // ③ 分批：展開哪一團（''＝都收起來）、上次看到它在第幾步、打開「看名單」「其他」的是哪一團
     bpick: {}, // 建批次：每一團選的分法（'max'＝條數最多的先，或某一堆）
   };
+  // 有新版本時（common.js 的 checkNew）：還沒存完、草稿還在就先問；開著對話、在備份頁、在讀檔案就先不動；更新後回到同一頁
+  GB.page.unsaved = () => (queue.length || msgWait.size ? '剛剛按的可能沒有存到。' : editDraft.size || addDraft || Array.from(replyDraft.values()).some((d) => d.text || d.image) ? '打到一半的內容會不見。' : '');
+  GB.page.hold = () => !!S.thread || S.view === 'backup' || (!!xlsxP && !window.XLSX);
+  GB.page.keep = () => ({ view: S.view, product: S.product });
+  const back = GB.kept();
+  if (back.view in S.q) { S.view = back.view; S.product = String(back.product || ''); }
   const EDIT_KEYS = ['payStatus', 'shipStatus', 'noteCustomer', 'noteInternal', 'email', 'changed', 'haomaiNo', 'storeCode', 'storeName', 'shipNo'];
 
   // ---------- 階段判斷 ----------

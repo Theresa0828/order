@@ -107,6 +107,13 @@ a { color: var(--drop2); }
 .banner { padding: 8px 14px; font-size: 14px; text-align: center; background: var(--ink); color: var(--cream); }
 .banner button { margin-left: 8px; background: var(--cream); color: var(--ink); border: none; border-radius: 8px; padding: 2px 10px; font-weight: 800; cursor: pointer; }
 
+/* 有新版本：放在最下面，不擋住打開的視窗和對話 */
+.new-ver { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 40; width: min(92vw, 460px); box-sizing: border-box; padding: 8px 8px 8px 16px; display: flex; align-items: center; gap: 12px; background: #fff; border: var(--bw) solid var(--ink); border-radius: 14px; box-shadow: var(--shadow); font-weight: 700; }
+.new-ver span { flex: 1; }
+.new-ver button { flex: none; min-height: 44px; padding: 0 18px; background: var(--ink); color: var(--cream); border: none; border-radius: 10px; font: inherit; font-weight: 900; cursor: pointer; }
+:where(body:has(.new-ver)) .toast-wrap { bottom: 84px; }
+@media (min-width: 760px) { .inbox-on ~ .new-ver { bottom: auto; top: 12px; } } /* 電腦上看訊息：不要蓋住輸入框 */
+
 .spinner {
   width: 24px; height: 24px; border-radius: 50%; border: 3px solid var(--o-soft); border-top-color: var(--o);
   animation: spin .8s linear infinite; display: inline-block; vertical-align: middle;
