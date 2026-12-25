@@ -54,7 +54,7 @@
     render();
     if (changed || push) window.scrollTo(0, 0);
   }
-  window.addEventListener('popstate', () => { if (first) return; readUrl(); S.q = ''; render(); window.scrollTo(0, 0); });
+  window.addEventListener('popstate', () => { if (first) return; if (!GB.getToken()) { showSignIn('登入過期了，請重新登入'); return; } readUrl(); S.q = ''; render(); window.scrollTo(0, 0); });
 
   // ============ 登入與載入 ============
   function showSignIn(msg) {
