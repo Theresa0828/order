@@ -340,6 +340,7 @@ details.more[open] > summary { margin-bottom: 12px; }
 .li-say { margin: 0 0 10px; font-weight: 800; }
 .li-say.ok { color: var(--green); }
 .li-os { margin: 14px 0 0; padding: 0; border: 0; }
+.li-g { margin: 12px 0 2px; font-size: 15px; overflow-wrap: anywhere; }
 .li-os legend { font-weight: 900; padding: 0; }
 .li-os label { display: flex; align-items: center; gap: 10px; min-height: 48px; border-bottom: 1px dashed var(--line); font-weight: 700; }
 .li-os input { width: 22px; height: 22px; flex: none; }

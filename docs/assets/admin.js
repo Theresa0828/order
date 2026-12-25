@@ -2837,7 +2837,7 @@
           h('label', null, '自己的備註', f.noteInternal),
           h('div', { class: 'two' }, h('label', null, '好賣+訂單編號', f.haomaiNo), h('label', null, '寄件編號', f.shipNo)),
           S.fields.indexOf('refund') >= 0 ? h('label', null, '包裹裡要放多少退款（最後包）', f.refund) : null,
-          h('div', { class: 'pc-login' }, h('span', { class: 'grow' }, '🔑 他登入用的帳號', h('br'), h('b', null, o.email || '（沒有，登入不了）')), h('button', { class: 'btn sm', type: 'button', onclick: () => { close(); openLogin(personOf(o)); } }, '改登入帳號'))),
+          h('div', { class: 'pc-login' }, h('span', { class: 'grow' }, '🔑 他登入用的帳號', h('br'), h('b', null, o.email || '（沒有，登入不了）')), h('button', { class: 'btn sm', type: 'button', onclick: () => { close(); openLogin(personOf(o), o); } }, '改登入帳號'))),
         h('div', { class: 'row', style: 'margin-top:12px' },
           h('a', { class: 'btn sm', href: (GB.CFG.DEMO_USERS ? 'consumer.html' : './') + '?as=' + encodeURIComponent(o.orderId) }, '👀 看他的畫面'),
           h('div', { class: 'grow' }),
@@ -2861,20 +2861,31 @@
   const isGmail = (e) => /@(gmail|googlemail)\.com$/i.test(String(e || '').trim());
   const emailOk = (v) => v.length <= 120 && /^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(v); // 和 Code.gs 的 sanitizeField_ 一樣
   const personOf = (o) => S.rows.filter((x) => personKey(x) === personKey(o));
-  /** 這個人的所有訂單一起改；改好給一段話貼給他。os＝同一個人的訂單 */
-  function openLogin(os) {
-    os = os.slice().sort((a, b) => closed(a) - closed(b));
-    const on = new Set(os.filter((o) => !closed(o)).map((o) => o.orderId));
-    if (!on.size) os.forEach((o) => on.add(o.orderId));
+  /**
+   * 這個人的訂單一起改；改好給一段話貼給他。os＝同一個人的訂單（Email 或手機一樣）；from＝從哪一筆打開的。
+   * 手機是填表單的人自己打的：別人拿客人的手機下一單，也會排在同一張卡片。所以只先勾同一個帳號的，其他帳號的要團主自己確認過再勾
+   */
+  function openLogin(os, from) {
+    const acc = (o) => GB.normEmail(o.email);
+    const groups = new Map();
+    (from ? [from] : []).concat(os.slice().sort((a, b) => closed(a) - closed(b))).forEach((o) => { if (!groups.has(acc(o))) groups.set(acc(o), []); if (!groups.get(acc(o)).includes(o)) groups.get(acc(o)).push(o); });
+    os = [].concat(...groups.values());
+    const many = groups.size > 1;
+    const mine1 = !many ? os : from ? groups.get(acc(from)) : [];
+    const on = new Set(mine1.filter((o) => !closed(o)).map((o) => o.orderId));
+    if (!on.size) mine1.forEach((o) => on.add(o.orderId));
     const now = Array.from(new Set(os.map((o) => o.email).filter(Boolean)));
     const who = os[0].name || os[0].orderId;
     const input = h('input', { type: 'email', inputmode: 'email', autocomplete: 'off', maxlength: 120, placeholder: '例：abc123@gmail.com', oninput: () => { bad.textContent = ''; draw(); } });
     const say = h('p', { class: 'li-say', role: 'status' });
     const bad = h('p', { class: 'lg-err', role: 'alert' });
     const btn = h('button', { class: 'btn go big full', type: 'button', onclick: () => send() });
-    const pick = h('fieldset', { class: 'li-os' }, h('legend', null, '要改哪幾筆'), os.map((o) => h('label', null,
+    const row = (o) => h('label', null,
       h('input', { type: 'checkbox', checked: on.has(o.orderId), onchange: (e) => { if (e.target.checked) on.add(o.orderId); else on.delete(o.orderId); draw(); } }),
-      h('span', null, pname(o.product) + '　', h('small', null, o.orderId + '・' + (o.name || '沒有姓名') + '・' + stageText(o)[0])))));
+      h('span', null, pname(o.product) + '　', h('small', null, o.orderId + '・' + (o.name || '沒有姓名') + '・' + stageText(o)[0])));
+    const pick = h('fieldset', { class: 'li-os' }, h('legend', null, '要改哪幾筆'),
+      many ? h('div', { class: 'warn-box' }, '這裡有 ' + groups.size + ' 個帳號下的訂單，只有手機一樣，可能不是同一個人。每一組都要用那一組的脆或 LINE 私訊你，才能勾。') : null,
+      Array.from(groups.values()).map((g) => [many ? h('p', { class: 'li-g' }, h('b', null, g[0].email || '（沒有 Email）'), h('br'), '脆／LINE：' + (Array.from(new Set(g.map((o) => o.social).filter(Boolean))).join('、') || '沒填')) : null, g.map(row)]));
     const moved = new Map(); // 真的改到的訂單 → 原本的帳號。分兩次才存好，也要能全部改回去
     let busy = false;
     const lock = (v) => { busy = v; input.disabled = v; pick.disabled = v; }; // 存的時候不能改，不然會送出兩個不同的帳號
@@ -2884,7 +2895,7 @@
       say.textContent = !emailOk(v) ? '' : isGmail(v) ? '✓ 是 Gmail，可以直接登入' : '⚠ 不是 Gmail。他要先用這個信箱申請 Google 帳號（免費、不用換信箱）才登入得了，下一步會給你教學貼給他';
       say.className = 'li-say' + (isGmail(v) ? ' ok' : '');
       bad.classList.toggle('hidden', !bad.textContent);
-      btn.textContent = '確認是本人，改這 ' + on.size + ' 筆';
+      btn.textContent = on.size ? '確認是本人，改這 ' + on.size + ' 筆' : '先勾要改哪幾筆';
       btn.disabled = !on.size;
     };
     const send = async () => {
