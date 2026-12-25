@@ -74,10 +74,6 @@ class MockRange {
     return this;
   }
   setValue(v) { return this.setValues([[v]]); }
-  copyTo(to) { // 整格複製，不會重新轉型（和真的一樣）
-    const src = Array.from({ length: this.nr }, (_, i) => Array.from({ length: this.nc }, (_, j) => (this.sheet.data[this.r - 1 + i] || [])[this.c - 1 + j]));
-    src.forEach((row, i) => { const ri = to.r - 1 + i; if (ri >= to.sheet.getMaxRows()) throw new Error('超出試算表列數範圍'); while (to.sheet.data.length <= ri) to.sheet.data.push([]); row.forEach((v, j) => { to.sheet.data[ri][to.c - 1 + j] = v; }); });
-  }
   setNumberFormat() { return this; }
   clearContent() { return this.setValues(this._grid(() => '')); }
   setFontWeight() { return this; }

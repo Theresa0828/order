@@ -21,7 +21,7 @@ class Item {
   setValidation(v) { this.valid = v; return this; }
 }
 class Form {
-  constructor(files, name, pub) { Object.assign(this, { files, name, pub, items: [], edits: true, email: false }); }
+  constructor(files, name, pub) { Object.assign(this, { files, name, pub, items: [], got: [], edits: true, email: false }); }
   add(t) { const i = new Item(t); this.items.push(i); return i; }
   addTextItem() { return this.add('text'); } addParagraphTextItem() { return this.add('long'); } addMultipleChoiceItem() { return this.add('choice'); }
   addPageBreakItem() { return this.add('page'); } addImageItem() { return this.add('image'); } setCustomClosedFormMessage(t) { this.closed = t; return this; }
@@ -30,7 +30,9 @@ class Form {
   setAllowResponseEdits(b) { this.edits = b; return this; } canEditResponse() { return this.edits; }
   setIsQuiz() { return this; } setLimitOneResponsePerUser(b) { this.one = b; return this; } setShowLinkToRespondAgain(b) { this.again = b; return this; } setPublishingSummary(b) { this.summary = b; return this; }
   setPublished(b) { this.pub = b; return this; }
-  getId() { return this.id; } deleteItem(x) { const i = this.items.indexOf(x); assert.ok(i >= 0); this.items.splice(i, 1); this.gone = (this.gone || 0) + (ASK.includes(x.type) ? 1 : 0); }
+  getId() { return this.id; } deleteItem(x) { const i = this.items.indexOf(x); assert.ok(i >= 0); this.items.splice(i, 1); }
+  getResponses() { return this.got.slice(); }
+  deleteResponse(id) { const n = this.got.length; this.got = this.got.filter((r) => r.getId() !== id); assert.strictEqual(this.got.length, n - 1); return this; }
   getItems() { return this.items; } asks() { return this.items.filter((i) => ASK.includes(i.type)); } getEditUrl() { return 'https://example.test/edit'; } getPublishedUrl() { return 'https://example.test/view'; }
   setDestination(t, id) { // 真的 Google 會多開一個「表單回應 1」，標題＝時間戳記、電子郵件地址、每一題
     this.sheet = this.files[id].getSheets()[0];
@@ -42,12 +44,17 @@ class Form {
     const row = this.asks().map((i) => {
       const v = a[i.title] || '';
       if (i.type === 'choice') assert.ok(i.options.includes(v), i.title + ' 沒有這個選項：' + v);
+      if (a.raw) return v; // 不檢查格式：只比對系統怎麼整理
       if (i.required) assert.ok(v, i.title + ' 必填');
       if (i.valid) assert.ok(i.valid.test(v), i.title);
       return v;
     });
-    // 刪掉的題目，回應試算表那一欄還在，只是之後都空白
-    this.sheet.appendRow([a.at || new Date(Date.now() - 864e5 + n * 6e4), a.email || 'form' + n + '@gmail.com'].concat(Array(this.gone || 0).fill(''), row));
+    const at = a.at || new Date(Date.now() - 864e5 + n * 6e4), email = a.email || 'form' + n + '@gmail.com';
+    if (this.one && this.got.some((r) => r.getRespondentEmail() === email)) throw new Error('你已經填過了');
+    const asks = this.asks(), id = 'R' + (++this.n || (this.n = 1));
+    this.got.push({ getId: () => id, getTimestamp: () => at, getRespondentEmail: () => email, getItemResponses: () => asks.map((i, k) => ({ getItem: () => i, getResponse: () => row[k] })) });
+    const head = this.sheet.getDataRange().getValues()[0]; // 刪掉的題目，回應試算表那一欄還在，只是之後都空白
+    this.sheet.appendRow([at, email].concat(head.slice(2).map((t) => { const k = asks.findIndex((i) => i.title === t); return k < 0 ? '' : row[k]; })));
   }
 }
 function run(E, more) {
@@ -164,14 +171,15 @@ test('VIP：第一頁只有驗證碼，不對就不能往下；不分大小寫',
   assert.ok(![form.title, form.description, form.done, form.closed].concat(form.items.map((i) => i.title + i.help)).some((t) => /島2027/i.test(t)));
 });
 
-test('每人限購 1 組：不問數量；正式表單每個帳號只能填一次，測試表單可以多填；說明寫清楚額滿規則', () => {
+test('每人限購 1 組：不問數量；每個帳號只能填一次；說明寫清楚額滿規則', () => {
   const real = run(newEnv(), Object.assign({}, VIP, { 測試: false }));
   assert.deepStrictEqual([real.form.one, real.form.again, real.form.pub], [true, false, false]);
   assert.ok(!real.form.items.some((i) => i.title === '數量'));
   assert.match(real.form.description, /一組 \$195，取貨時付 \$239/);
   assert.match(real.form.description, /每人限購 1 組。共 180 組/);
   assert.match(real.form.description, /前 180 份成立.*同一支手機只算最早/);
-  assert.match(real.form.description, /名單上有你，才算買到/);
+  assert.match(real.form.description, /會在 LINE 社群公告名單.*名單上有你，才算買到/);
+  assert.ok(!/填「無」/.test(real.form.items.find((i) => i.title === 'LINE 社群暱稱').help), 'VIP 都在社群裡');
   assert.ok(!/https?:/.test(real.form.done), '填完先等名單，不要給查詢網址');
   assert.match(real.form.done, /前 180 名[\s\S]*信箱[\s\S]*貨到付款[\s\S]*黑名單/);
   assert.match(real.form.closed, /名單上有你才算買到/);
@@ -179,8 +187,8 @@ test('每人限購 1 組：不問數量；正式表單每個帳號只能填一�
   assert.match(real.out, /工作表名稱：匯入名單/);
   assert.match(real.out, /回覆上限.*填 180/);
   const t = run(newEnv(), VIP);
-  assert.deepStrictEqual([t.form.one, t.form.pub], [false, true]);
-  assert.match(t.out, /填 2（/);
+  assert.deepStrictEqual([t.form.one, t.form.pub], [true, true]);
+  assert.match(t.out, /填 2\n/);
 });
 
 test('限購 1 組的訂單：同步後是 1 組 $195、取貨付 $239，不會卡在要處理', () => {
@@ -204,123 +212,164 @@ const LAST = { 測試: false, 總數: 5 };
 const man = (n, more) => Object.assign({ 'VIP 驗證碼': 'drop島2027', 姓名: '測試' + n, 電話: '09000006' + String(n).padStart(2, '0'), '脆 ID': 'demo_' + n, 'LINE 社群暱稱': '無', 款式: '三個一組 $195' }, more);
 const tabOf = (E, form, name) => { const ss = Object.values(E.files).find((f) => f.getSheets().includes(form.sheet)); const s = ss.getSheetByName(name); return s ? s.getDataRange().getValues() : null; };
 const fSync = (E) => { const r = E.call(E.owner, 'sync').report.find((x) => x.product === 'F'); assert.ok(r.ok && r.verified, r.message); return E.gas.readOrders_().rows; };
+const posted = (E, form) => tabOf(E, form, '公告名單').map((r) => String(r[0]));
+const tails = (E, form) => posted(E, form).filter((x) => /^\d+｜/.test(x)).map((x) => x.split('｜').pop());
+/** 建好、接上系統、第 1～n 個人填好 */
+const start = (n, g) => { const E = newEnv(); const r = run(E, Object.assign({}, VIP, LAST, g)); connect(E, printed(r.out)); for (let i = 1; i <= n; i++) r.form.fill(i, man(i)); return Object.assign(r, { E, 名單: () => r.ctx['公告名單'](), 開放: () => r.ctx['開放給大家'](), g: r.ctx['這一團'] }); };
 
 test('公告名單：照送出時間排前幾名；手機重複、多收的不進系統；公告只有時間、姓、末 3 碼', () => {
-  const E = newEnv();
-  const { form, out, ctx } = run(E, Object.assign({}, VIP, LAST));
-  connect(E, printed(out));
+  const { E, form, 名單 } = start(0);
   form.fill(1, man(1, { 姓名: '歐陽小明' }));
   form.fill(2, man(2, { 姓名: '=1+1' })); // 亂填公式也不能壞掉
   form.fill(3, man(1, { 姓名: '歐陽小明', email: 'second@gmail.com' })); // 同一個人換帳號再填
   [4, 5, 6, 7, 8].forEach((n) => form.fill(n, man(n)));
-  const log = ctx['公告名單']();
+  const log = 名單();
   assert.match(log, /共 5 名（這次新增 5 名）/);
-  assert.match(log, /同一支手機[^\n]*\n\d+\/\d+ [\d:]+｜歐陽○○｜601/);
+  assert.match(log, /這幾份不算[^\n]*\n\d+\/\d+ [\d:]+｜歐陽○○｜601\n/);
   assert.match(log, /多收了 2 份/);
-  const list = tabOf(E, form, '匯入名單');
-  assert.deepStrictEqual(list.slice(1).map((r) => String(r[4]).slice(-3)), ['601', '602', '604', '605', '606']);
-  const post = tabOf(E, form, '公告名單').map((r) => r[0]).join('\n');
+  assert.match(log, /貼到 LINE 社群/);
+  assert.deepStrictEqual(tails(E, form), ['601', '602', '604', '605', '606']);
+  const post = posted(E, form).join('\n');
   assert.match(post, /^【測試勳章】前 5 名名單\n/);
   assert.match(post, /\n1｜\d+\/\d+ \d\d:\d\d:\d\d｜歐陽○○｜601\n2｜/);
-  assert.match(post, /取貨時付 \$239[\s\S]*黑名單/);
+  assert.match(post, /取貨時付 \$239[\s\S]*黑名單[\s\S]*可以再填一次/);
   assert.ok(!/小明|測試\d|@|09\d{8}|demo_/.test(post), '不可以有全名、Email、完整手機、社群帳號');
+  assert.ok(!JSON.stringify(tabOf(E, form, '匯入名單')).includes('島2027'), '驗證碼不用放進系統讀的那一頁');
   const F = E.gas.F;
   const rows = fSync(E);
   assert.deepStrictEqual(rows.map((r) => r[F.orderId]), ['F-0001', 'F-0002', 'F-0003', 'F-0004', 'F-0005']);
   assert.deepStrictEqual(rows.map((r) => r[F.phone]), ['0900000601', '0900000602', '0900000604', '0900000605', '0900000606']); // 開頭的 0 還在
-  assert.ok(rows.every((r) => r[F.expected] === 200 && r[F.payStatus] === '下單成功'));
+  assert.strictEqual(rows[1][F.name], '=1+1');
+  assert.ok(rows.every((r) => r[F.expected] === 200 && r[F.payStatus] === '下單成功' && r[F.formTime]));
 });
 
-test('再執行一次公告名單：不會重複，順序不變', () => {
-  const E = newEnv();
-  const { form, out, ctx } = run(E, Object.assign({}, VIP, LAST));
-  connect(E, printed(out));
-  [1, 2, 3].forEach((n) => form.fill(n, man(n)));
-  assert.match(ctx['公告名單'](), /還差 2 名.*改成 5/);
+test('再執行一次公告名單：不會重複，順序不變；回應試算表被排序也不影響', () => {
+  const { E, form, 名單 } = start(3);
+  assert.match(名單(), /還差 2 名.*改成 5/);
   const a = JSON.stringify(tabOf(E, form, '匯入名單'));
   fSync(E);
-  assert.match(ctx['公告名單'](), /共 3 名（這次新增 0 名）/);
+  form.sheet.data = [form.sheet.data[0]].concat(form.sheet.data.slice(1).reverse());
+  assert.match(名單(), /共 3 名（這次新增 0 名）/);
   assert.strictEqual(JSON.stringify(tabOf(E, form, '匯入名單')), a);
   [4, 5].forEach((n) => form.fill(n, man(n)));
-  ctx['公告名單']();
+  名單();
   assert.strictEqual(fSync(E).length, 5);
 });
 
-test('拿掉驗證碼再開放：多收的人不用重填、排最前面；買過的順序不變；沒改總數會停下來', () => {
-  const E = newEnv();
-  const { form, out, ctx } = run(E, Object.assign({}, VIP, LAST));
-  connect(E, printed(out));
-  [1, 2, 3, 4, 5, 6].forEach((n) => form.fill(n, man(n)));
-  assert.throws(() => ctx['開放給大家'](), /先執行「公告名單」/);
-  ctx['公告名單']();
+test('第二波：沒買到的 VIP 要重填才算、沒有優先；買過的不能再填，換帳號也不算', () => {
+  const { E, form, 名單, 開放, g } = start(7); // 1～5 買到，6、7 沒買到
+  assert.throws(開放, /第二波數量/);
+  g.第二波數量 = 2;
+  assert.throws(開放, /先執行「公告名單」/);
+  名單();
   const before = fSync(E).map((r) => r.slice(0, 8).join());
-  assert.throws(() => ctx['開放給大家'](), /名都滿了.*先把「總數」/);
-  assert.ok(form.items.some((i) => i.title === 'VIP 驗證碼'));
-  ctx['這一團'].總數 = 8;
-  const log = ctx['開放給大家']();
-  assert.match(log, /回覆上限改成 8 /);
-  assert.match(log, /多收的 1 份不用重填/);
+  assert.throws(() => form.fill(6, man(6)), /已經填過/); // 開放之前還不能重填
+  const log = 開放();
+  assert.match(log, /買到的 5 位：不能再填/);
+  assert.match(log, /沒買到的 2 份：舊的不算/);
+  assert.match(log, /回覆上限改成 7 /); // 第一波 5 份還在＋第二波 2 份
   assert.ok(!form.items.some((i) => /驗證碼|下單資料/.test(i.title)));
-  assert.match(form.description, /共 8 組/);
-  assert.strictEqual(form.one, true); // 買過的帳號還是不能再填
-  [7, 8].forEach((n) => form.fill(n, man(n)));
-  assert.match(ctx['公告名單'](), /共 8 名（這次新增 3 名）/);
+  assert.match(form.description, /每人限購 1 組。這次開放 2 組/);
+  assert.match(form.description, /第一波買到的人不能再買。第一波沒買到的人可以再填一次/);
+  assert.ok([form.description, form.done, form.closed].every((t) => /脆和 LINE 社群/.test(t)), '沒加社群的人要看得到名單');
+  assert.match(form.items.find((i) => i.title === 'LINE 社群暱稱').help, /沒有加入就填「無」/);
+
+  const later = (m) => new Date(Date.now() + m * 6e4);
+  assert.throws(() => form.fill(1, man(1)), /已經填過/); // 買過的帳號，Google 就擋下來
+  form.fill(31, man(31, { at: later(1) })); // 新的人先填
+  form.fill(32, man(1, { at: later(2), email: 'again@gmail.com' })); // 買過的人換帳號、同一支手機
+  form.fill(6, man(6, { at: later(3) })); // 沒買到的 VIP 重填
+  form.fill(33, man(33, { at: later(4) }));
+  const l2 = 名單();
+  assert.match(l2, /第二波的名單排好了，共 2 名（這次新增 2 名）/);
+  assert.match(l2, /這幾份不算[^\n]*\n[^\n]*｜601\n/);
+  assert.match(l2, /多收了 1 份/);
+  assert.match(l2, /共 7 筆/);
+  assert.match(l2, /貼到脆和 LINE 社群/);
+  assert.match(posted(E, form)[0], /第二波前 2 名名單/);
+  assert.deepStrictEqual(tails(E, form), ['631', '606']); // 只列第二波，照時間；沒重填的 7 號不在
   const F = E.gas.F;
   const rows = fSync(E);
   assert.deepStrictEqual(rows.slice(0, 5).map((r) => r.slice(0, 8).join()), before);
-  assert.deepStrictEqual(rows.slice(5).map((r) => [r[F.orderId], r[F.phone], r[F.expected]]), [['F-0006', '0900000606', 200], ['F-0007', '0900000607', 200], ['F-0008', '0900000608', 200]]);
+  assert.deepStrictEqual(rows.slice(5).map((r) => [r[F.orderId], r[F.phone], r[F.expected]]), [['F-0006', '0900000631', 200], ['F-0007', '0900000606', 200]]);
+  assert.throws(開放, /已經開放過了/); // 不小心再按，第二波的人不會被當成第一波
+  assert.strictEqual(form.getResponses().length, 9);
+});
+
+test('第二波：做到一半斷線，再執行一次會接著做；沒買到的人兩個帳號都填過，兩個都能再填', () => {
+  const { form, 名單, 開放, g } = start(6);
+  form.fill(8, man(6, { email: 'six-b@gmail.com' })); // 6 號沒買到，換帳號又填一份
+  名單();
+  g.第二波數量 = 3;
+  const del = form.deleteResponse;
+  form.deleteResponse = () => { throw new Error('斷線'); };
+  assert.throws(開放, /斷線/);
+  form.deleteResponse = del;
+  assert.match(開放(), /沒買到的 2 份/);
+  assert.strictEqual(form.getResponses().length, 5);
+  form.fill(6, man(6, { at: new Date(Date.now() + 6e4) }));
+  assert.match(名單(), /共 1 名（這次新增 1 名）[\s\S]*還差 2 名.*改成 8/);
 });
 
 test('正式表單有人填以後，不小心又按到「建立表單」：不會多建一張，原本的還找得到', () => {
-  const E = newEnv();
-  const { form, ctx } = run(E, Object.assign({}, VIP, LAST));
-  ctx['建立表單'](); // 還沒人填，可以重建
-  const again = run(E, Object.assign({}, VIP, LAST));
-  again.form.fill(1, man(1));
-  assert.throws(() => again.ctx['建立表單'](), /有人填了.*是不是「公告名單」/);
-  assert.match(again.ctx['公告名單'](), /共 1 名/);
-  assert.ok(form);
+  const { form, ctx, 名單 } = start(0);
+  form.fill(1, man(1));
+  assert.throws(() => ctx['建立表單'](), /有人填了.*是不是「公告名單」/);
+  assert.match(名單(), /共 1 名/);
 });
 
 test('有人取消要遞補：總數加 1，下一位排進來，前面不變', () => {
-  const E = newEnv();
-  const { form, out, ctx } = run(E, Object.assign({}, VIP, LAST));
-  connect(E, printed(out));
-  [1, 2, 3, 4, 5, 6, 7].forEach((n) => form.fill(n, man(n)));
-  ctx['公告名單'](); fSync(E);
-  ctx['這一團'].總數 = 6;
-  assert.match(ctx['公告名單'](), /共 6 名（這次新增 1 名）/);
-  const post = tabOf(E, form, '公告名單').map((r) => r[0]);
-  assert.deepStrictEqual(post.filter((x) => /^\d+｜/.test(x)).map((x) => x.split('｜').pop()), ['601', '602', '603', '604', '605', '606']);
+  const { E, form, 名單, g } = start(7);
+  名單(); fSync(E);
+  g.總數 = 6;
+  assert.match(名單(), /共 6 名（這次新增 1 名）/);
+  assert.deepStrictEqual(tails(E, form), ['601', '602', '603', '604', '605', '606']);
   assert.strictEqual(fSync(E).length, 6);
 });
 
-test('測試表單：先排 2 名，再開放多 2 名，整個流程試得到', () => {
-  const E = newEnv();
-  const { form, ctx } = run(E, VIP);
-  [1, 2, 3].forEach((n) => form.fill(n, man(n)));
-  assert.match(ctx['公告名單'](), /共 2 名[\s\S]*多收了 1 份/);
-  assert.match(ctx['開放給大家'](), /回覆上限改成 4 /);
-  form.fill(4, man(4));
-  assert.match(ctx['公告名單'](), /共 4 名（這次新增 2 名）/);
+test('測試表單：兩個帳號就試得到整個流程', () => {
+  const { form, out, 名單, 開放, g } = start(2, { 測試: true });
+  assert.strictEqual(form.one, true);
+  assert.match(out, /測試怎麼試（要 2 個 Google 帳號/);
+  assert.match(名單(), /共 1 名[\s\S]*多收了 1 份/);
+  g.第二波數量 = 1;
+  assert.match(開放(), /回覆上限改成 2 /);
+  assert.throws(() => form.fill(1, man(1)), /已經填過/);
+  form.fill(2, man(2, { at: new Date(Date.now() + 6e4) }));
+  assert.match(名單(), /第二波的名單排好了，共 1 名/);
 });
 
-test('公告名單：沒人填、換了專案、時間被改過，都會停下來說原因', () => {
-  const E = newEnv();
-  const { form, ctx } = run(E, Object.assign({}, VIP, LAST));
-  assert.throws(() => ctx['公告名單'](), /還沒有人填/);
-  form.fill(1, man(1, { at: '昨天' }));
-  assert.throws(() => ctx['公告名單'](), /第 2 列的時間看不懂/);
+test('公告名單：沒人填、換了專案、名單被改過，都會停下來說原因', () => {
+  const { E, form, ctx, 名單 } = start(0);
+  assert.throws(名單, /還沒有人填/);
+  [1, 2].forEach((n) => form.fill(n, man(n)));
+  名單();
+  const ss = Object.values(E.files).find((f) => f.getSheets().includes(form.sheet));
+  ss.getSheetByName('匯入名單').data[1][0] = '昨天';
+  assert.throws(名單, /第 2 列的時間看不懂/);
   ctx['這一團'].團名 = '別團';
-  assert.throws(() => ctx['公告名單'](), /找不到正式表單「別團」/);
+  assert.throws(名單, /找不到正式表單「別團」/);
   const b = run(newEnv());
   assert.throws(() => b.ctx['公告名單'](), /沒有填「總數」/);
+});
+
+test('大量：205 份、同一秒送出、跨年：180 名＋不算 4＋多收 21，一個都沒漏', () => {
+  const { E, form, 名單 } = start(0, { 總數: 180 });
+  const t0 = Date.UTC(2026, 11, 31, 15, 59, 0);
+  for (let n = 0; n < 205; n++) form.fill(n, man(n, { 電話: '09' + String(10000000 + (n % 50 === 49 ? 0 : n)), at: new Date(t0 + Math.floor(n / 3) * 1000 + (n % 3) * 100) }));
+  const log = 名單();
+  assert.match(log, /共 180 名/);
+  assert.match(log, /多收了 21 份/);
+  assert.strictEqual((log.match(/｜000/g) || []).length, 4);
+  assert.strictEqual(tails(E, form).length, 180);
+  assert.ok(posted(E, form).join('\n').length < 10000, 'LINE 一則最多 10000 字');
+  assert.strictEqual(fSync(E).length, 180);
 });
 
 test('只留姓：複姓、英文、空白', () => {
   const { ctx } = run(newEnv());
   assert.deepStrictEqual(['林小明', '歐陽小明', '歐陽', ' 張 簡大同', 'amy chen', '', '𠮷田'].map((x) => ctx.surname_(x)), ['林○○', '歐陽○○', '歐○○', '張簡○○', 'A○○', '（沒寫）', '𠮷○○']);
-  assert.strictEqual(ctx.when_(Date.UTC(2026, 11, 31, 16, 0, 5)), '1/1 00:00:05'); // 台灣時間，跨年
+  assert.strictEqual(ctx.when_(Date.UTC(2026, 11, 31, 16, 0, 5) / 1000), '1/1 00:00:05'); // 台灣時間，跨年
 });
 
 test('照片放在最上面，不會變成回應的一欄', () => {
@@ -370,7 +419,7 @@ async function testAsync(name, fn) { try { await fn(); results.push(['✔', name
       const E = newEnv();
       const { form, out, ctx } = run(E, g);
       connect(E, printed(out));
-      form.sheet.appendRow([new Date(), a.email].concat(form.asks().map((i) => a[i.title] || '')));
+      form.fill(1, Object.assign({}, a, { at: new Date(), raw: true }));
       if (g.總數) ctx['公告名單']();
       const rep = E.call(E.owner, 'sync').report.find((r) => r.product === 'F');
       assert.ok(rep.ok, rep.message);

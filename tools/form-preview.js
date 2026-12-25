@@ -71,12 +71,12 @@ const check = (q) => { // 和 Google 表單一樣：必填沒填、格式不對�
 };
 const show = () => { closed.hidden = list.hidden = true; S.forEach((s, i) => { s.hidden = i !== at; }); who.closest('.c').hidden = at >= S.length - 1; scrollTo(0, 0); };
 ${POST}
-const G = ${JSON.stringify({ 團名: g.團名, 款式: g.款式, 包材: g.包材, 運費: g.運費, 查詢網址: g.查詢網址 })};
+const G = ${JSON.stringify({ 團名: g.團名, 款式: g.款式, 包材: g.包材, 運費: g.運費, 查詢網址: g.查詢網址, VIP驗證碼: g.VIP驗證碼 })};
 let me = null;
 const post = () => { // 和正式的公告用同一段程式排
-  const at = Date.now();
-  const fake = [['陳小美', '0900000118'], ['歐陽小明', '0900000302'], ['林大同', '0900000556'], ['Amy', '0900000940']].map((x, i) => ({ time: at - 9e4 + i * 7e3, name: x[0], tel: x[1] }));
-  document.getElementById('ptext').textContent = postText_(G, fake.concat(me || { time: at, name: DEMO.姓名, tel: DEMO.電話 }));
+  const at = Math.floor(Date.now() / 1000);
+  const fake = [['陳小美', '0900000118'], ['歐陽小明', '0900000302'], ['林大同', '0900000556'], ['Amy', '0900000940']].map((x, i) => ({ sec: at - 90 + i * 7, name: x[0], tel: x[1] }));
+  document.getElementById('ptext').textContent = postText_(G, fake.concat(me || { sec: at, name: DEMO.姓名, tel: DEMO.電話 }));
   S.forEach((s) => { s.hidden = true; }); list.hidden = false; scrollTo(0, 0);
 };
 const full = () => { list.hidden = true; S.forEach((s) => { s.hidden = true; }); closed.hidden = false; scrollTo(0, 0); };
@@ -86,7 +86,7 @@ const send = async (btn) => { // 送進試用後台：看不出是哪一題就�
   btn.disabled = true;
   const res = await MockAPI.handle({ action: 'mockForm', answers: a });
   btn.disabled = false;
-  if (res.ok) { me = { time: Date.now(), name: a.姓名, tel: GB.normPhone(a.電話) }; GB.ls.set('gb_mock_form', who.value.trim().toLowerCase()); GB.ls.set('gb_mock_tel', GB.normPhone(a.電話)); at++; show(); } else if (res.error === 'FULL') full(); else alert(res.message);
+  if (res.ok) { me = { sec: Math.floor(Date.now() / 1000), name: a.姓名, tel: GB.normPhone(a.電話) }; GB.ls.set('gb_mock_form', who.value.trim().toLowerCase()); GB.ls.set('gb_mock_tel', GB.normPhone(a.電話)); at++; show(); } else if (res.error === 'FULL') full(); else alert(res.message);
 };
 document.getElementById('full').addEventListener('click', full);
 if (document.getElementById('post')) document.getElementById('post').addEventListener('click', post);

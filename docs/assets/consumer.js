@@ -983,7 +983,7 @@
         h('p', { class: 'ec-who' }, '你現在用 ', h('b', null, who), ' 登入'),
         res.preview ? null : h('button', { class: 'btn go big full cue' + GB.once('empty-cue'), type: 'button', onclick: () => { GB.signOut(); showSignIn(); } }, '換一個帳號試試'),
         h('ul', { class: 'ec-ul' },
-          h('li', null, h('b', null, '剛填完表單'), '：有限量的團，要等社群公告名單，名單上有你才看得到。其他團等 10 分鐘，再按上面的 ⟳'),
+          h('li', null, h('b', null, '剛填完表單'), '：有限量的團，要等團主公告名單，名單上有你才看得到。其他團等 10 分鐘，再按上面的 ⟳'),
           h('li', null, h('b', null, '之前匯款的訂單'), '：換帳號那一頁的下面，可以用電話查'),
           h('li', null, h('b', null, '都找不到'), '：用下單時的脆或 LINE 私訊團主，請他把訂單改到這個帳號')),
         res.preview ? null : h('button', { class: 'btn full', type: 'button', onclick: () => copy(ask, '複製好了，用下單時的脆或 LINE 私訊給團主，不要貼在群組') }, '📋 複製要問團主的話'),
