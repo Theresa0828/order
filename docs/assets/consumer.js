@@ -38,7 +38,7 @@
       h('form', { class: 'phone-form', onsubmit: go },
         phone, last5,
         h('button', { class: 'btn big full', type: 'submit' }, '用電話＋末五碼查'),
-        GB.MOCK ? h('button', { class: 'btn sm', type: 'button', onclick: () => { phone.value = '0912345678'; last5.value = '11223'; } }, '試試：0912345678＋11223') : null),
+        GB.MOCK ? h('button', { class: 'btn sm', type: 'button', onclick: () => { phone.value = '0912345678'; last5.value = '11223'; } }, '試用：填入 0912345678＋11223') : null),
       h('p', { class: 'fine' }, '取貨付款的訂單沒有末五碼，請用 Gmail 登入。沒有 Gmail 請私訊團主'),
       h('p', { class: 'fine', style: 'margin-top:16px' }, '🔒 只看得到自己的訂單・', h('a', { href: 'privacy.html' }, '隱私權政策'))));
     GB.renderSignIn(btnBox, load, {

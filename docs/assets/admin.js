@@ -13,7 +13,7 @@
     fields: [], rows: [], byId: new Map(), products: [], pay: [], ship: [], user: '', staff: [],
     lastSync: null, lastReport: null,
     product: '', view: 'pay', q: { pay: '', store: '', batch: '', ship: '', all: '', wish: '', meet: '', todo: '', closed: '', filter: '', msg: '', log: '' }, limit: PAGE,
-    filter: 'note',
+    filter: 'note', more: false, // more＝「更多」打開了沒
     from: '', to: '', // 下單日期範圍（YYYY-MM-DD，空白＝不限），① 對帳和 🔎 篩選共用
     logKind: 'manual', logWho: '', // 📜 更動紀錄：只看改單補單、只看誰
     msgTab: '', thread: '', // 💬 訊息：目前的分頁、打開的對話（訂單編號）
@@ -439,7 +439,7 @@
     if (S.view !== 'backup') root.appendChild(h('div', { class: 'prod-tabs', role: 'tablist' },
       [{ code: '', name: '全部' }].concat(S.products).map((p) => h('button', {
         class: S.product === p.code ? 'on' : '', role: 'tab', 'aria-selected': S.product === p.code ? 'true' : 'false',
-        onclick: () => { S.product = p.code; S.limit = PAGE; render(); },
+        onclick: () => { S.product = p.code; S.limit = PAGE; if (S.view === 'pay' && codGroup(p.code)) S.view = 'store'; render(); }, // 取貨付款的團不用對帳，不要停在空的那一步
       }, p.name))));
 
     const inbox = S.view === 'msg';
@@ -497,41 +497,7 @@
       renderBody();
       return;
     }
-    const blocked = syncProblems();
-    const todoN = count(STAGE.todo) + blocked.length;
-    if (todoN) {
-      root.appendChild(h('button', { class: 'alert', onclick: () => go('todo') },
-        h('span', null, '⚠ ' + todoN + ' 筆要處理'), '›'));
-    }
-
-    const due = dueItems().filter((x) => !(x.batch && S.view === 'batch'));
-    if (due.length) {
-      root.appendChild(h('section', { class: 'card due', 'aria-label': '出貨提醒' }, h('b', { class: 'due-t' }, '📅 出貨提醒'),
-        due.map((x) => h('button', { class: 'due-i' + (x.late ? ' late' : ''), type: 'button', onclick: x.go },
-          h('span', { class: 'pill ' + (x.late ? 'red' : x.soon ? 'gray' : 'o') }, x.when), h('span', { class: 'grow' }, x.text), '›'))));
-    }
-    const bkBad = backupTrouble(BK.health);
-    if (bkBad) {
-      root.appendChild(h('button', { class: 'alert', onclick: () => openBackup() }, h('span', null, '💾 備份：' + bkBad[0]), '›'));
-    }
-
-    if (hasWish()) { // 📌 要先看的、🤝 面交：分批前要先選好怎麼寄
-      const wn = count(wishWait);
-      const wb = count(wishLate);
-      root.appendChild(h('button', { class: 'msg-entry' + (wn ? ' new' : ''), onclick: () => go('wish') },
-        h('b', null, '📌 要先看的'),
-        h('span', { class: 'grow' }, wn || wb ? [wn ? h('span', { class: 'pill red' }, '還沒選 ' + wn) : null, wb ? h('span', { class: 'pill o' }, '已分批 ' + wb) : null] : h('span', { class: 'fine' }, '都看過了')), '›'));
-      const mn = count(STAGE.meet);
-      if (mn || all.some(isMeet)) root.appendChild(h('button', { class: 'msg-entry', onclick: () => go('meet') },
-        h('b', null, '🤝 面交'), h('span', { class: 'grow' }, mn ? h('span', { class: 'pill o' }, '等交貨 ' + mn) : h('span', { class: 'fine' }, '都交完了')), '›'));
-    }
-    const nw = threads('待回覆').length;
-    const nd = threads('處理中').length;
-    root.appendChild(h('button', { class: 'msg-entry' + (nw ? ' new' : ''), onclick: () => openInbox() },
-      h('b', null, '💬 訊息'),
-      h('span', { class: 'grow' }, nw || nd
-        ? [nw ? h('span', { class: 'pill red' }, '待回覆 ' + nw) : null, nd ? h('span', { class: 'pill o' }, '處理中 ' + nd) : null]
-        : h('span', { class: 'fine' }, '沒有待處理的訊息')), '›'));
+    root.appendChild(nowBox(count));
 
     const tile = (view, n, t, c, st) => h('button', {
       class: 'step' + (st ? ' st ' + st : '') + (S.view === view ? ' on' : '') + (c ? '' : ' zero'), onclick: () => go(view),
@@ -543,14 +509,7 @@
       tile('ship', '4', '出貨', count(STAGE.ship), 'st-send')));
     doneBox = S.view === 'pay' ? h('div', { class: 'done-box' }) : null;
     if (doneBox) root.appendChild(doneBox);
-    const closedN = all.filter(closed).length;
-    const tools = h('div', { class: 'findall' },
-      h('button', { class: 'btn' + (S.view === 'all' ? ' on' : ''), onclick: () => go('all') }, '👤 找人・看他的全部訂單'),
-      h('button', { class: 'btn filter-btn' + (S.view === 'filter' ? ' on' : ''), onclick: () => go('filter') }, '🔎 備註・多匯・少匯'),
-      h('button', { class: 'btn closed-btn' + (S.view === 'closed' ? ' on' : ''), onclick: () => go('closed') }, '🚫 已取消（' + closedN + '）'),
-      h('button', { class: 'btn add-btn', onclick: () => openAdd() }, '➕ 補單'),
-      h('button', { class: 'btn log-btn', onclick: () => { LOG.key = null; go('log'); } }, '📜 更動紀錄'),
-      BK.health ? h('button', { class: 'btn bk-btn', onclick: () => openBackup() }, '💾 備份') : null);
+    const tools = toolBox(all);
     const toolsLast = S.view === 'batch' || S.view === 'ship'; // ③ 分批、④ 出貨：要做的事先看到，工具放下面
     if (!toolsLast) root.appendChild(tools);
 
@@ -564,6 +523,60 @@
     root.appendChild(body);
     if (toolsLast) root.appendChild(tools);
     renderBody();
+  }
+
+  /**
+   * 首頁最上面：現在有事的才出現。
+   * 急＝今天要做完、已經過期、訂單卡住 → 紅框一件一列；接著做、可以等 → 一排小按鈕。沒事的入口收在「更多」。
+   */
+  function nowBox(count) {
+    const row = (tag, text, go2) => h('button', { class: 'due-i', type: 'button', onclick: go2 }, h('span', { class: 'pill red' }, tag), h('span', { class: 'grow' }, text), '›');
+    const chip = (text, n, go2, wait) => h('button', { class: 'now-chip' + (wait ? ' wait' : ''), type: 'button', onclick: go2 }, text, n ? h('b', null, n) : null);
+    const due = dueItems().filter((x) => !(x.batch && S.view === 'batch'));
+    const dueRow = (x) => row(x.when, x.text, x.go);
+    const todoN = count(STAGE.todo) + syncProblems().length;
+    const bkBad = backupTrouble(BK.health);
+    const urgent = due.filter((x) => x.late).map(dueRow)
+      .concat(bkBad ? row('備份', bkBad[0], () => openBackup()) : [], todoN ? row('要處理', todoN + ' 筆卡住了，要你看過', () => go('todo')) : [], due.filter((x) => !x.late && !x.soon).map(dueRow));
+    const wn = hasWish() ? count(wishWait) : 0;
+    const wb = hasWish() ? count(wishLate) : 0;
+    const mn = hasWish() ? count(STAGE.meet) : 0;
+    const nw = threads('待回覆').length;
+    const nd = threads('處理中').length;
+    const next = [
+      nw ? chip('訊息待回覆', nw, () => openInbox()) : null,
+      wn ? chip('要先看的', wn, () => go('wish')) : null,
+    ].concat(due.filter((x) => !x.late && x.soon).map((x) => chip(x.when + '・' + x.text, 0, x.go)), [
+      wb ? chip('分批後才看到的', wb, () => go('wish')) : null,
+      mn ? chip('等面交', mn, () => go('meet'), true) : null,
+      nd ? chip('訊息處理中', nd, () => openInbox(), true) : null,
+    ]).filter(Boolean);
+    return h('div', { class: 'now' },
+      urgent.length ? h('section', { class: 'card due now-hot', 'aria-label': '急，先做這些' }, h('h2', null, '急，先做這 ' + urgent.length + ' 件'), urgent) : null,
+      next.length ? h('section', { class: 'now-next', 'aria-label': '接著做' }, h('h2', null, '接著做'), next) : null,
+      urgent.length || next.length ? null : h('p', { class: 'now-ok' }, '✓ 沒有急的事，照下面 1 到 4 做就好'));
+  }
+
+  /** 找人常用，放外面；其他不常用的收進「更多」，正在看的那一頁會自己打開 */
+  function toolBox(all) {
+    const inside = S.view === 'filter' || S.view === 'closed';
+    const open = S.more || inside;
+    const tool = (text, view, fn) => h('button', { class: 'btn' + (view && S.view === view ? ' on' : ''), type: 'button', onclick: fn || (() => go(view)) }, text);
+    const panel = open ? h('div', { class: 'more-box', id: 'more-box' },
+      tool('💬 訊息', '', () => openInbox()),
+      hasWish() ? tool('📌 要先看的', 'wish') : null,
+      hasWish() && all.some(isMeet) ? tool('🤝 面交', 'meet') : null,
+      tool('🔎 備註・多匯・少匯', 'filter'),
+      tool('🚫 已取消（' + all.filter(closed).length + '）', 'closed'),
+      tool('➕ 補單', '', () => openAdd()),
+      tool('📜 更動紀錄', '', () => { LOG.key = null; go('log'); }),
+      BK.health ? tool('💾 備份', '', () => openBackup()) : null) : null;
+    return h('div', { class: 'findall' },
+      tool('👤 找人・看他的全部訂單', 'all'),
+      h('button', { class: 'btn more-btn', type: 'button', 'aria-expanded': String(!!open), 'aria-controls': 'more-box', onclick: () => {
+        if (inside) { S.more = false; go('pay'); return; }
+        S.more = !S.more; render(); $('.more-btn').focus({ preventScroll: true }); // 畫面重畫了，焦點放回來
+      } }, open ? '收起 ▴' : '更多 ▾'), panel);
   }
 
   function go(view) { S.view = view; S.limit = PAGE; render(); window.scrollTo(0, 0); }

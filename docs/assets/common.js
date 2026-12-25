@@ -7,7 +7,7 @@
   // consumer.html?as=訂單編號 是團主在後台按「看他的畫面」，要用團主的登入
   const PREVIEW_AS = /admin|privacy|ship/.test(location.pathname) ? '' : (new URLSearchParams(location.search).get('as') || '');
   // 試用版：每個並排的畫面（iframe name）是一個人，換頁也還是同一個人（團主從後台點進出貨幫手頁，還是團主）
-  const PAGE = MOCK && CFG.DEMO_USERS && CFG.DEMO_USERS[window.name] ? window.name
+  const PAGE = MOCK && CFG.DEMO_USERS && window.name in CFG.DEMO_USERS ? window.name // 帳號留空＝不自動登入（看登入頁用）
     : /ship/.test(location.pathname) ? 'ship' : /admin/.test(location.pathname) || PREVIEW_AS ? 'admin' : 'consumer';
   const DEMO_USER = MOCK && CFG.DEMO_USERS ? CFG.DEMO_USERS[PAGE] : '';
   // 防點擊劫持：正式頁面不能被別的網站用 iframe 包起來（試用版本來就是用 iframe 並排）
@@ -15,7 +15,7 @@
     document.documentElement.style.display = 'none';
     try { window.top.location = window.location.href; } catch (e) { /* 被擋就維持空白 */ }
   }
-  const TOKEN_KEY = DEMO_USER ? 'gb_id_token_' + PAGE : 'gb_id_token';
+  const TOKEN_KEY = MOCK && CFG.DEMO_USERS ? 'gb_id_token_' + PAGE : 'gb_id_token';
   const SVG = 'http://www.w3.org/2000/svg';
 
   // 建立 DOM 元素。所有文字都用 textNode，避免消費者輸入的內容被當成 HTML 執行。
@@ -633,17 +633,19 @@
   function renderSignIn(container, onSignedIn, opts = {}) {
     clear(container);
     if (MOCK) {
-      const input = h('input', { type: 'email', placeholder: '輸入 email 模擬登入', value: opts.mockDefault || '' });
+      const tries = opts.mockSuggestions || [];
+      const input = h('input', { type: 'email', placeholder: '或輸入別的 Email', 'aria-label': '用哪個 Email 試', value: '' });
       const go = (email) => {
         email = String(email || '').trim().toLowerCase();
         if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast('請輸入 email', true); return; }
         ss.set(TOKEN_KEY, 'mock:' + email);
         onSignedIn();
       };
-      container.appendChild(h('div', { class: 'mock-signin' },
-        input,
-        h('button', { class: 'btn go big', onclick: () => go(input.value) }, '用 Google 登入（模擬）'),
-        (opts.mockSuggestions || []).map((s) => h('button', { class: 'btn sm', onclick: () => go(s.email) }, s.label))));
+      container.append( // 黑色按鈕和正式版的 Google 按鈕長得一樣
+        h('div', { class: 'signin-btn' }, h('button', { class: 'mock-g', type: 'button', onclick: () => go(input.value || opts.mockDefault || (tries[0] || {}).email) }, h('span', { 'aria-hidden': 'true' }, 'G'), '使用 Google 帳戶登入')),
+        h('div', { class: 'mock-signin' }, h('p', { class: 'fine' }, '試用才有這一框，正式版沒有'),
+          tries.map((s) => h('button', { class: 'btn sm', type: 'button', onclick: () => go(s.email) }, s.label)),
+          h('form', { onsubmit: (e) => { e.preventDefault(); go(input.value); } }, input, h('button', { class: 'btn sm', type: 'submit' }, '登入'))));
       return;
     }
     if (!CFG.GOOGLE_CLIENT_ID) {

@@ -7,7 +7,7 @@
  *   3. 上面選「建立表單」→ 執行 → 自己看過、按同意授權。
  *   4. 下面「執行記錄」會印出表單網址、回應試算表網址，還有「產品來源」要填什麼。
  *
- * 這個檔案是公開的：不要把試算表網址、Email、客人資料寫進來再存回 GitHub。
+ * 這個檔案是公開的：不要把試算表網址、Email、VIP 驗證碼、客人資料寫進來再存回 GitHub。
  */
 
 // ===== 這一團的資料（每次開團改這裡）=====
@@ -15,8 +15,11 @@ var 這一團 = {
   測試: true,              // true＝測試表單，建好馬上能填；false＝正式表單，建好先不開放
   團名: '小魚燈籠吊飾',
   款式: [['藍色', 450], ['橘色', 450]], // [款式, 單價]。只有一款也要寫，例：[['一組', 450]]
+  款式說明: '',            // 寫在「款式」那題下面。例：一組 3 個，一個 65 元，只能整組買
   單位: '個',
-  每人上限: 3,
+  每人上限: 3,             // 1＝不問數量，而且每個 Google 帳號只能填一次
+  總數: 0,                 // 收到幾份就額滿（每人上限要是 1，因為 Google 數的是份數）。0＝不限
+  VIP驗證碼: '',           // 要輸入對才能往下填。4～20 個字，英文、數字或中文，不分大小寫。留空＝大家都能填
   截止: '',                // 例：1/10（日）晚上 10 點。留空＝寫「額滿就關單」
   包材: 5,                 // 每筆收一次，要和「產品來源」的「匯款加減」一樣
   運費: 39,                // 要和「設定」的「好賣+運費」一樣
@@ -34,7 +37,8 @@ function 建立表單() {
 
   var form = FormApp.create(text.title, false); // 先不開放：全部設定好、檢查過才開
   form.setTitle(text.title).setDescription(text.description).setConfirmationMessage(text.done);
-  form.setCollectEmail(true).setAllowResponseEdits(false).setIsQuiz(false).setLimitOneResponsePerUser(false).setShowLinkToRespondAgain(true).setPublishingSummary(false);
+  form.setCollectEmail(true).setAllowResponseEdits(false).setIsQuiz(false).setLimitOneResponsePerUser(once_(g)).setShowLinkToRespondAgain(!once_(g)).setPublishingSummary(false);
+  if (照片.trim()) form.addImageItem().setTitle(g.團名).setImage(Utilities.newBlob(Utilities.base64Decode(照片.replace(/\s/g, '')), 'image/jpeg', '商品照片.jpg')).setAlignment(FormApp.Alignment.CENTER);
   text.items.forEach(function (it) { addItem_(form, it); });
 
   var sheet = SpreadsheetApp.create(text.title + '（回應）');
@@ -43,12 +47,16 @@ function 建立表單() {
 
   var problems = checkForm_(form);
   if (problems.length) throw new Error('表單建好了但檢查沒過，先不要開放：' + problems.join('；') + '。' + form.getEditUrl());
+  form.setCustomClosedFormMessage('現在沒有開放填寫：還沒開始，或是已經額滿。有問題請私訊團主。');
   if (g.測試) form.setPublished(true);
 
   var out = report_(g, form, sheet);
   console.log(out);
   return out;
 }
+
+/** 每個 Google 帳號只能填一次（測試表單不限，才能多填幾次試） */
+function once_(g) { return g.每人上限 === 1 && !g.測試; }
 
 /** 資料有沒有填錯（空字串＝沒有） */
 function checkGroup_(g) {
@@ -66,6 +74,10 @@ function checkGroup_(g) {
     if (!int(g.款式[i][1], 1, 20000)) return name + ' 的單價要是整數';
   }
   if (!int(g.每人上限, 1, 20)) return '每人上限要是 1～20';
+  if (g.總數 && !int(g.總數, 1, 5000)) return '總數要是整數，不限就填 0';
+  if (g.總數 && g.每人上限 !== 1) return '有填總數時，每人上限要是 1。Google 只會數表單份數，不會數總共幾' + g.單位;
+  if (g.VIP驗證碼 && !/^[A-Za-z0-9\u4e00-\u9fff]{4,20}$/.test(g.VIP驗證碼)) return 'VIP 驗證碼要 4～20 個字，只能用英文、數字或中文，不要有空格和符號';
+  if (/請改|請填/.test(g.VIP驗證碼 || '')) return '還沒填 VIP 驗證碼';
   if (!int(g.包材, 0, 200) || !int(g.運費, 0, 200)) return '包材、運費要是 0～200 的整數';
   var top = Math.max.apply(null, g.款式.map(function (x) { return x[1]; })) * g.每人上限 + g.包材 + g.運費;
   if (top > 20000) return '買到上限要付 $' + top + '，超過好賣+一包最多收的 20000。請降低每人上限';
@@ -78,7 +90,8 @@ function money_(n) { return '$' + String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','
 function formText_(g) {
   var prices = g.款式.map(function (x) { return x[1]; }).filter(function (p, i, a) { return a.indexOf(p) === i; }).sort(function (a, b) { return a - b; });
   var pay = [];
-  prices.forEach(function (p) {
+  if (g.每人上限 === 1) pay = prices.map(function (p) { return '・' + (prices.length > 1 ? '單價 ' + money_(p) + ' 的：' : '一' + g.單位 + ' ' + money_(p) + '，') + '取貨時付 ' + money_(p + g.包材 + g.運費); });
+  else prices.forEach(function (p) {
     if (prices.length > 1) pay.push('單價 ' + money_(p) + ' 的：');
     for (var n = 1; n <= g.每人上限; n++) pay.push('・' + n + ' ' + g.單位 + '：取貨時付 ' + money_(p * n + g.包材 + g.運費));
   });
@@ -91,25 +104,37 @@ function formText_(g) {
       '💰 取貨時付多少（商品＋包材 ' + g.包材 + ' 元＋運費 ' + g.運費 + ' 元）',
     ].concat(pay, [
       '',
-      '📌 每人最多 ' + g.每人上限 + ' ' + g.單位 + '。' + (g.截止 ? g.截止 + '截止，額滿會提早關單。' : '額滿就關單。'),
-    ], list.length > 1 ? ['📌 一張表單選一款。想要兩款請填兩次，備註寫「併單」，可以裝同一包，運費只收一次。'] : [], [
+    ], g.款式說明 ? ['📌 ' + g.款式說明 + '。'] : [], [
+      '📌 ' + (g.每人上限 === 1 ? '每人限購 1 ' : '每人最多 ' + g.每人上限 + ' ') + g.單位 + '。' + (g.總數 ? '共 ' + g.總數 + ' ' + g.單位 + '，' : '') + (g.截止 ? g.截止 + '截止，額滿會提早關單。' : '額滿就關單。'),
+    ], g.總數 ? ['📌 照送出時間排，前 ' + g.總數 + ' 份成立。最後一刻很多人同時送出，可能會多收幾份，多的不會出貨，團主會通知你。'] : [], list.length > 1 && g.每人上限 > 1 ? ['📌 一張表單選一款。想要兩款請填兩次，備註寫「併單」，可以裝同一包，運費只收一次。'] : [], [
       '📌 請用 Gmail 填。之後查訂單、填取貨門市，要用同一個 Gmail 登入。',
       '📌 送出後不能自己修改，要改請私訊團主。',
     ]).join('\n'),
     done: ['收到了，不用匯款！', '', '請等 10 分鐘，再用剛剛填的 Gmail 登入這裡，核對手機、填取貨門市：', g.查詢網址, '', '沒填門市，團主不能寄出。'].join('\n'),
-    items: [
+    items: (g.VIP驗證碼 ? [
+      { type: 'code', title: 'VIP 驗證碼', help: '這次先開放給 VIP。輸入團主給你的驗證碼，才能按「下一頁」下單', required: true, code: g.VIP驗證碼 },
+      { type: 'page', title: '下單資料', help: '' },
+    ] : []).concat([
       { type: 'text', title: '姓名', help: '寄件會用這個名字，請填真實姓名', required: true },
       { type: 'phone', title: '電話', help: '09 開頭，共 10 個數字。包裹到店會傳簡訊到這支手機', required: true },
-      { type: 'choice', title: '款式', help: '', required: true, options: g.款式.map(function (x) { return x[0] + ' $' + x[1]; }) }, // 系統只認有 $ 的單價，不要拿掉
+      { type: 'choice', title: '款式', help: g.款式說明 || '', required: true, options: g.款式.map(function (x) { return x[0] + ' $' + x[1]; }) }, // 系統只認有 $ 的單價，不要拿掉
+    ], g.每人上限 === 1 ? [] : [
       { type: 'choice', title: '數量', help: '每人最多 ' + g.每人上限 + ' ' + g.單位, required: true, options: Array.apply(null, Array(g.每人上限)).map(function (_, i) { return String(i + 1); }) },
+    ], [
       { type: 'text', title: '社群帳號', help: '可以不填。脆或 LINE 的名字，方便團主找你', required: false },
       { type: 'long', title: '備註', help: '可以不填。請不要寫銀行帳號、身分證等資料', required: false },
-    ],
+    ]),
   };
+}
+
+/** 驗證碼的比對規則：不分大小寫，前後多打空格也可以 */
+function codeRule_(code) {
+  return '^\\s*' + code.split('').map(function (c) { return /[a-z]/i.test(c) ? '[' + c.toUpperCase() + c.toLowerCase() + ']' : c; }).join('') + '\\s*$';
 }
 
 function addItem_(form, it) {
   var item;
+  if (it.type === 'page') { form.addPageBreakItem().setTitle(it.title).setHelpText(it.help); return; } // 下一頁：前一頁沒填對就過不來
   if (it.type === 'choice') {
     item = form.addMultipleChoiceItem();
     item.setChoiceValues(it.options).showOtherOption(false); // 不能有「其他」：客人自己打的字，系統算不出金額
@@ -117,6 +142,9 @@ function addItem_(form, it) {
     item = form.addParagraphTextItem();
   } else {
     item = form.addTextItem();
+    if (it.type === 'code') {
+      item.setValidation(FormApp.createTextValidation().setHelpText('驗證碼不對，請再看一次團主給你的訊息').requireTextMatchesPattern(codeRule_(it.code)).build());
+    }
     if (it.type === 'phone') {
       item.setValidation(FormApp.createTextValidation().setHelpText('手機要 09 開頭，共 10 個數字，中間不要加 -').requireTextMatchesPattern('^09[0-9]{8}$').build());
     }
@@ -151,23 +179,30 @@ function sourceRow_(g, sheet, tab) {
   var head = tab ? tab.getRange(1, 1, 1, tab.getLastColumn()).getValues()[0].map(String) : ['時間戳記', '電子郵件地址'];
   return [
     ['產品名稱', g.團名], ['回應試算表ID或網址', sheet.getUrl()], ['工作表名稱', tab ? tab.getName() : '表單回應 1'], ['啟用', '否'], ['匯款加減', '+' + g.包材], ['收款方式', '取貨付款'],
-    ['欄:時間', head[0]], ['欄:Email', head[1]], ['欄:姓名', '姓名'], ['欄:電話', '電話'], ['欄:款式', '款式'], ['欄:數量', '數量'], ['欄:總金額', '款式'],
+    ['欄:時間', head[0]], ['欄:Email', head[1]], ['欄:姓名', '姓名'], ['欄:電話', '電話'], ['欄:款式', '款式'], ['欄:數量', g.每人上限 === 1 ? '款式' : '數量'], ['欄:總金額', '款式'],
     ['欄:匯款末五碼', ''], ['欄:匯款金額', ''], ['欄:匯款時間', ''], ['欄:社群帳號', '社群帳號'], ['欄:通知方式', ''], ['欄:取貨門市', ''], ['欄:消費者備註', '備註'],
   ];
 }
 
 function report_(g, form, sheet) {
   var tab = responseTab_(sheet);
+  var last = g.測試 ? ['　測完要換正式的：把「測試」改成 false，再執行一次「建立表單」'] : ['　最後按右上角「發布」，把上面「給客人的網址」貼出去'];
   return [
-    g.測試 ? '✅ 測試表單建好了，可以填了（只填假資料）' : '✅ 正式表單建好了，還沒開放填寫。要開團時，到編輯頁按「發布」',
+    g.測試 ? '✅ 測試表單建好了，可以填了（只填假資料）' : '✅ 正式表單建好了，還沒開放填寫',
     '',
     '給客人的網址：' + form.getPublishedUrl(),
     '編輯頁：' + form.getEditUrl(),
     '回應試算表：' + sheet.getUrl(),
     '',
-    '⚠ 到編輯頁 → 設定 → 回覆 →「收集電子郵件地址」選「已驗證」。這樣客人填的一定是他登入得了的帳號，不會打錯',
+    '⚠ 到編輯頁設定（Google 不讓小程式代設）：',
+    '　設定 → 回覆 →「收集電子郵件地址」選「已驗證」。這樣客人填的一定是他登入得了的帳號，不會打錯',
+  ].concat(g.總數 ? ['　回覆 → 設定結束日期或回覆上限 → 打開「達到指定回覆數之後」→ 填 ' + (g.測試 ? '2（測試填 2 份就好，看第 3 份是不是進不去）' : g.總數)] : [], last, [
+    '',
     '⚠ 回應試算表不要開「知道連結的人都能看」，裡面有客人的電話',
     '',
     '「產品來源」這樣填' + (g.測試 ? '（測試表單不要接到真的試算表）' : '（產品代碼用還沒用過的英文字母；「啟用」先填「否」，都確認好再改「是」。留空白會直接開始同步）') + '：',
-  ].concat(tab ? [] : ['⚠ 回應試算表還沒準備好。請打開它，看「工作表名稱」「欄:時間」「欄:Email」和第一列的標題是不是一樣'], sourceRow_(g, sheet, tab).map(function (x) { return '　' + x[0] + '：' + (x[1] || '（留空白）'); })).join('\n');
+  ], tab ? [] : ['⚠ 回應試算表還沒準備好。請打開它，看「工作表名稱」「欄:時間」「欄:Email」和第一列的標題是不是一樣'], sourceRow_(g, sheet, tab).map(function (x) { return '　' + x[0] + '：' + (x[1] || '（留空白）'); })).join('\n');
 }
+
+// 商品照片（轉成文字的 JPG，放在表單最上面）。空白＝沒有照片
+var 照片 = ``;

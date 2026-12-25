@@ -120,8 +120,12 @@ a { color: var(--drop2); }
 .drop-big { width: 40px; height: 52px; margin: 0 auto 8px; display: block; }
 .signin h2 { font-size: 22px; }
 .signin-btn { display: flex; justify-content: center; min-height: 44px; margin-top: 14px; }
-.mock-signin { display: grid; gap: 8px; max-width: 320px; margin: 14px auto 0; }
-.mock-signin input { padding: 10px 12px; border: var(--bw) solid var(--ink); border-radius: 12px; background: #fff; }
+.mock-g { display: flex; align-items: center; gap: 12px; width: 260px; min-height: 40px; padding: 2px 16px 2px 3px; border: 0; border-radius: 20px; background: #202124; color: #fff; font: 500 14px/1.2 Roboto, Arial, sans-serif; cursor: pointer; }
+.mock-g span { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: #fff; color: #4285F4; font-size: 20px; font-weight: 700; }
+.mock-signin { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; max-width: 320px; margin: 18px auto 0; padding: 10px; border: 2px dashed #CFC6BA; border-radius: 14px; }
+.mock-signin p { margin: 0; }
+.mock-signin form { display: flex; gap: 8px; }
+.mock-signin input { flex: 1 1 0; width: 0; min-width: 0; padding: 8px 12px; border: 2px solid var(--ink); border-radius: 12px; background: #fff; font-size: 16px; }
 .fine { font-size: 13px; color: var(--muted); }
 
 /* ============ 消費者頁 ============ */
@@ -138,7 +142,7 @@ a { color: var(--drop2); }
 .order .amt { font-size: 19px; font-weight: 900; white-space: nowrap; }
 .order .sub { font-size: 14px; color: var(--muted); margin-top: 2px; }
 
-.track { display: grid; grid-template-columns: repeat(5, 1fr); margin: 16px 0 4px; position: relative; }
+.track { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; margin: 16px 0 4px; position: relative; }
 .track .st { text-align: center; position: relative; font-size: 13px; font-weight: 800; color: var(--muted); }
 .track .st::before {
   content: ""; position: absolute; top: 13px; left: -50%; right: 50%; height: 4px; background: #E9E1D6; z-index: 0;
@@ -180,13 +184,6 @@ a { color: var(--drop2); }
 }
 .prod-tabs button.on { background: var(--ink); color: var(--cream); }
 
-.alert {
-  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; cursor: pointer;
-  background: var(--red); color: #fff; border: var(--bw) solid var(--ink); border-radius: 14px; padding: 10px 14px; margin-bottom: 12px;
-  font-weight: 900; font-size: 16px; box-shadow: var(--shadow);
-}
-.alert span { flex: 1; }
-
 .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
 .step {
   border: var(--bw) solid var(--ink); background: #fff; border-radius: var(--r); padding: 10px 6px 8px; cursor: pointer; text-align: center;
@@ -200,8 +197,8 @@ a { color: var(--drop2); }
 
 .findall { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
 .findall .btn { flex: 1 1 auto; }
-.findall .filter-btn { order: 3; flex-basis: 100%; } /* 手機：找人、已取消同一列，篩選在下一列 */
-@media (min-width: 640px) { .findall .btn { flex: 1 1 0; } .findall .filter-btn { order: 0; } }
+.findall .more-btn { flex: 0 0 auto; }
+.more-box { flex: 1 0 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; border: 2px dashed #CFC6BA; border-radius: 14px; padding: 10px; }
 .filter-tabs button { flex: 1 0 auto; }
 .datebox { border: 2px dashed #CFC6BA; border-radius: 14px; padding: 8px 10px 10px; margin-bottom: 12px; }
 .date-t { font-weight: 800; font-size: 15px; margin: 0 2px 6px; }
@@ -409,7 +406,7 @@ details.more[open] > summary { margin-bottom: 12px; }
 .oc:has(.sc-info) .acts, .b-orders .oc .acts { flex-wrap: wrap; }
 .sc-info { display: grid; gap: 2px; width: 100%; font-size: 14px; }
 /* 進來先做兩件事：手機 → 門市（一頁一件，只有主要按鈕有顏色） */
-.gate .track { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 1fr; margin: 4px 0 18px; }
+.gate .track { margin: 4px 0 18px; }
 .gate .track .st { font-size: 15px; }
 .gate .card h2 { font-size: 24px; margin: 0; }
 .gate .pc { background: #fff; }
@@ -662,8 +659,19 @@ button.chip .n { margin-left: 6px; font-size: 12px; opacity: .8; }
 .tc-after input, .pl-day input { width: 100%; min-height: 50px; padding: 8px 12px; box-sizing: border-box; font: inherit; font-size: 18px; color: var(--ink); background: #fff; border: 2.5px solid var(--ink); border-radius: 12px; }
 
 /* ---------- 寄出日、出貨提醒 ---------- */
-.due { display: grid; gap: 6px; padding: 12px 14px; }
-.due-t { font-size: 17px; }
+/* 首頁最上面：急的一件一列、紅框；接著做的縮成一排小按鈕 */
+.now h2 { margin: 0; font-size: 17px; font-weight: 900; }
+.now-hot { border-color: var(--red); padding: 0 0 4px; overflow: hidden; margin-bottom: 14px; }
+.now-hot h2 { background: var(--red); color: #fff; padding: 8px 14px; font-size: 19px; }
+.now-hot .due-i { padding: 8px 14px; min-height: 48px; }
+.now-hot h2 + .due-i { border-top: 0; }
+.now-next { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }
+.now-next h2 { flex: 1 0 100%; }
+.now-chip { font: inherit; font-size: 15px; font-weight: 800; text-align: left; min-height: 44px; padding: 6px 14px; color: var(--ink); background: var(--o-soft); border: 2px solid var(--ink); border-radius: 22px; cursor: pointer; }
+.now-chip b { margin-left: 6px; font-size: 17px; font-weight: 900; }
+.now-chip.wait { background: none; border-color: #CFC6BA; color: var(--muted); }
+.now-chip:active, .due-i:active { transform: translateY(1px); }
+.now-ok { margin: 0 0 14px; font-weight: 800; color: var(--green); }
 .due-i { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 0; font: inherit; font-weight: 800; text-align: left; color: var(--ink); background: none; border: 0; border-top: 2px dashed var(--line); cursor: pointer; }
 .due-i .pill { flex: none; }
 /* ③ 分批：一團一張卡，三步一次做一步（206 手風琴、309 步驟進度條） */
@@ -880,12 +888,6 @@ button.chip .n { margin-left: 6px; font-size: 12px; opacity: .8; }
 .img-scroll img.big { max-width: none; max-height: none; cursor: zoom-out; }
 
 /* ---------- 後台 💬 訊息 ---------- */
-.msg-entry {
-  display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; cursor: pointer; background: #fff; border: var(--bw) solid var(--ink);
-  border-radius: 14px; padding: 10px 14px; margin-bottom: 12px; font-size: 16px; font-weight: 800; box-shadow: var(--shadow); min-height: 48px;
-}
-.msg-entry.new { background: var(--b-soft); }
-.msg-entry .grow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .wrap.wide.inbox-on { max-width: 1120px; padding-bottom: 20px; }
 .ib-head { display: flex; align-items: center; gap: 10px 14px; margin-bottom: 12px; }
 .ib-head .prod-tabs { flex: 1; min-width: 0; padding: 2px; }
@@ -970,8 +972,6 @@ button.chip .n { margin-left: 6px; font-size: 12px; opacity: .8; }
 .inbox-on ~ .toast-wrap { bottom: auto; top: 14px; } /* 不要蓋住輸入框 */
 
 /* ---------- 改單、補單、更動紀錄 ---------- */
-.findall .add-btn, .findall .log-btn { order: 4; }
-@media (min-width: 640px) { .findall .btn, .findall .filter-btn { flex: 1 1 30%; } .findall .add-btn, .findall .log-btn { order: 0; } }
 .edit-btn { margin: 0 0 4px; }
 .form .two.wide-l { grid-template-columns: 2fr 1fr; }
 .form input, .form select, .form textarea { min-width: 0; width: 100%; }
@@ -1103,8 +1103,6 @@ body.cv-on .toast-wrap { bottom: auto; top: 76px; } /* 不要蓋住打字的地�
 @media (max-width: 480px) { .brandbar { position: relative; } .brandbar .save-state { position: absolute; left: 30px; top: calc(50% + 11px); font-size: 11px; line-height: 1.2; } }
 
 /* ---------- 備份 ---------- */
-.findall .bk-btn { order: 4; }
-@media (min-width: 640px) { .findall .bk-btn { order: 0; } }
 .bk-main h2 { font-size: 22px; }
 .bk-main.bad { background: var(--red-soft); }
 .bk-main p, .bk-gone p { margin: 4px 0 12px; }
