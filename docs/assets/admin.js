@@ -1226,7 +1226,7 @@
     const who = whoList(rows);
     const url = new URL(CONSUMER_URL, location.href).href;
     const text = wrong === 'phone'
-      ? '⚠ 下面的朋友，你下單時填的手機號碼不對（少一碼，或不是 09 開頭的手機），請用 Gmail 登入訂單查詢頁改成正確的手機，不然沒辦法寄出喔！\n登入不了的話，請私訊團主。\n' + url + '\n\n要改手機的人（名字第一個字＋你填的末 3 碼）：\n' + who
+      ? '⚠ 下面的朋友，你下單時填的手機號碼不對（少一碼，或不是 09 開頭的手機），請用 Gmail 登入訂單查詢頁改成正確的手機，不然沒辦法寄出喔！\n登入不了的話，請' + GB.askAdmin() + '\n' + url + '\n\n要改手機的人（名字第一個字＋你填的末 3 碼）：\n' + who
       : wrong
       ? '⚠ 下面的朋友，你填的全家店號和店名對不起來（不是同一間店），請到訂單查詢頁重新確認門市，不然沒辦法寄出喔！\n' + url + '\n\n要改門市的人（名字第一個字＋手機末 3 碼）：\n' + who
       : '📍 請還沒填取貨門市的朋友，到訂單查詢頁填全家門市（店號＋店名），團主才能幫你寄出喔！\n✍️ 地圖只能查店號，點了店不會自動填。查到後請回到查詢頁，自己把店號和店名打進去。\n⚠ 團主開始把訂單交給好賣+寄送後，就不能再改門市，請填你確定會去取貨的店。\n' + url + '\n\n還沒填的人（名字第一個字＋手機末 3 碼）：\n' + who;
@@ -2884,7 +2884,7 @@
       h('input', { type: 'checkbox', checked: on.has(o.orderId), onchange: (e) => { if (e.target.checked) on.add(o.orderId); else on.delete(o.orderId); draw(); } }),
       h('span', null, pname(o.product) + '　', h('small', null, o.orderId + '・' + (o.name || '沒有姓名') + '・' + stageText(o)[0])));
     const pick = h('fieldset', { class: 'li-os' }, h('legend', null, '要改哪幾筆'),
-      many ? h('div', { class: 'warn-box' }, '這裡有 ' + groups.size + ' 個帳號下的訂單，只有手機一樣，可能不是同一個人。每一組都要用那一組的脆或 LINE 私訊你，才能勾。') : null,
+      many ? h('div', { class: 'warn-box' }, '這裡有 ' + groups.size + ' 個帳號下的訂單，只有手機一樣，可能不是同一個人。每一組都要和他信裡寫的資料對過，才能勾。') : null,
       Array.from(groups.values()).map((g) => [many ? h('p', { class: 'li-g' }, h('b', null, g[0].email || '（沒有 Email）'), h('br'), '脆／LINE：' + (Array.from(new Set(g.map((o) => o.social).filter(Boolean))).join('、') || '沒填')) : null, g.map(row)]));
     const moved = new Map(); // 真的改到的訂單 → 原本的帳號。分兩次才存好，也要能全部改回去
     let busy = false;
@@ -2934,7 +2934,7 @@
     const sheet = formSheet('幫 ' + who + ' 改登入帳號', [
       h('p', null, '現在用：', h('b', null, now.join('、') || '（沒有 Email，登入不了）')),
       h('div', { class: 'form' }, h('label', null, '改成他的 Google 帳號', input)), say, bad,
-      h('div', { class: 'note' }, h('b', null, '先確認是本人'), h('br'), '請他用下單時的脆或 LINE 帳號私訊你，再說出完整的手機號碼（末 3 碼群組裡看得到，不能只對末 3 碼）。改錯人，別人就看得到他的訂單。'),
+      h('div', { class: 'note' }, h('b', null, '先確認是本人'), h('br'), '他會寄信來。信裡的姓名、完整手機、脆或 LINE 帳號，三樣都要和訂單一樣才能改（末 3 碼群組裡看得到，不能只對末 3 碼）。有一樣不對，先用訂單上的脆或 LINE 問他本人。改錯人，別人就看得到他的訂單。'),
       pick], btn, () => !!val());
     draw();
     input.focus();

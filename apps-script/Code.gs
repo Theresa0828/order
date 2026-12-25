@@ -213,6 +213,7 @@ function route_(req) {
   BATCHES_ = null;
   var action = String(req.action || '');
   if (action === 'lookup') return apiLookup_(req.phone, req.last5); // 沒有 Gmail 的消費者
+  if (action === 'contact') return { ok: true, contact: publicSettings_().contact }; // 還沒登入的人要知道問題寄給誰；只給這一格，不給別的設定
   if (action === 'setStore' && !req.token) return apiSetStore_({ phone: req.phone, last5: req.last5 }, req);
   if (action === 'checkStore' && !req.token) return apiCheckStore_({ phone: req.phone, last5: req.last5 }, req);
   if (action === 'checkPhone' && !req.token) return apiCheckPhone_({ phone: req.phone, last5: req.last5 }, req);
@@ -430,7 +431,7 @@ function apiLookup_(phone, last5) {
   var fails = Number(cache.get(fk) || 0);
   var gk = windowKey_('lfall');
   var gfails = Number(cache.get(gk) || 0);
-  if (fails >= 5) throw userErr_('LIMIT', '這支電話試太多次了，請 1 小時後再試，或私訊團主');
+  if (fails >= 5) throw userErr_('LIMIT', '這支電話試太多次了，請 1 小時後再試，或' + askAdmin_());
   if (gfails >= LOOKUP_FAIL_CAP) throw userErr_('LIMIT', '查詢的人太多，請 10 分鐘後再試，或改用 Gmail 登入');
 
   var key = 'p9_' + getDataVersion_() + '_' + keyedHash_(p).slice(0, 32);
@@ -1347,8 +1348,8 @@ function apiAsk_(who, orderId, text, image) {
   if (tries >= MSG_PER_HOUR) throw userErr_('LIMIT', '這筆訂單留言太多次了，請等團主回覆，或 1 小時後再試');
   var all = readMessages_();
   var mine = all.filter(function (m) { return m.id === id && m.r === '消費者'; });
-  if (mine.length >= MSG_PER_ORDER) throw userErr_('LIMIT', '這筆訂單的留言已經很多了，請直接私訊團主');
-  if (b64 && mine.filter(function (m) { return m.img; }).length >= IMG_PER_ORDER) throw userErr_('LIMIT', '這筆訂單最多傳 ' + IMG_PER_ORDER + ' 張圖片，請直接私訊團主');
+  if (mine.length >= MSG_PER_ORDER) throw userErr_('LIMIT', '這筆訂單的留言已經很多了，請直接' + askAdmin_());
+  if (b64 && mine.filter(function (m) { return m.img; }).length >= IMG_PER_ORDER) throw userErr_('LIMIT', '這筆訂單最多傳 ' + IMG_PER_ORDER + ' 張圖片，請直接' + askAdmin_());
   cache.put(rk, String(tries + 1), 3600);
   var now = nowStr_();
   var img = b64 ? saveImage_(id, label, b64, now) : '';
@@ -3757,6 +3758,12 @@ function readSettings_() {
 
 function getSetting_(k) { return readSettings_()[k] || ''; }
 
+/** 客人有問題找誰：「設定」的「聯絡方式」填信箱就寄信，填別的就照寫。和 common.js 的 askAdmin 一樣 */
+function askAdmin_() {
+  var c = String(getSetting_('聯絡方式')).trim();
+  var m = c.match(/[^\s@：:（(]+@[^\s@]+\.[A-Za-z]{2,}/);
+  return m ? '寄信給系統管理者 ' + m[0] : '聯絡系統管理者' + (c ? '（' + c + '）' : '');
+}
 function publicSettings_() {
   var s = readSettings_();
   return {
@@ -4794,7 +4801,7 @@ function setup() {
     ['GOOGLE_CLIENT_ID', '', '在 Google Cloud 建立的 OAuth 用戶端 ID（見部署教學）'],
     ['系統名稱', '一滴成島', '顯示在網頁標題'],
     ['公告', '', '顯示在消費者查詢頁最上方，例如出貨時間'],
-    ['聯絡方式', '', '消費者查不到訂單時顯示，例如 LINE 官方帳號 ID'],
+    ['聯絡方式', '', '客人有問題時要寄到哪裡，填系統管理者的信箱（客人看得到）'],
     ['好賣+商品金額', String(HM_ITEM_DEFAULT), '匯出好賣+匯單檔的「商品金額」（消費者取貨時付的一部分）'],
     ['好賣+運費', String(HM_SHIP_DEFAULT), '匯出好賣+匯單檔的「運費金額」'],
   ]);

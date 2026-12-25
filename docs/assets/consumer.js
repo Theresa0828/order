@@ -19,6 +19,8 @@
   const lastLogin = () => { try { return JSON.parse(GB.ls.get(LAST)) || {}; } catch (e) { return {}; } };
   const keepLogin = (res) => { if (!res.preview && res.orders.length) GB.ls.set(LAST, JSON.stringify(byPhone ? { by: 'phone' } : { by: 'google', as: maskEmail(res.email) })); };
 
+  /** 請系統管理者幫忙找訂單的信。資料寫齊，他才確認得了是本人 */
+  const ASK_LOST = (who) => '您好，我在訂單查詢頁看不到訂單。\n' + (who ? '我登入的帳號：' + who : '我想用來登入的 Google 帳號：') + '\n下單時填的姓名：\n下單時填的手機（10 個數字都要寫）：\n下單時填的脆或 LINE 帳號：\n麻煩幫我把訂單改到這個帳號，謝謝！';
   const copy = async (text, done) => { try { await navigator.clipboard.writeText(text); GB.toast(done); } catch (e) { GB.tell(text); } };
   const atLogin = (on) => document.body.classList.toggle('at-login', on); // 登入頁自己有大標題，把最上面那塊收起來
 
@@ -52,6 +54,10 @@
     };
     const url = location.origin + location.pathname;
     const fold = (title, open, kids) => h('details', { class: 'lg-more', open }, h('summary', null, title), h('div', null, kids));
+    // 還沒登入，網頁還不知道信箱：打開這一格時才去拿
+    const lost = h('p');
+    const drawLost = () => clear(lost).append('都找不到，就', GB.adminMail() ? h('a', { href: GB.mailTo('查不到訂單', ASK_LOST('')) }, GB.askAdmin()) : GB.askAdmin(), '，寫下單時填的姓名、手機、脆或 LINE 帳號。');
+    drawLost();
     const err = message ? h('p', { class: 'lg-err', role: 'alert' }, message) : null;
     view.appendChild(h('div', { class: 'card signin lg' },
       GB.loginScene(),
@@ -69,7 +75,7 @@
         app ? null : fold('忘記是哪個帳號？', false, [h('ol', null,
           h('li', null, '按上面的按鈕，選一個帳號'),
           h('li', null, '不是那個帳號，會馬上告訴你'),
-          h('li', null, '換下一個再試，不會弄壞訂單')), h('p', null, '都找不到，就私訊團主幫你查。')]),
+          h('li', null, '換下一個再試，不會弄壞訂單')), lost]),
         fold('之前匯款的訂單，用電話查', !!prev || mem.by === 'phone', [
           prev ? err : null,
           h('form', { class: 'phone-form', onsubmit: go },
@@ -78,6 +84,8 @@
             GB.MOCK ? h('button', { class: 'btn sm', type: 'button', onclick: () => { phone.value = '0912345678'; last5.value = '11223'; } }, '試用：填入 0912345678＋11223') : null),
           h('p', { class: 'fine' }, '取貨付款的訂單沒有末五碼，要用 Google 帳號登入。')])),
       h('p', { class: 'fine lg-foot' }, '🔒 只看得到自己的訂單・', h('a', { href: 'privacy.html' }, '隱私權政策'))));
+    const forgot = lost.closest('details');
+    if (forgot) forgot.addEventListener('toggle', () => { if (forgot.open && !GB.adminMail()) GB.api('contact', {}, true).then(drawLost).catch(() => {}); });
     if (!app) GB.renderSignIn(btnBox, load, {
       forBuyer: true,
       mockSuggestions: [
@@ -142,7 +150,7 @@
     if (p === '已取消' || p === '已退款') return { closed: true, pill: [p, 'gray'], tab: 'all', msg: ['gray', '這筆訂單' + p] };
     // 取貨付款的一進來就是下單成功；試算表被手動改成別的狀態時，不要叫他匯款
     if (isCod(o) && p !== '下單成功') return { at: 1, store: store && !o.meet, pill: ['確認中', 'b'], tab: 'ok', msg: ['wait', '⏳ 團主確認中', '這筆是取貨付款，不用匯款'] };
-    if (p === '金額有誤') return { at: 0, bad: true, todo: true, store, pill: ['金額不對', 'red'], tab: 'pay', msg: ['bad', '匯款金額不對', '請看下方團主的話，或私訊團主'] };
+    if (p === '金額有誤') return { at: 0, bad: true, todo: true, store, pill: ['金額不對', 'red'], tab: 'pay', msg: ['bad', '匯款金額不對', '請看下方團主的話，或' + GB.askAdmin()] };
     if (p === '未匯款') return { at: 0, todo: true, store, pill: ['未匯款', 'gray'], tab: 'pay', msg: ['act', '未收到款項', '請匯好後，在下方「訂單問題聯絡」內，回覆您的匯款末五碼'] };
     if (o.meet === 'done') return { at: 3, pill: ['已面交', 'green'], tab: 'shipped', msg: ['ok', '🤝 已面交', '商品已經交給你了'] };
     if (o.meet && p === '待對帳') return { at: 0, pill: ['對帳中', 'b'], tab: 'pay', msg: ['wait', '⏳ 團主對帳中', '這筆改成面交，對好帳後，團主會跟你約時間地點'] };
@@ -645,6 +653,7 @@
 
   // 「訂單問題聯絡」：打開團主的聯絡方式，並把訂單編號複製好，貼上就能問
   function contactLink(c) {
+    if (GB.adminMail()) return GB.mailTo('訂單問題');
     const url = c.match(/https?:\/\/\S+/);
     if (url) return url[0];
     const at = c.match(/@([A-Za-z0-9._]+)/);
@@ -822,7 +831,7 @@
   // 那幾筆是取貨付款，沒有末五碼：只能用下單時的 Gmail 登入
   const gmailHint = (n) => h('div', { class: 'card phone-hint' },
     h('div', { class: 'ph-t' }, '📱 這支手機還有 ' + n + ' 筆用其他 Email 下的訂單'),
-    h('p', { class: 'fine' }, '要看那 ' + n + ' 筆，請按上面的「登出」，改用下單時填的 Gmail 登入。找不到就私訊團主'));
+    h('p', { class: 'fine' }, '要看那 ' + n + ' 筆，請按上面的「登出」，改用下單時填的 Gmail 登入。找不到就' + GB.askAdmin()));
 
   // 同一支手機還有用其他 Email 下的訂單：只告訴他有幾筆，輸入末五碼才看得到（避免有人拿別人的手機號碼填表單偷看）
   function phoneHint(n) {
@@ -977,7 +986,7 @@
 
     if (!res.orders.length) {
       const who = res.email || res.phone;
-      const ask = '團主您好，我登入訂單查詢頁，但看不到訂單。\n我登入的帳號：' + who + '\n下單時填的姓名：\n下單時填的手機（10 個數字都要寫）：\n下單時用的脆或 LINE 帳號：\n麻煩幫我把訂單改到這個帳號，謝謝！';
+      const ask = ASK_LOST(who);
       view.appendChild(h('div', { class: 'card empty-c' },
         h('h2', null, '這個帳號沒有訂單'),
         h('p', { class: 'ec-who' }, '你現在用 ', h('b', null, who), ' 登入'),
@@ -985,9 +994,10 @@
         h('ul', { class: 'ec-ul' },
           h('li', null, h('b', null, '剛填完表單'), '：有限量的團，要等團主公告名單，名單上有你才看得到。其他團等 10 分鐘，再按上面的 ⟳'),
           h('li', null, h('b', null, '之前匯款的訂單'), '：換帳號那一頁的下面，可以用電話查'),
-          h('li', null, h('b', null, '都找不到'), '：用下單時的脆或 LINE 私訊團主，請他把訂單改到這個帳號')),
-        res.preview ? null : h('button', { class: 'btn full', type: 'button', onclick: () => copy(ask, '複製好了，用下單時的脆或 LINE 私訊給團主，不要貼在群組') }, '📋 複製要問團主的話'),
-        s.contact ? h('p', { class: 'fine' }, '團主：', h('strong', null, s.contact)) : null));
+          h('li', null, h('b', null, '都找不到'), '：' + GB.askAdmin() + '，請他把訂單改到這個帳號')),
+        res.preview ? null : [
+          GB.adminMail() ? h('a', { class: 'btn full', href: GB.mailTo('查不到訂單', ask) }, '✉️ 寫信給系統管理者') : null,
+          h('button', { class: 'btn ghost full', type: 'button', onclick: () => copy(ask, '複製好了，貼到信裡再寄出，不要貼在群組') }, '📋 沒跳出信箱？複製信的內容')]));
       view.appendChild(h('p', { class: 'fine', style: 'text-align:center' }, h('a', { href: 'privacy.html' }, '隱私權政策')));
       return;
     }
@@ -1039,7 +1049,7 @@
       if (gmail > 0) view.appendChild(gmailHint(gmail));
     }
     view.appendChild(h('p', { class: 'fine', style: 'text-align:center' },
-      s.contact ? '有問題找團主：' + s.contact + '・' : '', h('a', { href: 'privacy.html' }, '隱私權政策')));
+      s.contact ? '有問題請' + GB.askAdmin() + '・' : '', h('a', { href: 'privacy.html' }, '隱私權政策')));
   }
 
   // 試用版：旁邊的團主後台改了資料，這裡馬上跟著更新

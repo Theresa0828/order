@@ -54,6 +54,21 @@ const fullPhone = /09\d{8}/;
   const me = rows().find((r) => /@/.test(r[F.email]) && /^09\d{8}$/.test(r[F.phone]) && String(r[F.payLast5]).length === 5);
   const email = String(me[F.email]);
 
+  await test('有問題找誰：沒登入只拿得到「聯絡方式」；填信箱就寫寄信、填別的照寫；兩邊的字一樣；沒有「私訊團主」', async () => {
+    const say = (c) => { E.setSetting('聯絡方式', c); E.cache.clear(); return gas.askAdmin_(); };
+    const web = (c) => { win.localStorage.setItem('gb_contact', c); return win.GB.askAdmin(); };
+    const want = { 'help@example.com': '寄信給系統管理者 help@example.com', '信箱：help@example.com（系統管理者）': '寄信給系統管理者 help@example.com', 'Threads @demo_id': '聯絡系統管理者（Threads @demo_id）', '': '聯絡系統管理者' };
+    Object.keys(want).forEach((c) => { assert.strictEqual(say(c), want[c]); assert.strictEqual(web(c), want[c]); });
+    say('help@example.com');
+    const real = JSON.parse(gas.doPost({ postData: { contents: '{"action":"contact"}' } }).getContent());
+    assert.deepStrictEqual(real, { ok: true, contact: 'help@example.com' });
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(await mock('', 'contact'))), real);
+    for (let i = 0; i < 5; i++) gas.doPost({ postData: { contents: '{"action":"lookup","phone":"0900000999","last5":"00000"}' } });
+    assert.match(JSON.parse(gas.doPost({ postData: { contents: '{"action":"lookup","phone":"0900000999","last5":"00000"}' } }).getContent()).message, /或寄信給系統管理者 help@example\.com$/);
+    ['docs/assets/consumer.js', 'docs/assets/common.js', 'docs/assets/admin.js', 'docs/assets/mock.js', 'apps-script/Code.gs'].forEach((f) => assert.ok(!/私訊(給)?團主/.test(fs.readFileSync(path.join(__dirname, '..', f), 'utf8')), f));
+    E.cache.clear();
+  });
+
   await test('消費者（Gmail 登入）：只拿到自己的訂單，欄位只有該給的，姓名電話遮蔽', () => {
     const res = call(email, 'myOrders');
     assert.ok(res.ok, JSON.stringify(res));

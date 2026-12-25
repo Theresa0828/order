@@ -1159,12 +1159,13 @@
     if (req.action === 'mockBreak') return bkBreak(Number(req.n));
     if (req.action === 'mockRebuild') { const x = load(); bkOf(x).master = false; save(x); return { ok: true }; }
     if (bkOf(load()).master) return err('MASTER', '系統維護中，請稍後再試');
-    const settings0 = Object.assign({ title: '一滴成島', notice: '', contact: 'Threads @xiii__y' }, HM);
+    const settings0 = Object.assign({ title: '一滴成島', notice: '', contact: 'help@example.com' }, HM);
+    if (req.action === 'contact') return { ok: true, contact: settings0.contact };
     if (req.action === 'lookup') {
       const p = String(req.phone || '').replace(/\D/g, '');
       const l = String(req.last5 || '').replace(/\D/g, '');
       if (!/^09\d{8}$/.test(p) || !/^\d{5}$/.test(l)) return err('BAD_REQUEST', '請輸入 10 碼手機號碼和 5 碼匯款末五碼');
-      if ((fails[p] || 0) >= 5) return err('LIMIT', '這支電話試太多次了，請 1 小時後再試，或私訊團主');
+      if ((fails[p] || 0) >= 5) return err('LIMIT', '這支電話試太多次了，請 1 小時後再試，或寄信給系統管理者 ' + settings0.contact);
       const db = load();
       const mine = db.rows.filter((r) => String(r[F.phone]) === p);
       if (!mine.some((r) => String(r[F.payLast5]).split('/').includes(l))) {
@@ -1216,7 +1217,7 @@
     const email = tok.slice(5);
     const db = load();
     const isAdmin = ADMINS.includes(email);
-    const settings = Object.assign({ title: '一滴成島', notice: '', contact: 'Threads @xiii__y' }, HM);
+    const settings = Object.assign({ title: '一滴成島', notice: '', contact: 'help@example.com' }, HM);
 
     if (req.action === 'setStore') {
       return setStore(db, db.rows.find((r) => r[F.orderId] === req.orderId), req, (r) => normEmail(r[F.email]) === normEmail(email), '消費者（' + email + '）');

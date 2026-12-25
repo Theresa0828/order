@@ -698,6 +698,13 @@
     }).catch((e) => { clear(btn).appendChild(h('p', null, e.message)); });
   }
 
+  // ---------- 有問題找誰（「設定」的「聯絡方式」）：信箱不寫在公開的網頁檔裡，從後端拿，這支手機記著 ----------
+  const MAIL = /[^\s@：:（(]+@[^\s@]+\.[A-Za-z]{2,}/;
+  const contact = () => String(ls.get('gb_contact') || '').trim();
+  const adminMail = () => (contact().match(MAIL) || [''])[0];
+  const askAdmin = () => (adminMail() ? '寄信給系統管理者 ' + adminMail() : '聯絡系統管理者' + (contact() ? '（' + contact() + '）' : '')); // 和 Code.gs 的 askAdmin_ 一樣
+  const mailTo = (subject, body) => 'mailto:' + adminMail() + '?subject=' + encodeURIComponent(subject) + (body ? '&body=' + encodeURIComponent(body) : '');
+
   // ---------- 呼叫後端 ----------
   // open = true：不用登入的查詢（電話＋末五碼）
   async function api(action, payload, open) {
@@ -722,7 +729,7 @@
       }
       if (!r.ok) throw new Error('伺服器忙碌中（' + r.status + '），請稍後再試');
       try { res = await r.json(); } catch (e) {
-        throw new Error('伺服器回應不正確，請稍後再試；一直這樣請私訊團主'); // 例：Google 用量超過時回傳的是網頁，不是資料
+        throw new Error('伺服器回應不正確，請稍後再試；一直這樣請' + askAdmin()); // 例：Google 用量超過時回傳的是網頁，不是資料
       }
     }
     if (!res.ok) {
@@ -731,6 +738,8 @@
       if (res.error === 'AUTH') ss.del(TOKEN_KEY);
       throw e;
     }
+    const c = res.settings ? res.settings.contact : res.contact;
+    if (c !== undefined) ls.set('gb_contact', String(c || ''));
     return res;
   }
 
@@ -758,5 +767,5 @@
       h('span', null, lab.over ? lab.until + ' 到期。' + (helper ? '先不要寄，等團主重印再重新貼' : '到全家機台重印，再請出貨幫手重新貼') : lab.until + ' 前要到全家櫃檯交寄，過期要重印'));
   }
 
-  window.GB = { labelBar, askSent, CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, normPhone, normEmail, wish, phoneBad, phoneOk, ship, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, inApp, handleInAppBrowser, loginScene, renderSignIn, getToken, signOut, api, mockBanner, decodeJwt };
+  window.GB = { labelBar, askSent, CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, normPhone, normEmail, wish, phoneBad, phoneOk, ship, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, inApp, handleInAppBrowser, loginScene, renderSignIn, getToken, signOut, askAdmin, adminMail, mailTo, api, mockBanner, decodeJwt };
 })();
