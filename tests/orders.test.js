@@ -37,7 +37,7 @@ const srcSheet = (code) => {
 const colOf = (code, header) => srcSheet(code).getDataRange().getValues()[0].indexOf(header) + 1;
 const sync = (p) => Object.fromEntries(call(owner, 'sync', p || {}).report.map((r) => [r.product, r]));
 
-test('系統管理者：權限和團主一樣，身分分得出來；出貨幫手和消費者不能改單、補單', () => {
+test('系統管理者：改單、補單的權限和團主一樣，身分分得出來；出貨幫手和消費者不能改單、補單', () => {
   const res = call(SYS, 'adminList');
   assert.ok(res.ok);
   const me = res.staff.find((x) => x.email === SYS);

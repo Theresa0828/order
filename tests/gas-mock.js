@@ -99,6 +99,14 @@ class MockSheet {
     return m;
   }
   getMaxRows() { return Math.max(this.maxRows, this.data.length); }
+  deleteRows(at, n) { // 和 Google 一樣：不能把標題以外的列刪光
+    if (at < 2 || n < 1 || at + n - 1 > this.getMaxRows()) throw new Error('範圍錯誤');
+    if (this.getMaxRows() - n < 2) throw new Error('您無法刪除所有未凍結的列');
+    const max = this.getMaxRows() - n;
+    this.data.splice(at - 1, n);
+    this.maxRows = max;
+    this.writes++;
+  }
   insertRowsAfter(_after, n) { this.maxRows = this.getMaxRows() + n; }
   getMaxColumns() { return Math.max(this.maxCols || 26, this.getLastColumn()); }
   insertColumnsAfter(_after, n) { this.maxCols = this.getMaxColumns() + n; }
@@ -241,7 +249,7 @@ function createEnv(opts = {}) {
   const names = Object.keys(env);
   const exportsList = ['doPost', 'migrateShipFlow', 'storeHint_', 'storeKey_', 'doGet', 'setup', 'createDemoData', 'syncAll_', 'syncNow', 'clearTestData', 'readOrders_',
     'normEmail_', 'askAdmin_', 'initialPayStatus_', 'amountCheck_', 'parsePay_', 'parseLast5_', 'qtyOf_', 'unitPrice_', 'keyedHash_', 'sha256_', 'zhNum_', 'parseFormTime_', 'parseAdjust_', 'maskName_', 'maskPhone_', 'F', 'ORDER_FIELDS', 'SHEETS', 'autoSync', 'installAutoSync', 'applyLocalSources', 'moveProductOrders_', 'cleanHaomaiNo_', 'writeOrders_', 'bumpDataVersion_', 'readSources_', 'safeUrl_', 'normPhone_', 'publicSettings_', 'storeCheckOf_', 'checkStorePairs_', 'phoneMark_', 'phoneOk_', 'shipMark_', 'readMark_', 'sentMark_', 'sentDay_', 'publicShip_', 'publicOrder_', 'phoneBadText_', 'dataProblem_', 'exportProblem_', 'batchProblem_', 'shipHold_', 'setBatchInfo_', 'shipTime_', 'plans_', 'wishIndex_', 'wishOf_', 'wishSeen_', 'wishOpen_', 'wishKeys_', 'wishWord_, noteOver_', 'overOf_', 'overCut_', 'payUnits_', 'overLeft_', 'itemDue_', 'codBad_', 'codLocked_', 'payWayOf_', 'packRows_', 'samePack_', 'readMessages_', 'addDays_', 'today_', 'arriveOf_', 'planDates_', 'HOLIDAYS',
-    'testNotify', 'autoBackup', 'installAutoBackup', 'rebuildMaster', 'purgeBackups', 'bkIndex_', 'bkSaveIndex_', 'bkGood_'];
+    'testNotify', 'autoBackup', 'installAutoBackup', 'rebuildMaster', 'purgeBackups', 'bkIndex_', 'bkSaveIndex_', 'bkGood_', 'cleared_', 'testGroups_', 'codeBad_', 'bkAliveSources_'];
   // eslint-disable-next-line no-new-func
   const factory = new Function(...names, code + '\nreturn {' + exportsList.join(',') + '};');
   const gas = factory(...names.map((k) => env[k]));
