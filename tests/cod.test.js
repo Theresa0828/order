@@ -158,7 +158,7 @@ const fileDue = async (B, ids) => pile.due(await Promise.all(ids.map((id) => B.g
     const src = E2.master.getSheetByName('產品來源');
     const v = src.getDataRange().getValues();
     const at = [v.findIndex((r) => r[0] === 'F') + 1, v[0].indexOf('收款方式') + 1];
-    src.getRange(at[0], at[1]).setValue('');
+    src.getRange(at[0], at[1]).setValue('匯款');
     const sh = E2.files[v[at[0] - 1][2]].getSheets()[0];
     sh.appendRow(reply(1));
     E2.cache.clear();
@@ -171,12 +171,12 @@ const fileDue = async (B, ids) => pile.due(await Promise.all(ids.map((id) => B.g
   await test('改了「產品來源」的收款方式，舊訂單的金額不會被重算（取貨付款和匯款都是）', () => {
     const E2 = realEnv();
     addSource(E2, 'F', HEAD, [reply(0, { qty: '2' })]);
-    addSource(E2, 'G', HEAD, [reply(1, { qty: '2' })], { 收款方式: '' });
+    addSource(E2, 'G', HEAD, [reply(1, { qty: '2' })], { 收款方式: '匯款' });
     E2.call(E2.owner, 'sync');
     const src = E2.master.getSheetByName('產品來源');
     const v = src.getDataRange().getValues();
     const at = v[0].indexOf('收款方式') + 1;
-    src.getRange(v.findIndex((r) => r[0] === 'F') + 1, at).setValue('');
+    src.getRange(v.findIndex((r) => r[0] === 'F') + 1, at).setValue('匯款');
     src.getRange(v.findIndex((r) => r[0] === 'G') + 1, at).setValue('取貨付款');
     E2.cache.clear();
     const rep = E2.call(E2.owner, 'sync').report.filter((r) => 'FG'.includes(r.product));
@@ -188,7 +188,7 @@ const fileDue = async (B, ids) => pile.due(await Promise.all(ids.map((id) => B.g
     const E2 = realEnv();
     const many = (n) => Array.from({ length: n }, (_, i) => reply(i, { phone: '09000005' + String(i).padStart(2, '0') }));
     const fs1 = addSource(E2, 'F', HEAD, many(12));
-    const gs1 = addSource(E2, 'G', HEAD, many(12).concat([reply(20, { style: '看照片' })]), { 收款方式: '', 匯款加減: '+5-21' });
+    const gs1 = addSource(E2, 'G', HEAD, many(12).concat([reply(20, { style: '看照片' })]), { 收款方式: '匯款', 匯款加減: '+5-21' });
     E2.call(E2.owner, 'sync');
     const get = (c) => E2.gas.readOrders_().rows.filter((r) => r[F.product] === c).map(objOf);
     // 團主改過一筆的應收：之後也不能被動到
@@ -198,7 +198,7 @@ const fileDue = async (B, ids) => pile.due(await Promise.all(ids.map((id) => B.g
     const src = E2.master.getSheetByName('產品來源');
     const v = src.getDataRange().getValues();
     const set = (c, k, x) => src.getRange(v.findIndex((r) => r[0] === c) + 1, v[0].indexOf(k) + 1).setValue(x);
-    set('F', '收款方式', ''); set('F', '匯款加減', '+5-21'); set('G', '收款方式', '取貨付款'); set('G', '匯款加減', '+5');
+    set('F', '收款方式', '匯款'); set('F', '匯款加減', '+5-21'); set('G', '收款方式', '取貨付款'); set('G', '匯款加減', '+5');
     fs1.appendRow(reply(30)); gs1.appendRow(reply(31));
     E2.cache.clear();
     const rep = E2.call(E2.owner, 'sync').report.filter((r) => 'FG'.includes(r.product));
@@ -234,6 +234,25 @@ const fileDue = async (B, ids) => pile.due(await Promise.all(ids.map((id) => B.g
     assert.deepStrictEqual(['F', 'G', 'H', 'I'].map((c) => E2.gas.readOrders_().rows.filter((r) => r[F.product] === c).length), [0, 0, 0, 0]);
     const add = E2.call(E2.owner, 'addOrder', { product: 'F', reqId: 'abcdefgh1', reason: '測試', fields: { name: '王', phone: '0900000001', qty: 1, amount: 450, expected: 455 } });
     assert.match(add.message, /只能填「取貨付款」/);
+  });
+
+  await test('表單沒有匯款題目、又沒寫收款方式（空白，或根本沒有這一欄）：停下來問，不會叫客人去匯款', () => {
+    const E2 = realEnv();
+    E2.gas.createDemoData();
+    addSource(E2, 'F', HEAD, [reply(0)], { 收款方式: '' });
+    addSource(E2, 'G', HEAD, [reply(1)], { 收款方式: '匯款' });
+    addSource(E2, 'H', HEAD.concat('匯款末五碼'), [reply(2).concat('12345')], { 收款方式: '', '欄:匯款末五碼': '匯款末五碼' });
+    addSource(E2, 'I', HEAD.concat('匯款末五碼'), [reply(3).concat('12345')], { 收款方式: '' }); // 有題目、只是沒對應：照舊
+    const run = () => { E2.cache.clear(); return Object.fromEntries(E2.call(E2.owner, 'sync').report.map((r) => [r.product, r])); };
+    let rep = run();
+    assert.match(rep.F.message, /沒有匯款題目.*「收款方式」是空白.*請填「取貨付款」/);
+    assert.deepStrictEqual(['A', 'G', 'H', 'I'].map((c) => rep[c].ok), [true, true, true, true]);
+    const src = E2.master.getSheetByName('產品來源');
+    src.data[0][src.data[0].indexOf('收款方式')] = '收款方法'; // 標題打錯字
+    rep = run();
+    assert.match(rep.F.message, /找不到「收款方式」這一欄/);
+    assert.ok(rep.A.ok && rep.H.ok, '匯款的團不受影響');
+    assert.strictEqual(E2.gas.readOrders_().rows.filter((r) => r[F.product] === 'F').length, 0);
   });
 
   await test('舊的「產品來源」沒有「收款方式」欄、舊訂單沒有這一欄：照常運作，都算匯款', () => {

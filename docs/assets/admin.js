@@ -556,11 +556,12 @@
     if (hot.length) blocks.push({ k: 'todo', n: '!', name: '要處理', items: hot }); // 沒有就不用出現
 
     const pay = live.filter(STAGE.pay);
-    const old = pay.filter((o) => o.payStatus === '待對帳' && dayOf(o)).sort(byTime)[0];
+    const said = pay.filter((o) => o.payStatus === '待對帳'); // 填了匯款資料、真的可以對的；沒匯款的另外寫
+    const old = said.filter(dayOf).sort(byTime)[0];
     const payWait = old ? daysFrom(dayOf(old)) : 0;
     if (!codGroup(S.product)) blocks.push({ k: 'pay', n: '1', name: '對帳', go: () => go('pay'), items: !pay.length ? []
-      : payWait >= 3 ? [{ hot: true, rank: 3, tag: '等了 ' + payWait + ' 天', text: pay.length + ' 筆還沒對帳', verb: '去對帳', go: () => go('pay') }]
-        : [say(pay.length + ' 筆' + (old ? '等你對帳' : '，都沒填後五碼'), () => go('pay'))] });
+      : payWait >= 3 ? [{ hot: true, rank: 3, tag: '等了 ' + payWait + ' 天', text: said.length + ' 筆還沒對帳', verb: '去對帳', go: () => go('pay') }]
+        : [say([said.length ? said.length + ' 筆等你對帳' : '', pay.length > said.length ? pay.length - said.length + ' 筆還沒匯款' : ''].filter(Boolean).join('・'), () => go('pay'))] });
 
     const st = live.filter(STAGE.store);
     const wrong = st.filter((o) => storeBad(o) || phoneBad(o)).length;
@@ -568,8 +569,9 @@
 
     const bt = dueOf(true);
     const open = live.filter(S.plans ? toShip : STAGE.batch);
-    const next = S.plans ? open.map((o) => (S.plans[o.product] || {}).batchOn).filter(Boolean).sort()[0] : '';
-    if (!bt.length && open.length) bt.push(say(!S.plans ? open.length + ' 筆可以分批' : next ? '最近的一團 ' + GB.ship.md(next) + ' 分批' : '還沒選寄出日，商品到了再選', () => go('batch')));
+    const next = S.plans ? open.map((o) => (S.plans[o.product] || {}).batchOn).filter((d) => d && d >= GB.ship.today()).sort()[0] : '';
+    if (!bt.length && open.length) bt.push(say(!S.plans ? open.length + ' 筆可以分批' : next ? '最近的一團 ' + GB.ship.md(next) + ' 分批'
+      : open.some((o) => !S.plans[o.product]) ? '還沒選寄出日，商品到了再選' : open.length + ' 筆還沒排，有人回覆就能再排', () => go('batch'))); // 分批那天過了、批次也排好了，剩沒回覆的
     const wish = hasWish() ? live.filter(wishWait).length : 0;
     if (wish) bt.push(say(wish + ' 筆有特別要求，先選怎麼寄', () => go('wish')));
     blocks.push({ k: 'batch', n: '3', name: '分批', go: () => go('batch'), items: bt });
@@ -726,6 +728,7 @@
   const sameCount = (o) => (closed(o) ? 0 : SAME.get(PID.get(o.orderId) + '|' + o.product) || 0);
   function showPerson(o) {
     S.q.all = o.phone || o.email || o.name || o.orderId;
+    S.odd = false; // 之前只看「不是 Gmail」的話，會找不到這個人
     go('all');
   }
 
@@ -2869,6 +2872,12 @@
     const say = h('p', { class: 'li-say', role: 'status' });
     const bad = h('p', { class: 'lg-err', role: 'alert' });
     const btn = h('button', { class: 'btn go big full', type: 'button', onclick: () => send() });
+    const pick = h('fieldset', { class: 'li-os' }, h('legend', null, '要改哪幾筆'), os.map((o) => h('label', null,
+      h('input', { type: 'checkbox', checked: on.has(o.orderId), onchange: (e) => { if (e.target.checked) on.add(o.orderId); else on.delete(o.orderId); draw(); } }),
+      h('span', null, pname(o.product) + '　', h('small', null, o.orderId + '・' + (o.name || '沒有姓名') + '・' + stageText(o)[0])))));
+    const moved = new Map(); // 真的改到的訂單 → 原本的帳號。分兩次才存好，也要能全部改回去
+    let busy = false;
+    const lock = (v) => { busy = v; input.disabled = v; pick.disabled = v; }; // 存的時候不能改，不然會送出兩個不同的帳號
     const val = () => String(input.value).replace(/\s+/g, '').toLowerCase();
     const draw = () => {
       const v = val();
@@ -2879,14 +2888,16 @@
       btn.disabled = !on.size;
     };
     const send = async () => {
+      if (busy) return;
       const v = val();
-      const fail = (t) => { bad.textContent = t; draw(); input.focus(); };
+      const fail = (t) => { lock(false); bad.textContent = t; draw(); input.focus(); };
       if (!emailOk(v)) return fail(v ? 'Email 格式不對，請再看一次' : '請填他的 Google 帳號');
       const list = os.filter((o) => on.has(o.orderId)).map((o) => get(o.orderId)).filter(Boolean);
-      const before = list.map((o) => [o.orderId, o.email]);
+      const before = new Map(list.map((o) => [o.orderId, o.email]));
       const ch = list.map((o) => change(o, { email: v })).filter((c) => Object.keys(c.fields).length);
       if (!ch.length) return fail('這幾筆本來就是這個帳號');
       // 等 Google 那邊真的存好才說「改好了」，因為接著就要貼給客人
+      lock(true);
       btn.disabled = true;
       btn.textContent = '儲存中…';
       let res;
@@ -2895,26 +2906,25 @@
         return fail('沒有存到：' + e.message);
       }
       applyRows(res.rows);
+      res.results.forEach((r) => { if (r.ok && !moved.has(r.orderId)) moved.set(r.orderId, before.get(r.orderId)); });
       const miss = res.results.filter((r) => !r.ok).length;
       if (miss) { await loadAll(true); return fail('有 ' + miss + ' 筆剛剛被改過，還沒存到，請再按一次'); }
       sheet.close();
       render();
-      const undo = async () => { await save(before.filter(([id, e]) => e && get(id)).map(([id, e]) => change(get(id), { email: e }))); render(); toast('已改回原本的帳號'); };
+      const undo = async () => { await save(Array.from(moved).filter(([id, e]) => e && get(id)).map(([id, e]) => change(get(id), { email: e }))); render(); toast('已改回原本的帳號'); };
       const text = '你的訂單改好了，現在可以自己登入看：\n' + (isGmail(v) ? '' : '1. 先用 ' + v + ' 申請 Google 帳號（免費、不用換信箱）：\nhttps://accounts.google.com/SignUpWithoutGmail\n2. 再打開訂單查詢頁：\n')
         + new URL(CONSUMER_URL, location.href).href + '\n按「使用 Google 帳戶登入」，選 ' + v;
-      const again = before.every(([, e]) => e) ? h('button', { class: 'btn ghost', type: 'button', onclick: () => { done.remove(); undo(); } }, '改錯了，改回去') : null;
+      const again = Array.from(moved.values()).every(Boolean) ? h('button', { class: 'btn ghost', type: 'button', onclick: () => { done.remove(); undo(); } }, '改錯了，改回去') : null;
       const done = h('div', { class: 'sheet-bg', onclick: (e) => { if (e.target === done) done.remove(); } }, h('div', { class: 'sheet li-done', role: 'dialog', 'aria-label': '改好了' },
-        GB.doneMark(' play'), h('h2', null, who + ' 的 ' + ch.length + ' 筆改好了'), h('p', null, '把這段貼給他：'), h('div', { class: 'li-text' }, text),
+        GB.doneMark(' play'), h('h2', null, who + ' 的 ' + Array.from(moved.keys()).filter((id) => get(id) && get(id).email === v).length + ' 筆改好了'), h('p', null, '把這段貼給他：'), h('div', { class: 'li-text' }, text),
         h('button', { class: 'btn go big full', type: 'button', onclick: async () => { await copyText(text); done.remove(); } }, '📋 複製'), again));
       document.body.appendChild(done);
     };
     const sheet = formSheet('幫 ' + who + ' 改登入帳號', [
       h('p', null, '現在用：', h('b', null, now.join('、') || '（沒有 Email，登入不了）')),
       h('div', { class: 'form' }, h('label', null, '改成他的 Google 帳號', input)), say, bad,
-      h('div', { class: 'note' }, h('b', null, '先確認是本人'), h('br'), '請他用下單時的脆或 LINE 帳號私訊你，再說出手機號碼。改錯人，別人就看得到他的訂單。'),
-      h('fieldset', { class: 'li-os' }, h('legend', null, '要改哪幾筆'), os.map((o) => h('label', null,
-        h('input', { type: 'checkbox', checked: on.has(o.orderId), onchange: (e) => { if (e.target.checked) on.add(o.orderId); else on.delete(o.orderId); draw(); } }),
-        h('span', null, pname(o.product) + '　', h('small', null, o.orderId + '・' + (o.name || '沒有姓名') + '・' + stageText(o)[0])))))], btn, () => !!val());
+      h('div', { class: 'note' }, h('b', null, '先確認是本人'), h('br'), '請他用下單時的脆或 LINE 帳號私訊你，再說出完整的手機號碼（末 3 碼群組裡看得到，不能只對末 3 碼）。改錯人，別人就看得到他的訂單。'),
+      pick], btn, () => !!val());
     draw();
     input.focus();
   }

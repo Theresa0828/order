@@ -32,6 +32,7 @@
   function showSignIn(message) {
     const prev = byPhone; // 查詢失敗時保留剛剛打的號碼，不用重打
     byPhone = null;
+    tab = 'all'; // 換一個人看，回到第一個分頁
     clear(view);
     atLogin(true);
     const mem = lastLogin();
@@ -975,7 +976,7 @@
 
     if (!res.orders.length) {
       const who = res.email || res.phone;
-      const ask = '團主您好，我登入訂單查詢頁，但看不到訂單。\n我登入的帳號：' + who + '\n下單時填的姓名：\n下單時填的手機末 3 碼：\n麻煩幫我把訂單改到這個帳號，謝謝！';
+      const ask = '團主您好，我登入訂單查詢頁，但看不到訂單。\n我登入的帳號：' + who + '\n下單時填的姓名：\n下單時填的手機（10 個數字都要寫）：\n下單時用的脆或 LINE 帳號：\n麻煩幫我把訂單改到這個帳號，謝謝！';
       view.appendChild(h('div', { class: 'card empty-c' },
         h('h2', null, '這個帳號沒有訂單'),
         h('p', { class: 'ec-who' }, '你現在用 ', h('b', null, who), ' 登入'),
@@ -983,8 +984,8 @@
         h('ul', { class: 'ec-ul' },
           h('li', null, h('b', null, '剛填完表單'), '：等 10 分鐘，再按上面的 ⟳'),
           h('li', null, h('b', null, '之前匯款的訂單'), '：換帳號那一頁的下面，可以用電話查'),
-          h('li', null, h('b', null, '都找不到'), '：請團主把訂單改到這個帳號')),
-        res.preview ? null : h('button', { class: 'btn full', type: 'button', onclick: () => copy(ask, '複製好了，貼給團主' + (s.contact ? '（' + s.contact + '）' : '')) }, '📋 複製要問團主的話'),
+          h('li', null, h('b', null, '都找不到'), '：用下單時的脆或 LINE 私訊團主，請他把訂單改到這個帳號')),
+        res.preview ? null : h('button', { class: 'btn full', type: 'button', onclick: () => copy(ask, '複製好了，用下單時的脆或 LINE 私訊給團主，不要貼在群組') }, '📋 複製要問團主的話'),
         s.contact ? h('p', { class: 'fine' }, '團主：', h('strong', null, s.contact)) : null));
       view.appendChild(h('p', { class: 'fine', style: 'text-align:center' }, h('a', { href: 'privacy.html' }, '隱私權政策')));
       return;
@@ -1021,7 +1022,9 @@
     }
 
     const n = (k) => (k === 'all' ? all.length : all.filter((x) => x.pr.tab === k).length);
-    view.appendChild(h('div', { class: 'prod-tabs ctabs', role: 'tablist' }, TABS.filter(([k]) => k !== 'pay' || !all.every((x) => isCod(x.o))).map(([k, label]) => h('button', {
+    const tabs = TABS.filter(([k]) => k !== 'pay' || !all.every((x) => isCod(x.o))); // 全部都是取貨付款：沒有「對帳中」
+    if (!tabs.some(([k]) => k === tab)) tab = 'all';
+    view.appendChild(h('div', { class: 'prod-tabs ctabs', role: 'tablist' }, tabs.map(([k, label]) => h('button', {
       class: tab === k ? 'on' : '', role: 'tab', 'aria-selected': tab === k ? 'true' : 'false',
       onclick: () => { tab = k; render(); },
     }, label, h('span', { class: 'cnt' }, n(k))))));

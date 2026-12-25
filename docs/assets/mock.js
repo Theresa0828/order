@@ -1146,6 +1146,7 @@
       [F.name]: text(a.姓名), [F.phone]: GB.normPhone(a.電話), [F.variant]: opt, [F.qty]: qty, [F.amount]: price * qty, [F.expected]: price * qty + FORM.adjust, [F.social]: [a['脆 ID'], a['LINE 社群暱稱']].map(text).filter(Boolean).join(' '),
       [F.buyerNote]: text(a.備註), [F.payStatus]: '下單成功', [F.shipStatus]: '未匯入', [F.amountCheck]: GB.pile.COD, [F.payWay]: GB.pile.COD, [F.importedAt]: t, [F.updatedAt]: t, [F.updatedBy]: '自動更新', [F.version]: 1 });
     db.rows.push(r);
+    db.nextRow[formP.code] = n + 1; // 之後假的更新接著編，編號才不會重複
     db.log.push([t, '自動更新', '同步新增', r[F.orderId], '', '', formP.name + ' 新增 1 筆']);
     save(db);
     return { ok: true, orderId: r[F.orderId] };

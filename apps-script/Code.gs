@@ -3709,23 +3709,27 @@ function readSources_() {
       haomaiUrl: safeUrl_(r[col['好賣+連結']]),
       adjust: parseAdjust_(r[col['匯款加減']]),
       payWay: payWayOf_(col[SOURCE_PAY_HEAD] === undefined ? '' : r[col[SOURCE_PAY_HEAD]]) || '',
+      payWayNone: col[SOURCE_PAY_HEAD] === undefined ? '找不到「收款方式」這一欄（標題要剛好是這四個字）' : String(r[col[SOURCE_PAY_HEAD]]).trim() ? '' : '的「收款方式」是空白',
       payWayBad: payWayOf_(col[SOURCE_PAY_HEAD] === undefined ? '' : r[col[SOURCE_PAY_HEAD]]) === null ? '「產品來源」' + code + ' 的「收款方式」只能填「取貨付款」，或留空白（先匯款）' : '',
       map: map,
     };
   });
 }
 
-/** 「收款方式」：空白 → ''（先匯款）；取貨付款 → 取貨付款；其他字看不懂 → null（這一團先不同步，不可以默默當成匯款） */
+/** 「收款方式」：空白、匯款 → ''（先匯款）；取貨付款 → 取貨付款；其他字看不懂 → null（這一團先不同步，不可以默默當成匯款） */
 function payWayOf_(v) {
   var s = toHalf_(String(v === null || v === undefined ? '' : v)).replace(/\s+/g, '');
-  return s === '' ? '' : s === PAY_COD ? PAY_COD : null;
+  return s === '' || s === '匯款' ? '' : s === PAY_COD ? PAY_COD : null;
 }
 /** 取貨付款的團設定有沒有問題（空字串＝沒有）。有問題就整團不同步，免得少收錢 */
 function codSourceProblem_(src, header) {
   if (src.payWayBad) return src.payWayBad;
-  if (src.payWay !== PAY_COD) return '';
-  var name = '「' + src.name + '」是取貨付款，';
   var set = MAP_COLS.filter(function (m) { return ['payLast5', 'payAmount', 'payTime'].indexOf(m[0]) >= 0 && src.map[m[0]]; });
+  if (src.payWay !== PAY_COD) { // 表單完全沒有匯款題目，又沒寫收款方式：多半是取貨付款忘了填。先停下來，不然會叫客人去匯款，而且訂單進來後就改不回來
+    return !set.length && src.payWayNone && !header.some(function (h) { return /五碼|5\s*碼|匯款|轉帳/.test(toHalf_(h)); })
+      ? '「' + src.name + '」的表單沒有匯款題目，但「產品來源」' + src.payWayNone + '。取貨付款的團請填「取貨付款」；真的要先匯款請填「匯款」' : '';
+  }
+  var name = '「' + src.name + '」是取貨付款，';
   if (set.length) return name + '「產品來源」的「' + set[0][1] + '」要留空白';
   if (header.some(function (h) { return /五碼|5\s*碼/.test(toHalf_(h)); })) return name + '表單不能有「末五碼」題目，請把那一題刪掉（回應試算表的那一欄也要刪）';
   if (src.adjust < 0) return name + '「匯款加減」不能是負的（現在是 ' + src.adjust + '），會少收錢。包材 5 元請填 +5';

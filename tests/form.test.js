@@ -254,6 +254,16 @@ async function testAsync(name, fn) { try { await fn(); results.push(['✔', name
     assert.ok((await M.call('admin@demo.tw', 'sync')).ok);
     assert.strictEqual(M.rows().filter((r) => r[0].startsWith('G-')).length, 2);
   });
+  await testAsync('試用表單和假資料同一團：填單和假的更新輪流做，訂單編號不會重複', async () => {
+    const M = mockEnv({ 團名: '小魚燈籠吊飾', 款式: [['藍色', 450], ['橘色', 450]], 每人上限: 3, 總數: 0 });
+    for (let i = 0; i < 6; i++) {
+      const r = await M.send({ email: 'w' + i + '@gmail.com', 姓名: '測試', 電話: '090000060' + i, 款式: '藍色 $450', 數量: '1' });
+      assert.ok(r.ok, r.message);
+      assert.ok((await M.call('admin@demo.tw', 'sync')).ok);
+    }
+    const ids = M.rows().map((r) => r[0]);
+    assert.strictEqual(new Set(ids).size, ids.length);
+  });
 
   results.forEach(([m, n, e]) => console.log(m, n, e ? '\n   ' + (e.stack || String(e)).split('\n').slice(0, 12).join('\n   ') : ''));
   const bad = results.filter((r) => r[0] === '✘').length;
