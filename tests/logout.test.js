@@ -84,6 +84,40 @@ const KEY = 'gb_id_token';
   assert.strictEqual(p.reloads, 1);
 }
 
+// 5b 在這一頁按登入的（不是帶著登入打開的）：別頁登出後，記憶體裡也不能還留著登入
+{
+  const s = {};
+  const admin = open(s, { API_URL: '' });
+  admin.GB.ss.set(KEY, 'mock:a@example.com');
+  assert.ok(admin.GB.getToken());
+  admin.leave();
+  delete s[KEY]; // 別頁登出；就算那一頁是舊版、沒有記下登出時間，也要擋得住
+  assert.strictEqual(admin.GB.getToken(), null);
+  admin.back(true);
+  assert.strictEqual(admin.reloads, 1);
+}
+
+// 5c 有的手機瀏覽器回到舊畫面時沒有標示 persisted，一樣要擋
+{
+  const s = { [KEY]: jwt('a@example.com', 60) };
+  const admin = open(s);
+  admin.back(false);
+  assert.strictEqual(admin.reloads, 0, '第一次打開不重來');
+  admin.leave();
+  open(s).GB.signOut();
+  admin.back(false);
+  assert.strictEqual(admin.reloads, 1);
+}
+
+// 5d 儲存空間被封鎖：照舊存在記憶體，這一頁還是能用
+{
+  const p = open(null, { API_URL: '' });
+  p.GB.ss.set(KEY, 'mock:a@example.com');
+  assert.ok(p.GB.getToken());
+  p.GB.ss.del(KEY);
+  assert.strictEqual(p.GB.getToken(), null);
+}
+
 // 6 離開的時候登入過期了：重來
 {
   const s = { [KEY]: jwt('a@example.com', 60) };

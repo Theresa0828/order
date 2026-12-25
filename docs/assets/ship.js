@@ -54,7 +54,7 @@
     render();
     if (changed || push) window.scrollTo(0, 0);
   }
-  window.addEventListener('popstate', () => { readUrl(); S.q = ''; render(); window.scrollTo(0, 0); });
+  window.addEventListener('popstate', () => { if (first) return; readUrl(); S.q = ''; render(); window.scrollTo(0, 0); });
 
   // ============ 登入與載入 ============
   function showSignIn(msg) {
@@ -79,7 +79,7 @@
       h('button', { class: 'btn ghost', style: 'margin-top:12px', onclick: () => GB.signOut() }, '換帳號登入')));
   }
 
-  let first = true;
+  let first = true; // 還沒拿到清單（沒登入、剛登出）：按上一頁不能把登入畫面換成空的清單
   async function load(keep) {
     if (!keep) clear(root).appendChild(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), '載入中'));
     try {

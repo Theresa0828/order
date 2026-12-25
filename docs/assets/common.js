@@ -43,13 +43,14 @@
 
   function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); return el; }
 
-  // 瀏覽器儲存空間：被封鎖時（無痕、內嵌頁面）改存在記憶體，不會壞掉
+  // 瀏覽器儲存空間：被封鎖時（無痕、內嵌頁面）改存在記憶體，不會壞掉。
+  // 存得進去就不能在記憶體多留一份：別頁登出後，這一頁會以為還登入著
   function store(kind) {
     const mem = {};
     const st = () => { try { return window[kind]; } catch (e) { return null; } };
     return {
       get: (k) => { try { const v = st().getItem(k); return v === null ? (mem[k] || null) : v; } catch (e) { return mem[k] || null; } },
-      set: (k, v) => { mem[k] = v; try { st().setItem(k, v); } catch (e) { /* 只存在記憶體 */ } },
+      set: (k, v) => { mem[k] = v; try { st().setItem(k, v); if (st().getItem(k) === String(v)) delete mem[k]; } catch (e) { /* 只存在記憶體 */ } },
       del: (k) => { delete mem[k]; try { st().removeItem(k); } catch (e) { /* ignore */ } },
     };
   }
@@ -630,8 +631,8 @@
   // 按「上一頁」時，瀏覽器會把離開前的畫面原封不動叫回來。離開後登出過、換過人或登入過期，就不能再給人看
   let leftAs = null;
   window.addEventListener('pagehide', () => { leftAs = [ss.get(TOKEN_KEY), ss.get(OUT_KEY)]; });
-  window.addEventListener('pageshow', (e) => {
-    if (e.persisted && leftAs && (getToken() !== leftAs[0] || ss.get(OUT_KEY) !== leftAs[1])) startOver();
+  window.addEventListener('pageshow', () => { // leftAs 有值＝離開過又回來（第一次打開是空的）
+    if (leftAs && (getToken() !== leftAs[0] || ss.get(OUT_KEY) !== leftAs[1])) startOver();
   });
 
   let gisLoading = null;
