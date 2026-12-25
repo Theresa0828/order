@@ -15,7 +15,7 @@ const ASK = ['text', 'long', 'choice']; // 會變成回應試算表一欄的題�
 class Item {
   constructor(type) { this.type = type; this.title = ''; }
   setImage(b) { this.blob = b; return this; } setAlignment() { return this; }
-  setTitle(t) { this.title = t; return this; } getTitle() { return this.title; }
+  setTitle(t) { this.title = t; return this; } getTitle() { return this.title; } getType() { return this.type; }
   setHelpText(t) { this.help = t; return this; } setRequired(b) { this.required = b; return this; }
   setChoiceValues(v) { this.options = v; return this; } showOtherOption(b) { this.other = b; return this; }
   setValidation(v) { this.valid = v; return this; }
@@ -63,7 +63,7 @@ function run(E, more) {
   let slept = 0;
   const ctx = {
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (k in saved ? saved[k] : null), setProperty: (k, v) => { saved[k] = String(v); } }) },
-    FormApp: { openById: (id) => forms.find((f) => f.id === id), create: (n, p) => { const f = new Form(E.files, n, p); f.id = 'FORM' + forms.length; forms.push(f); return f; }, createTextValidation: () => { const v = { t: null, setHelpText() { return v; }, requireTextMatchesPattern(p) { v.t = new RegExp(p); return v; }, build() { return v.t; } }; return v; }, DestinationType: { SPREADSHEET: 1 }, Alignment: { CENTER: 1 } },
+    FormApp: { openById: (id) => forms.find((f) => f.id === id), create: (n, p) => { const f = new Form(E.files, n, p); f.id = 'FORM' + forms.length; forms.push(f); return f; }, createTextValidation: () => { const v = { t: null, setHelpText() { return v; }, requireTextMatchesPattern(p) { v.t = new RegExp(p); return v; }, build() { return v.t; } }; return v; }, DestinationType: { SPREADSHEET: 1 }, ItemType: { TEXT: 'text', PAGE_BREAK: 'page' }, Alignment: { CENTER: 1 } },
     SpreadsheetApp: { flush() {}, create: E.env.SpreadsheetApp.create, openById: (id) => { const f = E.files[id]; return (more || {}).慢 && slept < more.慢 ? { getSheets: () => [] } : f; } },
     Utilities: { sleep() { slept++; }, base64Decode: (t) => Buffer.from(t, 'base64'), newBlob: (b, type, name) => ({ b, type, name }) }, console: { log() {} },
   };
@@ -158,12 +158,13 @@ test('表單寫的金額＝系統算的＝好賣+檔案；照印出來的「產�
   want.forEach((w, i) => assert.strictEqual(E.gas.itemDue_([rows[i]]) + 39, w.pay));
 });
 
+const CODE = '一滴成島 💧 群內優先 驗證碼';
 const VIP = { 團名: '測試勳章', 款式: [['三個一組', 195]], 款式說明: '一組 3 個', 單位: '組', 每人上限: 1, 總數: 180, VIP驗證碼: 'Drop島2027' };
 
 test('VIP：第一頁只有驗證碼，不對就不能往下；不分大小寫', () => {
   const { form, err } = run(newEnv(), VIP);
   assert.strictEqual(err, '');
-  assert.deepStrictEqual(form.items.map((i) => [i.type, i.title]).slice(0, 3), [['text', 'VIP 驗證碼'], ['page', '下單資料'], ['text', '姓名']]);
+  assert.deepStrictEqual(form.items.map((i) => [i.type, i.title]).slice(0, 3), [['text', CODE], ['page', '下單資料'], ['text', '姓名']]);
   const c = form.items[0];
   assert.strictEqual(c.required, true);
   assert.deepStrictEqual(['Drop島2027', ' drop島2027 ', 'DROP島2027', 'Drop島202', 'Drop島20277', 'xDrop島2027', '', 'Drop島 2027'].map((x) => c.valid.test(x)), [true, true, true, false, false, false, false, false]);
@@ -175,7 +176,8 @@ test('每人限購 1 組：不問數量；每個帳號只能填一次；說明�
   const real = run(newEnv(), Object.assign({}, VIP, { 測試: false }));
   assert.deepStrictEqual([real.form.one, real.form.again, real.form.pub], [true, false, false]);
   assert.ok(!real.form.items.some((i) => i.title === '數量'));
-  assert.match(real.form.description, /一組 \$195，取貨時付 \$239/);
+  assert.match(real.form.description, /・一組 \$195＋包材 5 元＋運費 39 元，取貨時付 \$239/);
+  assert.match(real.form.items.find((i) => i.title === '款式').help, /^一組 3 個。一組 \$195＋包材 5 元＋好賣\+運費 39 元，取貨時付 \$239$/);
   assert.match(real.form.description, /每人限購 1 組。共 180 組/);
   assert.match(real.form.description, /前 180 份成立.*同一支手機只算最早/);
   assert.match(real.form.description, /會在 LINE 社群公告名單.*名單上有你，才算買到/);
@@ -195,7 +197,7 @@ test('限購 1 組的訂單：同步後是 1 組 $195、取貨付 $239，不會�
   const E = newEnv();
   const { form, out, ctx } = run(E, VIP);
   connect(E, printed(out));
-  form.fill(0, { 'VIP 驗證碼': 'drop島2027', 姓名: '測試甲', 電話: '0900000501', '脆 ID': '@demo_id', 'LINE 社群暱稱': '小測試', 款式: '三個一組 $195' });
+  form.fill(0, { [CODE]: 'drop島2027', 姓名: '測試甲', 電話: '0900000501', '脆 ID': '@demo_id', 'LINE 社群暱稱': '小測試', 款式: '三個一組 $195' });
   assert.match(E.call(E.owner, 'sync').report.find((r) => r.product === 'F').message, /找不到工作表「匯入名單」/); // 還沒排名單，誰都不會進系統
   ctx['公告名單']();
   const rep = E.call(E.owner, 'sync').report.find((r) => r.product === 'F');
@@ -209,7 +211,7 @@ test('限購 1 組的訂單：同步後是 1 組 $195、取貨付 $239，不會�
 });
 
 const LAST = { 測試: false, 總數: 5 };
-const man = (n, more) => Object.assign({ 'VIP 驗證碼': 'drop島2027', 姓名: '測試' + n, 電話: '09000006' + String(n).padStart(2, '0'), '脆 ID': 'demo_' + n, 'LINE 社群暱稱': '無', 款式: '三個一組 $195' }, more);
+const man = (n, more) => Object.assign({ [CODE]: 'drop島2027', 姓名: '測試' + n, 電話: '09000006' + String(n).padStart(2, '0'), '脆 ID': 'demo_' + n, 'LINE 社群暱稱': '無', 款式: '三個一組 $195' }, more);
 const tabOf = (E, form, name) => { const ss = Object.values(E.files).find((f) => f.getSheets().includes(form.sheet)); const s = ss.getSheetByName(name); return s ? s.getDataRange().getValues() : null; };
 const fSync = (E) => { const r = E.call(E.owner, 'sync').report.find((x) => x.product === 'F'); assert.ok(r.ok && r.verified, r.message); return E.gas.readOrders_().rows; };
 const posted = (E, form) => tabOf(E, form, '公告名單').map((r) => String(r[0]));
@@ -318,6 +320,23 @@ test('正式表單有人填以後，不小心又按到「建立表單」：不�
   assert.match(名單(), /共 1 名/);
 });
 
+test('團主自己改過表單：驗證碼那題改了標題，照樣拿得掉；姓名那幾題改了標題，會停下來說是哪一題', () => {
+  const { form, 名單, 開放, g } = start(6);
+  const code = form.items[0], name = form.items.find((i) => i.title === '姓名');
+  code.title = '團主改的標題';
+  name.title = '真實姓名';
+  assert.throws(名單, /找不到這幾題：姓名/);
+  g.第二波數量 = 1;
+  assert.throws(開放, /找不到這幾題：姓名/);
+  assert.strictEqual(form.getResponses().length, 6); // 停下來時什麼都還沒動
+  name.title = '姓名';
+  名單();
+  const n = form.items.length;
+  assert.match(開放(), /拿掉的題目：團主改的標題/);
+  assert.ok(!form.items.includes(code) && form.items.length === n - 2, '只拿掉驗證碼和換頁');
+  assert.strictEqual(form.items[0].title, '姓名');
+});
+
 test('有人取消要遞補：總數加 1，下一位排進來，前面不變', () => {
   const { E, form, 名單, g } = start(7);
   名單(); fSync(E);
@@ -376,7 +395,7 @@ test('照片放在最上面，不會變成回應的一欄', () => {
   const { form, err } = run(newEnv(), Object.assign({ code: code.replace('var 照片 = ``', 'var 照片 = `\nQUJD\nREVG\n`') }, VIP));
   assert.strictEqual(err, '');
   assert.deepStrictEqual([form.items[0].type, form.items[0].title, String(form.items[0].blob.b), form.items[0].blob.type], ['image', '測試勳章', 'ABCDEF', 'image/jpeg']);
-  assert.deepStrictEqual(form.sheet.getDataRange().getValues()[0], ['時間戳記', '電子郵件地址', 'VIP 驗證碼', '姓名', '電話', '款式', '脆 ID', 'LINE 社群暱稱', '備註']);
+  assert.deepStrictEqual(form.sheet.getDataRange().getValues()[0], ['時間戳記', '電子郵件地址', CODE, '姓名', '電話', '款式', '脆 ID', 'LINE 社群暱稱', '備註']);
 });
 
 test('VIP 驗證碼、總數填錯會停下來', () => {

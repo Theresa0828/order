@@ -30,7 +30,7 @@ ${items.map(ask).join('\n')}<p class="b">${k ? '<button class="w" data-go="-1">�
 const NEXT = '<button id="next">用同一個帳號去查訂單 ›</button>';
 const POST = ['money_', 'surname_', 'when_', 'who_', 'postText_'].map((n) => ctx[n].toString()).join('\n') + '\nconst TWO_CHAR = ' + JSON.stringify(ctx.TWO_CHAR) + ';';
 const out = process.argv[3] || 'demo/dist/form.html';
-const demo = { 'VIP 驗證碼': 'test1234', 姓名: '魏試填', 電話: '0900000777', '脆 ID': 'demo_vip', 'LINE 社群暱稱': '小試', 備註: '' };
+const demo = { [ctx.CODE_TITLE]: 'test1234', 姓名: '魏試填', 電話: '0900000777', '脆 ID': 'demo_vip', 'LINE 社群暱稱': '小試', 備註: '' };
 // 試用後台多一團：名稱、價錢、上限都和表單一樣
 const cfg = path.join(path.dirname(out), 'config.js');
 if (fs.existsSync(cfg)) fs.writeFileSync(cfg, fs.readFileSync(cfg, 'utf8').replace(/\n?window\.APP_CONFIG\.DEMO_FORM = .*\n?/, '') + '\nwindow.APP_CONFIG.DEMO_FORM = ' + JSON.stringify({ name: g.團名, opts: g.款式, max: g.每人上限, total: g.總數, adjust: g.包材 }) + ';\n');

@@ -119,7 +119,8 @@ function formText_(g, second) {
   var vip = g.VIP驗證碼 && !second;
   var prices = g.款式.map(function (x) { return x[1]; }).filter(function (p, i, a) { return a.indexOf(p) === i; }).sort(function (a, b) { return a - b; });
   var pay = [];
-  if (g.每人上限 === 1) pay = prices.map(function (p) { return '・' + (prices.length > 1 ? '單價 ' + money_(p) + ' 的：' : '一' + g.單位 + ' ' + money_(p) + '，') + '取貨時付 ' + money_(p + g.包材 + g.運費); });
+  var sum = function (p, ship) { return '一' + g.單位 + ' ' + money_(p) + (g.包材 ? '＋包材 ' + g.包材 + ' 元' : '') + (g.運費 ? '＋' + ship + ' ' + g.運費 + ' 元' : '') + '，取貨時付 ' + money_(p + g.包材 + g.運費); };
+  if (g.每人上限 === 1) pay = prices.map(function (p) { return '・' + (prices.length > 1 ? '單價 ' + money_(p) + ' 的：取貨時付 ' + money_(p + g.包材 + g.運費) : sum(p, '運費')); });
   else prices.forEach(function (p) {
     if (prices.length > 1) pay.push('單價 ' + money_(p) + ' 的：');
     for (var n = 1; n <= g.每人上限; n++) pay.push('・' + n + ' ' + g.單位 + '：取貨時付 ' + money_(p * n + g.包材 + g.運費));
@@ -151,12 +152,12 @@ function formText_(g, second) {
       '收到了，不用匯款！', '', '請等 10 分鐘，再用填這張表單的 Google 帳號登入這裡，核對手機、填取貨門市：', g.查詢網址, '', '沒填門市，團主不能寄出。',
     ]).concat(['', NO_SHOW]).join('\n'),
     items: (vip ? [
-      { type: 'text', title: CODE_TITLE, help: '這次先開放給 VIP。輸入團主給你的驗證碼，才能繼續往下填', required: true, rule: codeRule_(g.VIP驗證碼), wrong: '驗證碼不對，請再看一次團主給你的訊息' },
+      { type: 'text', title: CODE_TITLE, help: '這次先開放給群內。輸入團主給你的驗證碼，才能繼續往下填', required: true, rule: codeRule_(g.VIP驗證碼), wrong: '驗證碼不對，請再看一次團主給你的訊息' },
       { type: 'page', title: CODE_NEXT, help: '' },
     ] : []).concat([
       { type: 'text', title: '姓名', help: '寄件會用這個名字，請填真實姓名', required: true },
       { type: 'text', title: '電話', help: '09 開頭，共 10 個數字。包裹到店會傳簡訊到這支手機', required: true, rule: '^09[0-9]{8}$', wrong: '手機要 09 開頭，共 10 個數字，中間不要加 - 或空格' },
-      { type: 'choice', title: '款式', help: g.款式說明 || '', required: true, options: g.款式.map(function (x) { return x[0] + ' $' + x[1]; }) }, // 系統只認有 $ 的單價，不要拿掉
+      { type: 'choice', title: '款式', help: [g.款式說明, g.每人上限 === 1 && prices.length === 1 ? sum(prices[0], '好賣+運費') : ''].filter(String).join('。'), required: true, options: g.款式.map(function (x) { return x[0] + ' $' + x[1]; }) }, // 系統只認有 $ 的單價，不要拿掉
     ], g.每人上限 === 1 ? [] : [
       { type: 'choice', title: '數量', help: '每人最多 ' + g.每人上限 + ' ' + g.單位, required: true, options: Array.apply(null, Array(g.每人上限)).map(function (_, i) { return String(i + 1); }) },
     ], [
@@ -267,6 +268,7 @@ function 公告名單() {
   if (!listed_(g)) throw new Error('這一團沒有填「總數」，不用排名單，訂單會自動進系統');
   var f = saved_(g);
   var form = FormApp.openById(f.form);
+  checkTitles_(g, form);
   var sheet = SpreadsheetApp.openById(f.sheet);
   var p = pick_(g, f, form, sheet);
   if (!p.listed.length && !p.add.length) throw new Error('這張表單還沒有人填：' + form.getEditUrl());
@@ -328,6 +330,7 @@ function 開放給大家() {
   if (!listed_(g)) throw new Error('這一團沒有填「總數」');
   if (!(g.第二波數量 > 0)) throw new Error('先在上面「第二波數量」填這次要再賣幾' + g.單位 + '，存檔再執行');
   var f = saved_(g);
+  checkTitles_(g, FormApp.openById(f.form));
   if (f.開好了) throw new Error('已經開放過了，不用再執行。額滿後請選「公告名單」');
   var form = FormApp.openById(f.form);
   var sheet = SpreadsheetApp.openById(f.sheet);
@@ -341,7 +344,7 @@ function 開放給大家() {
   var now = pick_(g, f, form, sheet);
   now.lost.forEach(function (x) { form.deleteResponse(x.id); });
 
-  form.getItems().filter(function (x) { return x.getTitle() === CODE_TITLE || x.getTitle() === CODE_NEXT; }).reverse().forEach(function (x) { form.deleteItem(x); });
+  var gone = codePage_(g, form).map(function (x) { var t = x.getTitle(); form.deleteItem(x); return t; });
   var text = formText_(g, true);
   form.setDescription(text.description).setConfirmationMessage(text.done);
   closeText_(form, closedText_(g, true));
@@ -353,6 +356,7 @@ function 開放給大家() {
   var left = form.getResponses().length;
   var out = [
     '✅ 可以開放給大家了：驗證碼拿掉了，說明也改成第二波 ' + quota_(g, f) + ' ' + g.單位,
+    '　拿掉的題目：' + (gone.join('、') || '（沒有）') + '。最上面的說明換成小程式裡的版本，您在表單上改過的字要再改一次',
     '　第一波買到的 ' + f.第二波.base + ' 位：不能再填',
     '　第一波沒買到的 ' + now.lost.length + ' 份：舊的不算，他們可以再填一次，和大家一起照時間排',
     '',
@@ -364,9 +368,14 @@ function 開放給大家() {
   return out;
 }
 
-var CODE_TITLE = 'VIP 驗證碼';
+var CODE_TITLE = '一滴成島 💧 群內優先 驗證碼';
 var CODE_NEXT = '下單資料';
 var NICK = 'LINE 社群暱稱';
+
+/** 題目的標題改過，系統就讀不到那一題：先停下來 */
+function checkTitles_(g, form) { var has = form.getItems().map(function (x) { return x.getTitle(); }); var miss = head_(g).slice(2).filter(function (t) { return has.indexOf(t) < 0; }); if (miss.length) throw new Error('表單上找不到這幾題：' + miss.join('、') + '。標題被改過或刪掉了，請改回來再執行一次（題目下面的說明可以改）'); }
+/** 驗證碼那一頁：第一個換頁，和它前面的填空題（照片留著）。照位置找，標題改過也找得到 */
+function codePage_(g, form) { var all = form.getItems(); var at = all.map(function (x) { return x.getType(); }).indexOf(FormApp.ItemType.PAGE_BREAK); return all.slice(0, at + 1).filter(function (x, i) { return i === at || (x.getType() === FormApp.ItemType.TEXT && head_(g).indexOf(x.getTitle()) < 0); }); }
 
 function key_(g) { return (g.測試 ? '測試｜' : '正式｜') + g.團名; }
 function save_(g, f) { PropertiesService.getScriptProperties().setProperty(key_(g), JSON.stringify(f)); }
