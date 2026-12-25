@@ -214,8 +214,8 @@ const LAST = { 測試: false, 總數: 5 };
 const man = (n, more) => Object.assign({ [CODE]: 'drop島2027', 姓名: '測試' + n, 電話: '09000006' + String(n).padStart(2, '0'), '脆 ID': 'demo_' + n, 'LINE 社群暱稱': '無', 款式: '三個一組 $195' }, more);
 const tabOf = (E, form, name) => { const ss = Object.values(E.files).find((f) => f.getSheets().includes(form.sheet)); const s = ss.getSheetByName(name); return s ? s.getDataRange().getValues() : null; };
 const fSync = (E) => { const r = E.call(E.owner, 'sync').report.find((x) => x.product === 'F'); assert.ok(r.ok && r.verified, r.message); return E.gas.readOrders_().rows; };
-const posted = (E, form) => tabOf(E, form, '公告名單').map((r) => String(r[0]));
-const tails = (E, form) => posted(E, form).filter((x) => /^\d+｜/.test(x)).map((x) => x.split('｜').pop());
+const posted = (E, form, tab) => tabOf(E, form, tab || '公告名單').map((r) => String(r[0]));
+const tails = (E, form, tab) => posted(E, form, tab).filter((x) => /^\d+｜/.test(x)).map((x) => x.split('｜').pop());
 /** 建好、接上系統、第 1～n 個人填好 */
 const start = (n, g) => { const E = newEnv(); const r = run(E, Object.assign({}, VIP, LAST, g)); connect(E, printed(r.out)); for (let i = 1; i <= n; i++) r.form.fill(i, man(i)); return Object.assign(r, { E, 名單: () => r.ctx['公告名單'](), 開放: () => r.ctx['開放給大家'](), g: r.ctx['這一團'] }); };
 
@@ -266,6 +266,7 @@ test('第二波：沒買到的 VIP 要重填才算、沒有優先；買過的不
   名單();
   const before = fSync(E).map((r) => r.slice(0, 8).join());
   assert.throws(() => form.fill(6, man(6)), /已經填過/); // 開放之前還不能重填
+  const first = posted(E, form);
   const log = 開放();
   assert.match(log, /買到的 5 位：不能再填/);
   assert.match(log, /沒買到的 2 份：舊的不算/);
@@ -288,8 +289,11 @@ test('第二波：沒買到的 VIP 要重填才算、沒有優先；買過的不
   assert.match(l2, /多收了 1 份/);
   assert.match(l2, /共 7 筆/);
   assert.match(l2, /貼到脆和 LINE 社群/);
-  assert.match(posted(E, form)[0], /第二波前 2 名名單/);
-  assert.deepStrictEqual(tails(E, form), ['631', '606']); // 只列第二波，照時間；沒重填的 7 號不在
+  const W2 = '公告名單（第二波）';
+  assert.ok(l2.includes('「' + W2 + '」那一頁'));
+  assert.deepStrictEqual(posted(E, form), first, '第一波的公告要留著，不能被第二波蓋掉');
+  assert.match(posted(E, form, W2)[0], /第二波前 2 名名單/);
+  assert.deepStrictEqual(tails(E, form, W2), ['631', '606']); // 只列第二波，照時間；沒重填的 7 號不在
   const F = E.gas.F;
   const rows = fSync(E);
   assert.deepStrictEqual(rows.slice(0, 5).map((r) => r.slice(0, 8).join()), before);

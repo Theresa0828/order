@@ -77,7 +77,7 @@ function listed_(g) { return g.總數 > 0; }
 /** 名單公告在哪裡：VIP 都在 LINE 社群；開放給大家以後，有人沒加社群，脆也要貼 */
 function where_(g, second) { return g.VIP驗證碼 && !second ? ' LINE 社群' : '脆和 LINE 社群'; }
 var LIST_TAB = '匯入名單'; // 系統讀這一頁
-var POST_TAB = '公告名單'; // 貼到社群的字
+var POST_TAB = '公告名單', POST_TAB_2 = '公告名單（第二波）'; // 貼到社群的字。兩波各一頁，才不會蓋掉第一波的
 
 /** 每個 Google 帳號只能填一次。有限量的團，測試表單也一樣，才試得到「買過的不能再填」 */
 function once_(g) { return g.每人上限 === 1 && (!g.測試 || listed_(g)); }
@@ -204,7 +204,7 @@ function responseTab_(sheet) {
   for (var i = 0; i < 6; i++) {
     if (i) Utilities.sleep(2500);
     SpreadsheetApp.flush();
-    var tab = SpreadsheetApp.openById(sheet.getId()).getSheets().filter(function (s) { return s.getLastColumn() > 2 && s.getName() !== LIST_TAB && s.getName() !== POST_TAB; })[0];
+    var tab = SpreadsheetApp.openById(sheet.getId()).getSheets().filter(function (s) { return s.getLastColumn() > 2 && [LIST_TAB, POST_TAB, POST_TAB_2].indexOf(s.getName()) < 0; })[0];
     if (tab) return tab;
   }
   return null;
@@ -294,7 +294,8 @@ function 公告名單() {
   if (keys_(onList_(g, list)) !== keys_(want)) throw new Error('「匯入名單」和算出來的不一樣，先不要公告。請把這一段貼給幫你維護的人');
 
   var wave = want.slice(base_(f));
-  var post = sheet.getSheetByName(POST_TAB) || sheet.insertSheet(POST_TAB);
+  var tab = f.第二波 ? POST_TAB_2 : POST_TAB;
+  var post = sheet.getSheetByName(tab) || sheet.insertSheet(tab);
   var lines = postText_(g, wave, f.第二波).split('\n').map(function (t) { return [t]; });
   post.clearContents();
   if (lines.length > post.getMaxRows()) post.insertRowsAfter(post.getMaxRows(), lines.length);
@@ -310,7 +311,7 @@ function 公告名單() {
       '',
       '接下來（照順序，先匯入再公告，客人才不會登入後看不到）：',
       '　1. 「產品來源」這一團的「啟用」改成「是」（第一次才要）→ 到後台按「更新訂單」→ 看這一團是不是共 ' + want.length + ' 筆',
-      '　2. 打開 ' + sheet.getUrl() + ' →「公告名單」那一頁 → 點最上面的 A 選整欄 → 複製 → 貼到' + where_(g, f.第二波),
+      '　2. 打開 ' + sheet.getUrl() + ' →「' + tab + '」那一頁 → 點最上面的 A 選整欄 → 複製 → 貼到' + where_(g, f.第二波),
       '⚠ 「匯入名單」那一頁不要排序、刪除或插入列',
     ]).join('\n');
   console.log(out);
