@@ -107,21 +107,22 @@ function formText_(g) {
     ], g.款式說明 ? ['📌 ' + g.款式說明 + '。'] : [], [
       '📌 ' + (g.每人上限 === 1 ? '每人限購 1 ' : '每人最多 ' + g.每人上限 + ' ') + g.單位 + '。' + (g.總數 ? '共 ' + g.總數 + ' ' + g.單位 + '，' : '') + (g.截止 ? g.截止 + '截止，額滿會提早關單。' : '額滿就關單。'),
     ], g.總數 ? ['📌 照送出時間排，前 ' + g.總數 + ' 份成立。最後一刻很多人同時送出，可能會多收幾份，多的不會出貨，團主會通知你。'] : [], list.length > 1 && g.每人上限 > 1 ? ['📌 一張表單選一款。想要兩款請填兩次，備註寫「併單」，可以裝同一包，運費只收一次。'] : [], [
-      '📌 請用 Gmail 填。之後查訂單、填取貨門市，要用同一個 Gmail 登入。',
+      '📌 要登入 Google 帳號才能填。之後查訂單、填取貨門市，要用同一個帳號登入。',
       '📌 送出後不能自己修改，要改請私訊團主。',
     ]).join('\n'),
-    done: ['收到了，不用匯款！', '', '請等 10 分鐘，再用剛剛填的 Gmail 登入這裡，核對手機、填取貨門市：', g.查詢網址, '', '沒填門市，團主不能寄出。'].join('\n'),
+    done: ['收到了，不用匯款！', '', '請等 10 分鐘，再用填這張表單的 Google 帳號登入這裡，核對手機、填取貨門市：', g.查詢網址, '', '沒填門市，團主不能寄出。'].join('\n'),
     items: (g.VIP驗證碼 ? [
-      { type: 'code', title: 'VIP 驗證碼', help: '這次先開放給 VIP。輸入團主給你的驗證碼，才能繼續往下填', required: true, code: g.VIP驗證碼 },
+      { type: 'text', title: 'VIP 驗證碼', help: '這次先開放給 VIP。輸入團主給你的驗證碼，才能繼續往下填', required: true, rule: codeRule_(g.VIP驗證碼), wrong: '驗證碼不對，請再看一次團主給你的訊息' },
       { type: 'page', title: '下單資料', help: '' },
     ] : []).concat([
       { type: 'text', title: '姓名', help: '寄件會用這個名字，請填真實姓名', required: true },
-      { type: 'phone', title: '電話', help: '09 開頭，共 10 個數字。包裹到店會傳簡訊到這支手機', required: true },
+      { type: 'text', title: '電話', help: '09 開頭，共 10 個數字。包裹到店會傳簡訊到這支手機', required: true, rule: '^09[0-9]{8}$', wrong: '手機要 09 開頭，共 10 個數字，中間不要加 - 或空格' },
       { type: 'choice', title: '款式', help: g.款式說明 || '', required: true, options: g.款式.map(function (x) { return x[0] + ' $' + x[1]; }) }, // 系統只認有 $ 的單價，不要拿掉
     ], g.每人上限 === 1 ? [] : [
       { type: 'choice', title: '數量', help: '每人最多 ' + g.每人上限 + ' ' + g.單位, required: true, options: Array.apply(null, Array(g.每人上限)).map(function (_, i) { return String(i + 1); }) },
     ], [
-      { type: 'text', title: '社群帳號', help: '可以不填。脆或 LINE 的名字，方便團主找你', required: false },
+      { type: 'text', title: '脆 ID', help: '脆（Threads）個人頁上的英文帳號，例：abc_123。沒有用脆就填「無」', required: true, rule: '^\\s*(@?[A-Za-z0-9._]{2,30}|無)\\s*$', wrong: '只要填英文帳號，不用貼網址。沒有用脆就填「無」' },
+      { type: 'text', title: 'LINE 社群暱稱', help: '你在我們 LINE 社群裡顯示的名字。沒有加入就填「無」', required: true },
       { type: 'long', title: '備註', help: '可以不填。請不要寫銀行帳號、身分證等資料', required: false },
     ]),
   };
@@ -142,12 +143,7 @@ function addItem_(form, it) {
     item = form.addParagraphTextItem();
   } else {
     item = form.addTextItem();
-    if (it.type === 'code') {
-      item.setValidation(FormApp.createTextValidation().setHelpText('驗證碼不對，請再看一次團主給你的訊息').requireTextMatchesPattern(codeRule_(it.code)).build());
-    }
-    if (it.type === 'phone') {
-      item.setValidation(FormApp.createTextValidation().setHelpText('手機要 09 開頭，共 10 個數字，中間不要加 -').requireTextMatchesPattern('^09[0-9]{8}$').build());
-    }
+    if (it.rule) item.setValidation(FormApp.createTextValidation().setHelpText(it.wrong).requireTextMatchesPattern(it.rule).build()); // 填錯就不能往下、不能送出
   }
   item.setTitle(it.title).setHelpText(it.help).setRequired(it.required);
 }
@@ -180,7 +176,7 @@ function sourceRow_(g, sheet, tab) {
   return [
     ['產品名稱', g.團名], ['回應試算表ID或網址', sheet.getUrl()], ['工作表名稱', tab ? tab.getName() : '表單回應 1'], ['啟用', '否'], ['匯款加減', '+' + g.包材], ['收款方式', '取貨付款'],
     ['欄:時間', head[0]], ['欄:Email', head[1]], ['欄:姓名', '姓名'], ['欄:電話', '電話'], ['欄:款式', '款式'], ['欄:數量', g.每人上限 === 1 ? '款式' : '數量'], ['欄:總金額', '款式'],
-    ['欄:匯款末五碼', ''], ['欄:匯款金額', ''], ['欄:匯款時間', ''], ['欄:社群帳號', '社群帳號'], ['欄:通知方式', ''], ['欄:取貨門市', ''], ['欄:消費者備註', '備註'],
+    ['欄:匯款末五碼', ''], ['欄:匯款金額', ''], ['欄:匯款時間', ''], ['欄:社群帳號', '脆 ID|LINE 社群暱稱'], ['欄:通知方式', ''], ['欄:取貨門市', ''], ['欄:消費者備註', '備註'],
   ];
 }
 

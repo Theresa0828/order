@@ -41,6 +41,7 @@ class Form {
     const row = this.asks().map((i) => {
       const v = a[i.title] || '';
       if (i.type === 'choice') assert.ok(i.options.includes(v), i.title + ' 沒有這個選項：' + v);
+      if (i.required) assert.ok(v, i.title + ' 必填');
       if (i.valid) assert.ok(i.valid.test(v), i.title);
       return v;
     });
@@ -78,11 +79,13 @@ function connect(E, src) {
 test('建出來的表單：只收需要的、不能改回覆、沒有「其他」、沒有匯款題目；手機格式會擋', () => {
   const { form, err } = run(newEnv());
   assert.strictEqual(err, '');
-  assert.deepStrictEqual(form.items.map((i) => [i.title, i.required]), [['姓名', true], ['電話', true], ['款式', true], ['數量', true], ['社群帳號', false], ['備註', false]]);
+  assert.deepStrictEqual(form.items.map((i) => [i.title, i.required]), [['姓名', true], ['電話', true], ['款式', true], ['數量', true], ['脆 ID', true], ['LINE 社群暱稱', true], ['備註', false]]);
   assert.deepStrictEqual([form.edits, form.email, form.one, form.summary, form.pub], [false, true, false, false, true]);
   assert.ok(form.items.filter((i) => i.type === 'choice').every((i) => i.other === false));
   const tel = form.items[1].valid;
-  assert.deepStrictEqual(['0900000001', '090000000', '09000000011', '0200000001', '0900-000001'].map((x) => tel.test(x)), [true, false, false, false, false]);
+  assert.deepStrictEqual(['0900000001', '090000000', '09000000011', '0200000001', '0900-000001', 'a', '09abcdefgh', '０９００００００００１'].map((x) => tel.test(x)), [true, false, false, false, false, false, false, false]);
+  const id = form.items.find((i) => i.title === '脆 ID').valid;
+  assert.deepStrictEqual(['demo_id.1', '@demo_id', '無', ' demo_id ', '小明', 'https://www.threads.net/@demo', '沒有', 'a', ''].map((x) => id.test(x)), [true, true, true, true, false, false, false, false, false]);
 });
 
 test('正式表單建好先不開放', () => {
@@ -130,7 +133,7 @@ test('表單寫的金額＝系統算的＝好賣+檔案；照印出來的「產�
 
   const want = [];
   [['藍色 $450', 450], ['限定橘色 $1200', 1200]].forEach(([opt, p]) => [1, 2, 3].forEach((n) => {
-    form.fill(want.length, { 姓名: '測試' + '甲乙丙丁戊己'[want.length], 電話: '090000050' + want.length, 款式: opt, 數量: String(n) });
+    form.fill(want.length, { 姓名: '測試' + '甲乙丙丁戊己'[want.length], 電話: '090000050' + want.length, '脆 ID': 'demo_' + want.length, 'LINE 社群暱稱': '暱稱' + want.length, 款式: opt, 數量: String(n) });
     want.push({ variant: opt.split(' ')[0], qty: n, amount: p * n, expected: p * n + 5, pay: p * n + 5 + 39 });
   }));
   const rep = E.call(E.owner, 'sync').report.find((r) => r.product === 'F');
@@ -174,12 +177,13 @@ test('限購 1 組的訂單：同步後是 1 組 $195、取貨付 $239，不會�
   const E = newEnv();
   const { form, out } = run(E, VIP);
   connect(E, printed(out));
-  form.fill(0, { 'VIP 驗證碼': 'drop島2027', 姓名: '測試甲', 電話: '0900000501', 款式: '三個一組 $195' });
+  form.fill(0, { 'VIP 驗證碼': 'drop島2027', 姓名: '測試甲', 電話: '0900000501', '脆 ID': '@demo_id', 'LINE 社群暱稱': '小測試', 款式: '三個一組 $195' });
   const rep = E.call(E.owner, 'sync').report.find((r) => r.product === 'F');
   assert.ok(rep.ok, rep.message);
   const F = E.gas.F;
   const r = E.gas.readOrders_().rows[0];
   assert.deepStrictEqual([r[F.variant], r[F.qty], r[F.amount], r[F.expected], r[F.payStatus], r[F.payRaw]], ['三個一組', 1, 195, 200, '下單成功', '']);
+  assert.strictEqual(r[F.social], '@demo_id 小測試'); // 兩題合在一格，團主搜尋哪一個都找得到
   assert.strictEqual(E.gas.itemDue_([r]) + 39, 239);
   assert.ok(!r.some((v) => /島2027/i.test(String(v))), '驗證碼不用存進訂單');
 });
@@ -188,7 +192,7 @@ test('照片放在最上面，不會變成回應的一欄', () => {
   const { form, err } = run(newEnv(), Object.assign({ code: code.replace('var 照片 = ``', 'var 照片 = `\nQUJD\nREVG\n`') }, VIP));
   assert.strictEqual(err, '');
   assert.deepStrictEqual([form.items[0].type, form.items[0].title, String(form.items[0].blob.b), form.items[0].blob.type], ['image', '測試勳章', 'ABCDEF', 'image/jpeg']);
-  assert.deepStrictEqual(form.sheet.getDataRange().getValues()[0], ['時間戳記', '電子郵件地址', 'VIP 驗證碼', '姓名', '電話', '款式', '社群帳號', '備註']);
+  assert.deepStrictEqual(form.sheet.getDataRange().getValues()[0], ['時間戳記', '電子郵件地址', 'VIP 驗證碼', '姓名', '電話', '款式', '脆 ID', 'LINE 社群暱稱', '備註']);
 });
 
 test('VIP 驗證碼、總數填錯會停下來', () => {

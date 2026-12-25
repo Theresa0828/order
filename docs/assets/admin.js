@@ -63,6 +63,8 @@
   const hmBack = (o) => { const m = String(o.noteInternal || '').match(HM_BACK); return m && o.shipStatus === '未匯入' ? m[1] || '沒寫原因' : ''; };
   // 特別要求（備註提到併單、面交，剛好多匯 21，同一個人下兩筆）：團主要先選怎麼寄才能分批。規則在 common.js 的 GB.wish
   const WISH_WAIT = '還沒選怎麼寄';
+  // 脆帳號前面加 @；他自己打了 @ 就不重複加。填「無 暱稱」（沒有脆）只寫暱稱
+  const socialTag = (v) => { const t = String(v).trim().replace(/\s+無$/, ''); return /^無(\s|$)/.test(t) ? t.replace(/^無\s*/, '') || '沒有社群帳號' : '@' + t.replace(/^@+/, ''); };
   const hasWish = () => S.fields.indexOf('wishSeen') >= 0; // 後端還是舊版就沒有
   const hmItem = () => Number(S.settings.hmItem) || 21;
   const hmShip = () => Number(S.settings.hmShip) || 0;
@@ -660,11 +662,11 @@
       key = h('div', { class: 'key name' }, hl(o.name || '（沒填姓名）', q));
     }
     const what = [S.product ? '' : pname(o.product), inPack(o).map((x) => [x.variant, x.qty > 1 || o.also ? '×' + x.qty : ''].filter(Boolean).join(' ')).join(' ＋ ')].filter(Boolean).join(' ');
-    const who = [o.name, o.social ? '@' + o.social : ''].filter(Boolean).join(' ');
+    const who = [o.name, o.social ? socialTag(o.social) : ''].filter(Boolean).join(' ');
     const info = opt.key === 'last5' || opt.key === 'haomai'
       ? [who, what]
       : opt.key === 'seq' ? [String(o.phone || '').replace(/\D/g, '').slice(-3) ? '末 3 碼 ' + String(o.phone).replace(/\D/g, '').slice(-3) : '', what]
-      : [o.social ? '@' + o.social : o.phone, what, opt.key === 'name+5' && o.payLast5 ? '後五碼 ' + o.payLast5 : '', o.haomaiNo ? '好賣+訂單 ' + o.haomaiNo : '', o.shipNo ? '寄件編號 ' + o.shipNo : ''];
+      : [o.social ? socialTag(o.social) : o.phone, what, opt.key === 'name+5' && o.payLast5 ? '後五碼 ' + o.payLast5 : '', o.haomaiNo ? '好賣+訂單 ' + o.haomaiNo : '', o.shipNo ? '寄件編號 ' + o.shipNo : ''];
     if (dateUI && timeText(o)) info.push('下單 ' + timeText(o));
     const payView = opt.key === 'last5' && o.expected !== '' && o.expected !== undefined;
     const flags = (opt.flags || []).slice();
@@ -960,7 +962,7 @@
     fill();
     const btn = (k, label, fn) => h('button', { class: 'btn w-go', type: 'button', disabled: k === 'pack' && !!no, onclick: fn }, h('b', null, label), sub[k]);
     return h('section', { class: 'card wish', 'data-id': a.orderId },
-      h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { class: 'key name' }, a.name || '（沒填姓名）'), h('div', { class: 'fine' }, [S.product ? '' : pname(a.product), a.social ? '@' + a.social : ''].filter(Boolean).join('・'))),
+      h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { class: 'key name' }, a.name || '（沒填姓名）'), h('div', { class: 'fine' }, [S.product ? '' : pname(a.product), a.social ? socialTag(a.social) : ''].filter(Boolean).join('・'))),
         h('button', { class: 'btn sm', type: 'button', onclick: () => showPerson(a) }, '看他的訂單')),
       h('div', { class: 'flags' }, whyPills(os)),
       os.map((o) => h('div', { class: 'w-one' },
@@ -1003,7 +1005,7 @@
     const act1 = (act, msg, undo) => sendWish(['setWish', { act, orderIds: idsOf(os) }], os, msg, ['setWish', { act: undo, orderIds: idsOf(os) }]);
     const tel = GB.normPhone(a.phone);
     return h('section', { class: 'card wish' + (done ? ' dim' : ''), 'data-id': a.orderId },
-      h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { class: 'key name' }, a.name || '（沒填姓名）'), h('div', { class: 'fine' }, [S.product ? '' : pname(a.product), a.social ? (a.notify ? a.notify + ' ' : '') + '@' + a.social : ''].filter(Boolean).join('・'))),
+      h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { class: 'key name' }, a.name || '（沒填姓名）'), h('div', { class: 'fine' }, [S.product ? '' : pname(a.product), a.social ? (a.notify ? a.notify + ' ' : '') + socialTag(a.social) : ''].filter(Boolean).join('・'))),
         done ? h('span', { class: 'pill green' }, '已面交') : null),
       a.phone ? h('a', { class: 'btn sm', href: 'tel:' + tel }, '📞 ' + a.phone) : null,
       os.map((o) => h('div', { class: 'w-one' },
@@ -2307,7 +2309,7 @@
       h('div', { class: 'top' },
         h('div', { class: 'key name' }, hl(names.join('／') || '（沒填姓名）', q.trim())),
         h('div', { class: 'amt' }, money(total))),
-      h('div', { class: 'info' }, uniq(os.map((o) => (o.social ? '@' + o.social : ''))).concat(uniq(os.map((o) => o.phone)), uniq(os.map((o) => o.email)))
+      h('div', { class: 'info' }, uniq(os.map((o) => (o.social ? socialTag(o.social) : ''))).concat(uniq(os.map((o) => o.phone)), uniq(os.map((o) => o.email)))
         .map((t, i) => [i ? '・' : '', hl(t, q.trim())])),
       p.store ? h('div', { class: 'fine' }, '🏪 ' + p.store) : null,
       h('div', { class: 'ol' }, os.map((o) => {
@@ -2523,7 +2525,7 @@
         h('button', { class: 'btn icon ib-back', type: 'button', 'aria-label': '回到清單', onclick: () => { S.thread = ''; renderBody(); } }, '‹'),
         h('b', { class: 'grow ib-who' }, o.name || '（沒填姓名）'), msgPill(stateOf(o)),
         h('button', { class: 'btn sm', type: 'button', onclick: () => openDetail(o.orderId) }, '訂單資料')),
-      h('div', { class: 'ib-info' }, [o.orderId, what, o.social ? '@' + o.social : o.phone].filter(Boolean).join('・')),
+      h('div', { class: 'ib-info' }, [o.orderId, what, o.social ? socialTag(o.social) : o.phone].filter(Boolean).join('・')),
       h('div', { class: 'ib-info' }, h('span', { class: 'pill ' + c }, t),
         cod(o) ? h('span', null, isMeet(o) ? '見面收 ' : '取貨付 ', h('b', null, codTotal(o))) : has(o.expected) ? h('span', null, '應匯 ', h('b', null, money(o.expected))) : null,
         has(o.payAmount) ? h('span', null, '他填 ', h('b', null, money(o.payAmount))) : null,
