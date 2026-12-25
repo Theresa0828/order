@@ -24,12 +24,12 @@ class Form {
   constructor(files, name, pub) { Object.assign(this, { files, name, pub, items: [], got: [], edits: true, email: false }); }
   add(t) { const i = new Item(t); this.items.push(i); return i; }
   addTextItem() { return this.add('text'); } addParagraphTextItem() { return this.add('long'); } addMultipleChoiceItem() { return this.add('choice'); }
-  addPageBreakItem() { return this.add('page'); } addImageItem() { return this.add('image'); } setCustomClosedFormMessage(t) { this.closed = t; return this; }
+  addPageBreakItem() { return this.add('page'); } addImageItem() { return this.add('image'); } setCustomClosedFormMessage(t) { if (!this.pub) throw new Error('資料更新表單無效。'); this.closed = t; return this; } // 真的 Google：沒發布就設會停下來
   setTitle(t) { this.title = t; return this; } setDescription(t) { this.description = t; return this; } setConfirmationMessage(t) { this.done = t; return this; }
   setCollectEmail(b) { this.email = b; return this; } collectsEmail() { return this.email; }
   setAllowResponseEdits(b) { this.edits = b; return this; } canEditResponse() { return this.edits; }
   setIsQuiz() { return this; } setLimitOneResponsePerUser(b) { this.one = b; return this; } setShowLinkToRespondAgain(b) { this.again = b; return this; } setPublishingSummary(b) { this.summary = b; return this; }
-  setPublished(b) { this.pub = b; return this; }
+  setPublished(b) { this.pub = b; return this; } isPublished() { return this.pub; }
   getId() { return this.id; } deleteItem(x) { const i = this.items.indexOf(x); assert.ok(i >= 0); this.items.splice(i, 1); }
   getResponses() { return this.got.slice(); }
   deleteResponse(id) { const n = this.got.length; this.got = this.got.filter((r) => r.getId() !== id); assert.strictEqual(this.got.length, n - 1); return this; }
@@ -185,10 +185,10 @@ test('每人限購 1 組：不問數量；每個帳號只能填一次；說明�
   assert.match(real.form.closed, /名單上有你才算買到/);
   assert.match(real.out, /回覆副本.*一律/);
   assert.match(real.out, /工作表名稱：匯入名單/);
-  assert.match(real.out, /回覆上限.*填 180/);
+  assert.match(real.out, /回覆限制.*填 180/);
   const t = run(newEnv(), VIP);
   assert.deepStrictEqual([t.form.one, t.form.pub], [true, true]);
-  assert.match(t.out, /填 2\n/);
+  assert.match(t.out, /填 2 →/);
 });
 
 test('限購 1 組的訂單：同步後是 1 組 $195、取貨付 $239，不會卡在要處理', () => {
@@ -267,7 +267,7 @@ test('第二波：沒買到的 VIP 要重填才算、沒有優先；買過的不
   const log = 開放();
   assert.match(log, /買到的 5 位：不能再填/);
   assert.match(log, /沒買到的 2 份：舊的不算/);
-  assert.match(log, /回覆上限改成 7 /); // 第一波 5 份還在＋第二波 2 份
+  assert.match(log, /回覆限制改成 7 /); // 第一波 5 份還在＋第二波 2 份
   assert.ok(!form.items.some((i) => /驗證碼|下單資料/.test(i.title)));
   assert.match(form.description, /每人限購 1 組。這次開放 2 組/);
   assert.match(form.description, /第一波買到的人不能再買。第一波沒買到的人可以再填一次/);
@@ -333,7 +333,7 @@ test('測試表單：兩個帳號就試得到整個流程', () => {
   assert.match(out, /測試怎麼試（要 2 個 Google 帳號/);
   assert.match(名單(), /共 1 名[\s\S]*多收了 1 份/);
   g.第二波數量 = 1;
-  assert.match(開放(), /回覆上限改成 2 /);
+  assert.match(開放(), /回覆限制改成 2 /);
   assert.throws(() => form.fill(1, man(1)), /已經填過/);
   form.fill(2, man(2, { at: new Date(Date.now() + 6e4) }));
   assert.match(名單(), /第二波的名單排好了，共 1 名/);

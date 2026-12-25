@@ -53,7 +53,7 @@ function 建立表單() {
 
   var problems = checkForm_(form);
   if (problems.length) throw new Error('表單建好了但檢查沒過，先不要開放：' + problems.join('；') + '。' + form.getEditUrl());
-  form.setCustomClosedFormMessage(closedText_(g));
+  closeText_(form, closedText_(g));
   save_(g, { form: form.getId(), sheet: sheet.getId() }); // 「公告名單」「開放給大家」要找得到這一張
   if (g.測試) form.setPublished(true);
 
@@ -63,6 +63,14 @@ function 建立表單() {
 }
 
 function closedText_(g, second) { return '現在沒有開放填寫：還沒開始，或是已經額滿。' + (listed_(g) ? '填過的人請看' + where_(g, second) + '公告的名單，名單上有你才算買到。' : '') + '有問題請私訊團主。'; }
+
+/** 設定「關單後顯示的字」。Google 只讓已發布的表單設，還沒發布的就先發布、設好馬上收回 */
+function closeText_(form, text) {
+  var on = form.isPublished();
+  if (!on) form.setPublished(true);
+  form.setCustomClosedFormMessage(text);
+  if (!on) form.setPublished(false);
+}
 
 /** 有限量的團：額滿後先公告前幾名，名單上的人才進系統 */
 function listed_(g) { return g.總數 > 0; }
@@ -224,7 +232,8 @@ function report_(g, form, sheet) {
     '⚠ 到編輯頁設定（Google 不讓小程式代設）：',
     '　設定 → 回覆 →「收集電子郵件地址」選「已驗證」。這樣客人填的一定是他登入得了的帳號，不會打錯',
     '　同一頁 →「把回覆副本寄給填的人」選「一律」（Google 的字可能有點不同）。客人填完就會自動收到一封信，裡面有表單說明和他填的內容',
-  ].concat(listed_(g) ? ['　回覆 → 設定結束日期或回覆上限 → 打開「達到指定回覆數之後」→ 填 ' + (g.測試 ? 2 : g.總數)] : [], last, listed_(g) ? [
+    '　上面的調色盤（自訂主題）→ 頁首「選擇圖片」→ 上傳橫幅；放好圖片，再設顏色 #E5763A',
+  ].concat(listed_(g) ? ['　右上角「' + (g.測試 ? '已發布' : '發布') + '」→「設定截止日或回覆限制」→ 選「達到指定回覆數之後」→ 填 ' + (g.測試 ? 2 : g.總數) + ' → 儲存 → 再按一次儲存'] : [], last, listed_(g) ? [
     '',
     '額滿以後：',
     '　1. 回來這裡，上面選「公告名單」→ 執行',
@@ -295,7 +304,7 @@ function 公告名單() {
     '✅ ' + (f.第二波 ? '第二波的' : '') + '名單排好了，共 ' + wave.length + ' 名（這次新增 ' + p.add.length + ' 名）',
   ].concat(p.dup.length ? ['', '⚠ 這幾份不算，沒有放進名單（手機或帳號已經買過，或同一支手機填了兩次）：'].concat(p.dup.map(who_)) : [],
     p.more.length ? ['', '⚠ 多收了 ' + p.more.length + ' 份，沒有放進名單：'].concat(p.more.map(who_), f.第二波 ? [] : ['　執行「開放給大家」以後，他們可以再填一次，和大家一起照時間排']) : [],
-    short > 0 ? ['', '⚠ 還差 ' + short + ' 名才滿 ' + quota_(g, f) + '。要繼續收，把表單的回覆上限改成 ' + (p.total + short) + '，打開接受回覆'] : [], [
+    short > 0 ? ['', '⚠ 還差 ' + short + ' 名才滿 ' + quota_(g, f) + '。要繼續收：表單右上角「已發布」→ 回覆限制改成 ' + (p.total + short) + '，打開「接受回應」→ 儲存'] : [], [
       '',
       '接下來（照順序，先匯入再公告，客人才不會登入後看不到）：',
       '　1. 「產品來源」這一團的「啟用」改成「是」（第一次才要）→ 到後台按「更新訂單」→ 看這一團是不是共 ' + want.length + ' 筆',
@@ -334,7 +343,8 @@ function 開放給大家() {
 
   form.getItems().filter(function (x) { return x.getTitle() === CODE_TITLE || x.getTitle() === CODE_NEXT; }).reverse().forEach(function (x) { form.deleteItem(x); });
   var text = formText_(g, true);
-  form.setDescription(text.description).setConfirmationMessage(text.done).setCustomClosedFormMessage(closedText_(g, true));
+  form.setDescription(text.description).setConfirmationMessage(text.done);
+  closeText_(form, closedText_(g, true));
   var nick = text.items.filter(function (x) { return x.title === NICK; })[0];
   form.getItems().filter(function (x) { return x.getTitle() === NICK; }).forEach(function (x) { x.setHelpText(nick.help); });
   f.開好了 = true;
@@ -346,7 +356,7 @@ function 開放給大家() {
     '　第一波買到的 ' + f.第二波.base + ' 位：不能再填',
     '　第一波沒買到的 ' + now.lost.length + ' 份：舊的不算，他們可以再填一次，和大家一起照時間排',
     '',
-    '接下來：打開 ' + form.getEditUrl() + ' → 回覆 → 把回覆上限改成 ' + (left + quota_(g, f)) + ' → 打開接受回覆',
+    '接下來：打開 ' + form.getEditUrl() + ' → 右上角「已發布」→ 把回覆限制改成 ' + (left + quota_(g, f)) + ' → 打開「接受回應」→ 儲存',
     '（表單裡還有第一波的 ' + left + ' 份，再收 ' + quota_(g, f) + ' 份就滿）',
     '額滿後，一樣執行「公告名單」。',
   ].join('\n');
