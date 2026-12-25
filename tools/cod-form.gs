@@ -147,7 +147,7 @@ function formText_(g, second) {
       NO_SHOW,
     ]).join('\n'),
     done: (listed_(g) ? [
-      '收到了，謝謝！還不代表買到，請等名單。', '',
+      '收到了，謝謝！還不代表買到，請等名單。' + (second ? '\n第一波名單上已經有您的，就是買到了，不用再填。' : ''), '', // 填過的帳號再打開，Google 顯示的也是這段
       '1. 額滿後，團主會在' + where_(g, second) + '公告前 ' + total + ' 名（送出時間、姓、手機末 3 碼）。',
       '2. 名單上有您，再照公告的網址登入，核對手機、填取貨門市。',
       '3. 名單上沒有您，就是這次沒買到，不用付錢。', '',
@@ -271,6 +271,7 @@ function 公告名單() {
   var g = 這一團;
   if (!listed_(g)) throw new Error('這一團沒有填「總數」，不用排名單，訂單會自動進系統');
   var f = saved_(g);
+  if (!(quota_(g, f) > 0)) throw new Error('已經開放第二波了，但上面的「第二波數量」是 0。請改回當時開放的數量，存檔再執行');
   var form = FormApp.openById(f.form);
   checkTitles_(g, form);
   var sheet = SpreadsheetApp.openById(f.sheet);

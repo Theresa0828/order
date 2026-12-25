@@ -185,6 +185,7 @@ test('每人限購 1 組：不問數量；每個帳號只能填一次；說明�
   assert.match(real.form.description, /會在 LINE 社群公告名單.*名單上有您，才算買到/);
   assert.ok(!/填「無」/.test(real.form.items.find((i) => i.title === 'LINE 社群暱稱').help), 'VIP 都在社群裡');
   assert.ok(!/https?:/.test(real.form.done), '填完先等名單，不要給查詢網址');
+  assert.ok(!/第一波/.test(real.form.done));
   assert.match(real.form.done, /前 180 名[\s\S]*信箱[\s\S]*貨到付款[\s\S]*黑名單/);
   assert.match(real.form.closed, /名單上有您才算買到/);
   assert.match(real.out, /回覆副本.*一律/);
@@ -302,12 +303,19 @@ test('第二波：沒買到的 VIP 要重填才算、沒有優先；買過的不
   assert.ok([form.description, form.done, form.closed].every((t) => /脆和 LINE 社群/.test(t)), '沒加社群的人要看得到名單');
   assert.match(form.items.find((i) => i.title === 'LINE 社群暱稱').help, /沒有加入就填「無」/);
 
+  // Google 對填過的帳號顯示的就是送出後那段字：第一波買到的人不能看了以為沒買到
+  assert.match(form.done, /還不代表買到[^\n]*\n第一波名單上已經有您的，就是買到了，不用再填/);
+
   const later = (m) => new Date(Date.now() + m * 6e4);
   assert.throws(() => form.fill(1, man(1)), /已經填過/); // 買過的帳號，Google 就擋下來
   form.fill(31, man(31, { at: later(1) })); // 新的人先填
   form.fill(32, man(1, { at: later(2), email: 'again@gmail.com' })); // 買過的人換帳號、同一支手機
   form.fill(6, man(6, { at: later(3) })); // 沒買到的 VIP 重填
   form.fill(33, man(33, { at: later(4) }));
+  g.第二波數量 = 0; // 重貼電腦上的檔案，數量變回 0
+  assert.throws(名單, /第二波數量/);
+  assert.strictEqual(tabOf(E, form, '公告名單（第二波）'), null, '停下來時不能先寫出 0 名的公告');
+  g.第二波數量 = 2;
   const l2 = 名單();
   assert.match(l2, /第二波的名單排好了，共 2 名（這次新增 2 名）/);
   assert.match(l2, /這幾份不算[^\n]*\n[^\n]*｜601\n/);
