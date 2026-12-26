@@ -907,5 +907,5 @@
       h('span', null, lab.over ? lab.until + ' 到期。' + (helper ? '先不要寄，等團主重印再重新貼' : '到全家機台重印，再請出貨幫手重新貼') : lab.until + ' 前要到全家櫃檯交寄，過期要重印'));
   }
 
-  window.GB = { page, kept, labelBar, askSent, CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, normPhone, normEmail, wish, phoneBad, phoneOk, ship, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, inApp, handleInAppBrowser, loginScene, renderSignIn, getToken, forget, signOut, askAdmin, adminMail, mailTo, api, mockBanner, decodeJwt };
+  window.GB = { page, kept, labelBar, askSent, CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, normPhone, normEmail, wish, phoneBad, phoneOk, ship, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, inApp, handleInAppBrowser, loginScene, renderSignIn, getToken, forget, saving: () => writing > 0, signOut, askAdmin, adminMail, mailTo, api, mockBanner, decodeJwt };
 })();

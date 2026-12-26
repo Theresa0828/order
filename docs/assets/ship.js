@@ -60,6 +60,7 @@
   // ============ 登入與載入 ============
   let first = true; // 還沒拿到清單（沒登入、剛登出）：按上一頁不能把登入畫面換成清單
   let loads = 0; // 第幾次拿清單：換人之後，前一個人的才回來就不要了
+  let lost = ''; // 沒存到的提醒：Google 自動登入時，登入頁一閃就過去，登入後再說一次
   /** 登入過期、沒有權限：前一個人的清單不能留著，不然換人登入後按上一頁又會出現；開著的視窗也關掉 */
   function forget() {
     GB.forget();
@@ -68,7 +69,10 @@
     S.items = []; S.products = []; S.info = {}; S.isAdmin = false; S.q = '';
   }
 
-  function showSignIn(msg) {
+  /** miss＝沒存到的是哪一個 */
+  function showSignIn(msg, miss) {
+    if (!miss && GB.saving()) miss = '剛剛按的可能沒有存到，請再看一次';
+    if (miss) { lost = miss; msg += '。' + miss; }
     forget();
     topBtns(false);
     clear(root);
@@ -130,6 +134,7 @@
       }
     }
     render();
+    if (lost) { toast(lost, true); lost = ''; }
   }
 
   function setItem(it) {
@@ -406,7 +411,7 @@
     } catch (e) {
       btn.disabled = false;
       if (li) li.classList.remove('filling');
-      if (e.code === 'AUTH') { showSignIn(e.message + '。剛剛按的沒有存到，登入後再按一次'); return; }
+      if (e.code === 'AUTH') { showSignIn(e.message, '剛剛按的 ' + seqLabel(x) + ' 沒有存到，請再按一次'); return; }
       toast(e.message + '（沒存到，再按一次）', true);
       if (e.code === 'STATE') load(true); // 團主剛改過：換成最新的
     }

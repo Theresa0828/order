@@ -34,6 +34,7 @@ async function page(name) {
     assert.strictEqual(p.root.kids.length, 1, say + '：只有登入卡片');
     assert.strictEqual(p.all('.sheet-bg').length, 0, say + '：視窗關掉');
     assert.strictEqual(p.all('.toast').length, 0, say + '：沒有提示');
+    assert.strictEqual(p.all('#saveState')[0].textContent, '', say + '：不會一直寫「儲存中」');
   };
   return p;
 }
@@ -87,6 +88,7 @@ async function page(name) {
     assert.ok(p.err().includes('可能沒有存到'));
     await p.signIn('團主');
     assert.ok(p.all('.oc').length > 10, '回到 ① 對帳');
+    assert.ok(p.all('.toast.error', '可能沒有存到').length, '自動登入時登入頁一閃就過去，登入後再說一次');
     await p.press(okBtn); await p.press('.toast button', '復原');
     assert.ok(p.all('.toast', '已復原').length);
     assert.ok(!p.err());
@@ -139,6 +141,7 @@ async function page(name) {
     p.all('.g-pick input')[0].value = 'nobody@example.com';
     p.all('.g-pick form')[0].on.submit.forEach((f) => f({ preventDefault() {} })); await settle();
     assert.ok(p.root.textContent.includes('這個帳號不是團主'));
+    assert.strictEqual(p.all('#saveState')[0].textContent, '');
     assert.ok(!p.all('.oc').length && !p.all('.prod-tabs').length && !p.all('.toast').length && !p.all('.sheet-bg').length);
   }
 
@@ -201,6 +204,51 @@ async function page(name) {
     if (error === 'AUTH') { await p.signIn('團主'); assert.ok(p.all('.oc').length > 10, '還在 ① 對帳，沒有跳到「要處理」'); }
   }
 
+  // 8f 正在送出的回覆：回到登入頁時要提醒，不然登入後可能再送一次
+  {
+    const p = await admin();
+    await p.press('.tb', '訊息'); await p.press('.ib-row');
+    const ta = p.all('.reply textarea')[0]; ta.value = '測試回覆'; ta.on.input.forEach((f) => f());
+    p.held = []; await p.press('.reply button', '送出並處理完');
+    await p.press('button', '‹ 今天'); await p.press('.more-btn'); p.expire(); await p.press('button', '更動紀錄');
+    p.atLogin('回覆還在送');
+    assert.ok(p.err().includes('可能沒有存到'));
+    p.held = null; await p.signIn('團主');
+    assert.ok(p.all('.toast.error', '可能沒有存到').length);
+  }
+
+  // 8g 帳號改成出貨幫手：轉到幫手頁之前，清單先收起來
+  {
+    const p = await admin(); await pay(p);
+    let to = ''; p.win.location.replace = (u) => { to = u; };
+    p.answer.adminList = { ok: false, error: 'HELPER', message: '出貨幫手帳號' };
+    await p.press('#syncBtn');
+    assert.strictEqual(to, 'ship.html');
+    assert.ok(!p.all('.oc').length && !p.all('.prod-tabs').length && !p.all('.toast').length);
+  }
+
+  // 8h 按「再下載一次」時 Excel 工具還在載入就回到登入頁：載入好了也不再下載
+  for (const back of [false, true]) {
+    const p = await admin();
+    let files = 0; let sc = null;
+    const add = p.doc.head.appendChild.bind(p.doc.head);
+    p.doc.head.appendChild = (x) => { if (/xlsx/.test(x.src || '')) sc = x; return add(x); };
+    const tool = { utils: new Proxy({}, { get: () => () => ({}) }), writeFile: () => { files++; }, write: () => { files++; return ''; } };
+    p.win.XLSX = tool;
+    await p.press('.tb', '今天寄出'); await p.press('button', '匯出'); await p.press('.sheet-bg.ask .btn.go'); // 先匯出一批
+    assert.strictEqual(files, 1);
+    files = 0; delete p.win.XLSX;
+    await p.press('.up-guide button', '再下載一次'); assert.ok(sc, '開始載入 Excel 工具');
+    p.expire(); await p.press('.more-btn'); await p.press('button', '更動紀錄');
+    p.atLogin('Excel 工具還在載入');
+    if (back) await p.signIn('團主');
+    p.win.XLSX = tool;
+    sc.onload(); await settle();
+    assert.strictEqual(files, 0);
+    assert.strictEqual(p.all('.sheet-bg').length, 0);
+    if (!back) p.atLogin('Excel 工具載入好了');
+  }
+
   // ---------- 幫手頁 ----------
   const ship = async () => { const p = await page('ship'); await p.signIn('幫手'); assert.ok(p.all('.sp-batch').length, '看得到批次'); return p; };
 
@@ -227,6 +275,18 @@ async function page(name) {
     await q.press('.sp-batch', 'A1'); q.expire(); await q.press('.btn.st', '包好了');
     q.atLogin('幫手頁，沒存到');
     assert.ok(q.err().includes('沒有存到'));
+    await q.signIn('幫手');
+    assert.ok(q.all('.toast.error', '沒有存到').length, '自動登入時登入頁一閃就過去，登入後再說一次');
+    // 還在存的時候按重新整理才發現過期
+    const r = await ship();
+    await r.press('.sp-batch', 'A1'); r.held = []; await r.press('.btn.st', '包好了');
+    r.expire(); await r.press('#reloadBtn');
+    r.atLogin('幫手頁，還在存');
+    assert.ok(r.err().includes('可能沒有存到'));
+    // 換沒有權限的人：前一個人的提醒也不留
+    r.held = null; r.answer.shipList = { ok: false, error: 'FORBIDDEN', message: 'x' };
+    await r.signIn('幫手'); assert.ok(r.root.textContent.includes('沒有出貨權限'));
+    assert.strictEqual(r.all('.toast').length, 0);
   }
   console.log('expiry.test.js 全部通過');
 })().catch((e) => { console.error(e); process.exit(1); });

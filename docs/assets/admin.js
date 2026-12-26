@@ -152,6 +152,8 @@
   // ============ 登入與載入 ============
   const root = $('#root');
   let out = false; // 停在登入頁：不畫清單，也不放提示
+  let outs = 0; // 第幾次回到登入頁
+  let lost = ''; // 可能沒存到的提醒：Google 自動登入時，登入頁一閃就過去，登入後再說一次
   const toast = (...a) => { if (!out) GB.toast(...a); };
   /**
    * 回到登入頁＝重新開始：訂單、訊息、紀錄、備份、等著存的都清掉，視窗關掉。
@@ -159,6 +161,7 @@
    */
   function forget() {
     out = true;
+    outs++;
     S.rows = []; S.products = []; S.staff = []; S.user = ''; S.info = {}; S.plans = null; S.lastReport = null;
     Object.keys(S.q).forEach((k) => { S.q[k] = ''; });
     if (S.view === 'backup' || S.view === 'clear') S.view = 'home'; // 這兩頁的清單要重新打開才會再拿
@@ -173,6 +176,7 @@
     queue.length = 0; pumping = false; recheck = false; wishBusy = false;
     Object.assign(SC, { busy: false, again: false, fail: '' });
     syncBtn(false);
+    saveState('');
     if (shutForm) shutForm();
     GB.forget();
   }
@@ -197,7 +201,7 @@
   }
 
   function showSignIn(msg) {
-    if (queue.length || msgWait.size) msg += '。剛剛改的可能沒有存到，登入後請再看一次';
+    if (queue.length || msgWait.size || GB.saving()) { lost = '剛剛改的可能沒有存到，請再看一次'; msg += '。' + lost; }
     forget();
     topBtns(false);
     clear(root);
@@ -219,9 +223,9 @@
     try {
       res = await GB.api('adminList');
     } catch (e) {
-      if (e.code === 'HELPER') { location.replace(SHIP_PAGE); return; } // 出貨幫手：同一個後台網址，直接進出貨幫手頁
-      if (e.code === 'FORBIDDEN' || e.code === 'AUTH') {
-        if (e.code === 'AUTH') showSignIn(e.message); else showNotAdmin();
+      if (e.code === 'HELPER' || e.code === 'FORBIDDEN' || e.code === 'AUTH') {
+        if (e.code === 'HELPER') { forget(); clear(root); location.replace(SHIP_PAGE); } // 出貨幫手：同一個後台網址，直接進出貨幫手頁
+        else if (e.code === 'AUTH') showSignIn(e.message); else showNotAdmin();
         return new Promise(() => {}); // 等著重新載入的（更新訂單、還原備份…），後面的事都不用做了
       }
       if (e.code === 'MASTER') return showMasterGone();
@@ -243,6 +247,7 @@
     const me = $('#brand small');
     if (me) me.textContent = roleOf(S.user) === '系統管理者' ? '系統管理者' : '團主後台';
     render();
+    if (lost) { toast(lost, true); lost = ''; }
     verifyStores();
   }
 
@@ -2348,7 +2353,8 @@
         document.head.appendChild(sc);
       });
     }
-    return xlsxP;
+    const at = outs;
+    return xlsxP.then((X) => (at === outs ? X : new Promise(() => {}))); // 等的時候回到登入頁了：停在這裡
   }
 
   // 好賣+「大量匯單」範本的版面：第 1-18 列說明、第 19 列標題、第 20 列起資料，全部存成文字（店號開頭的 0 才不會不見）
