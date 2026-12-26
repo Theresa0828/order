@@ -2064,6 +2064,28 @@ test('一堆一次記好幾個包好：有問題的跳過，其他照記；重�
   [/取消/, /最後包/, /內容改過/, /不在這一批/].forEach((re, i) => { assert.strictEqual(s.skipped[i].orderId, ids[i]); assert.match(s.skipped[i].reason, re); assert.ok(!byId(ids[i])[F.packedAt], ids[i]); });
   assert.ok(byId(ids[4])[F.packedAt]);
   assert.strictEqual(s.items.find((x) => x.orderId === ids[0]).cancelled, true, '跳過的也回傳最新的樣子');
+  // 數量欄是看不懂的字：照樣記得成（來回一趟會變成空值）
+  const sh = E.master.getSheetByName('訂單');
+  const t = gas.readOrders_();
+  sh.getRange(t.byId[ids[4]] + 2, F.qty + 1).setValue('2個');
+  assert.strictEqual(pack(JSON.parse(JSON.stringify(items([ids[4]]))), false).skipped.length, 0);
+  assert.deepStrictEqual(pack(JSON.parse(JSON.stringify(items([ids[4]])))).skipped, []);
+  assert.ok(byId(ids[4])[F.packedAt]);
+  // 預覽用的假後端和真的後端規則一樣（GB-4）：同樣的情況問兩邊
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../docs/assets/mock.js'), 'utf8');
+  const cut = src.slice(src.indexOf('  const packQty ='), src.indexOf('  function staffApi('));
+  const objOf = (r) => ({ over: /多匯/.test(r[F.noteInternal]) });
+  const mock = new Function('F', 'GB', 'objOf', cut + 'return packStop;')(F, { pile: { noteOver: (o) => o.over } }, objOf);
+  const base = byId(ids[4]).slice(); base[F.qty] = 1; base[F.packedAt] = '';
+  const ask = { orderId: ids[4], batch: b, variant: base[F.variant], qty: 1 };
+  const seen = new Set();
+  [{}, { batch: '' }, { batch: 'A98' }, { shipStatus: '已出貨' }, { payStatus: '已取消' }, { payStatus: '已退款' }, { join: ids[3] + '+' + ids[4] }, { refund: '30' }, { noteInternal: '多匯 50 元' }, { variant: '別款' }, { qty: 2 }, { qty: '' }, { qty: NaN }].forEach((x) => [true, false].forEach((on) => [ask, Object.assign({}, ask, { qty: null })].forEach((q) => {
+    const r = base.slice(); Object.keys(x).forEach((k) => { r[F[k]] = x[k]; });
+    const a = gas.packStop_(null, r, q, on);
+    assert.strictEqual(mock(r, q, on), a, JSON.stringify([x, on, q.qty]));
+    seen.add(a);
+  })));
+  assert.strictEqual(seen.size, 7, Array.from(seen).join('／'));
 });
 
 // ---------- 合成一包 ----------

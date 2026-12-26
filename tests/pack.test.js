@@ -122,6 +122,24 @@ async function page(name, who) {
     assert.strictEqual(p.GB.page.unsaved(), '');
   }
 
+  // 後端說不行：重新拿清單，用後端的數字；離開包貨頁後才存好的，不重畫清單（正在按的那一下才不會沒反應）
+  {
+    const p = await openPack();
+    p.answer.shipMark = { ok: false, error: 'SCHEMA', message: '不行' };
+    const lists = p.sent.filter((b) => b.action === 'shipList').length;
+    p.btn('＋').click(); await settle();
+    assert.strictEqual(p.sent.filter((b) => b.action === 'shipList').length, lists + 1);
+    delete p.answer.shipMark;
+    p.held = [];
+    p.card().querySelectorAll('button')[0].click(); await settle();
+    await p.press('button', '所有批次');
+    const b = p.all('.sp-batch', 'A2')[0];
+    assert.match(b.textContent, /6 \/ 8|8 \/ 8|7 \/ 8/, '清單上馬上是新的數字');
+    const f = p.held; p.held = null; f.forEach((x) => x()); await settle();
+    assert.strictEqual(p.GB.page.unsaved(), '');
+    assert.ok(b.isConnected, '數字沒變就不重畫');
+  }
+
   // 4 存的途中登入過期：回登入頁、說沒存到，不再送
   {
     const p = await openPack();

@@ -191,6 +191,7 @@
     if (first) return; // 停在登入頁：剛剛按的才存好，也不能把清單畫出來
     const gs = groups();
     const g = S.batch ? gs.find((x) => x.b === S.batch) : null;
+    view = { sig: signAll(), draws: [] };
     clear(root);
     if (S.batch && !g) {
       root.appendChild(h('div', { class: 'card done-state' }, h('div', { class: 'big' }, '找不到第 ' + S.batch + ' 批'),
@@ -316,7 +317,7 @@
         class: ST[k] + (S.tab === k ? ' on' : '') + (ok[k] ? ' ok' : ''), role: 'tab', 'aria-selected': String(S.tab === k), type: 'button',
         onclick: () => { if (S.tab !== k) go(g.b, k, false); },
       }, h('span', { class: 'dot' }, icon(ICON[k])), h('span', { class: 't' }, (TABS.indexOf(k) + 1) + ' ' + NAME[k]), h('span', { class: 'c' }, cnt[k])))));
-    view = { sig: S.tab === 'pack' ? signOf(g) : '', draws: [(x) => { const c = step.querySelector('.st-pack .c'); if (c) c.textContent = x.packed + '/' + x.n; }] };
+    view = { sig: S.tab === 'pack' ? signOf(g) : signAll(), draws: [(x) => { const c = step.querySelector('.st-pack .c'); if (c) c.textContent = x.packed + '/' + x.n; }] };
     ({ pack: viewPack, label: viewLabel, send: viewSend })[S.tab](g);
   }
 
@@ -443,6 +444,7 @@
       if (e.code === 'FORBIDDEN') { showNoAccess(); return; }
       render();
       toast(e.message + '（沒存到，再按一次）', true);
+      load(true); // 上面是用猜的改回去，換成後端真正的數字
       return;
     }
     if (mine !== flying) return;
@@ -477,11 +479,13 @@
 
   const signOf = (g) => JSON.stringify([g.b, S.tab, S.todoOnly, g.packed === g.n, g.next, g.gone.length, g.hold.length,
     GB.pile.group(g.live).map((p) => [p.key, p.items.map((x) => x.orderId + (p.key === GB.pile.LAST ? x.packed : ''))])]);
+  // 「所有批次」和交寄頁：看得到的數字都沒變，就不重畫
+  const signAll = () => JSON.stringify([S.batch, S.tab, groups().map((g) => [g.b, g.n, g.packed, g.labeled, g.shipped, g.withNo, g.next, g.hold.length, g.gone.length])]);
   function paint() {
     const g = !first && S.batch ? groups().find((x) => x.b === S.batch) : null;
-    // 貼單那頁不重畫：正在打末 3 碼，重畫會打斷
-    if (!g || (S.tab !== 'label' && (S.tab !== 'pack' || view.sig !== signOf(g)))) { render(); return; }
-    view.draws.forEach((f) => f(g));
+    if (g && S.tab === 'label') { view.draws.forEach((f) => f(g)); return; } // 正在打末 3 碼，重畫會打斷
+    if (g && S.tab === 'pack' ? view.sig !== signOf(g) : view.sig !== signAll()) { render(); return; }
+    if (g) view.draws.forEach((f) => f(g));
   }
 
   /** 一堆的卡片：全部包好，或記一共包好幾個 */

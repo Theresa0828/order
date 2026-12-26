@@ -924,6 +924,7 @@
     save(db);
     return { ok: true, rows: group };
   }
+  const packQty = (v) => (v === null || v === undefined || Number.isNaN(v) ? '' : String(v));
   // 這一包為什麼不能跟著整堆一起記（和 Code.gs 的 packStop_ 一樣）
   function packStop(r, x, on) {
     if (!String(r[F.batch] || '') || String(r[F.batch]) !== String(x.batch || '')) return '已經不在這一批裡了';
@@ -931,7 +932,7 @@
     if (!on) return r[F.join] ? '改成最後包的了' : '';
     if (r[F.payStatus] !== '下單成功') return '訂單取消了，不要寄，把包裹拿出來';
     if (r[F.join] || Number(r[F.refund]) || GB.pile.noteOver(objOf(r), [objOf(r)])) return '改成最後包的了，要單獨包';
-    if (String(r[F.variant]) !== String(x.variant) || String(r[F.qty]) !== String(x.qty)) return '內容改過了，看新的數量再包';
+    if (String(r[F.variant]) !== String(x.variant) || packQty(r[F.qty]) !== packQty(x.qty)) return '內容改過了，看新的數量再包';
     return '';
   }
   function staffApi(db, req, email, isAdmin) {

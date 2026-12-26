@@ -2978,6 +2978,8 @@ function apiShipPack_(user, items, what, on) {
     return { ok: true, items: shipItems_(t, found), skipped: skipped, already: already };
   });
 }
+/** 比對用的數量：看不懂的數字（NaN）傳到網頁再傳回來會變成 null，和空白當成一樣 */
+function packQty_(v) { return v === null || v === undefined || v !== v ? '' : String(v); }
 /** 這一包為什麼不能跟著整堆一起記（空字串＝可以）。每包都不同的（放退款、兩筆一包、備註寫多匯）要一包一包按 */
 function packStop_(t, r, x, on) {
   if (!String(r[F.batch]) || String(r[F.batch]) !== String(x.batch || '')) return '已經不在這一批裡了';
@@ -2985,7 +2987,7 @@ function packStop_(t, r, x, on) {
   if (!on) return r[F.join] ? '改成最後包的了' : '';
   if (r[F.payStatus] !== '下單成功') return '訂單取消了，不要寄，把包裹拿出來';
   if (r[F.join] || Number(r[F.refund]) || noteOver_(r, [r])) return '改成最後包的了，要單獨包';
-  if (String(r[F.variant]) !== String(x.variant) || String(r[F.qty]) !== String(x.qty)) return '內容改過了，看新的數量再包';
+  if (String(r[F.variant]) !== String(x.variant) || packQty_(r[F.qty]) !== packQty_(x.qty)) return '內容改過了，看新的數量再包';
   return '';
 }
 
