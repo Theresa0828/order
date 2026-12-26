@@ -545,9 +545,9 @@ button.chip .n { margin-left: 6px; font-size: 12px; opacity: .8; }
 /* 出貨幫手：一堆一張卡 */
 .pile-card { display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; align-items: center; }
 .pile-card.done { background: var(--sts); }
-.pile-name { font-size: 22px; font-weight: 900; line-height: 1.2; }
+.pile-name { min-width: 0; overflow-wrap: anywhere; font-size: 22px; font-weight: 900; line-height: 1.2; }
 .pile-name small { display: block; font-size: 13px; color: var(--muted); font-weight: 800; }
-.pile-cnt { font-size: 28px; font-weight: 900; font-family: ui-monospace, Consolas, monospace; text-align: right; }
+.pile-cnt { white-space: nowrap; font-size: 28px; font-weight: 900; font-family: ui-monospace, Consolas, monospace; text-align: right; }
 .pile-cnt small { font-size: 15px; color: var(--muted); }
 .pile-card .sp-track { grid-column: 1 / -1; }
 .pile-btns { grid-column: 1 / -1; display: grid; gap: 8px; }
