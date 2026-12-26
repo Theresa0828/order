@@ -185,7 +185,7 @@ const NEW = () => html('new1');
     const p = open({ path: '/order/ship.html' });
     ['brand', 'root', 'reloadBtn', 'logoutBtn'].forEach((id) => { const n = new Node('div'); n.attrs.id = id; p.body.appendChild(n); });
     p.calls = [];
-    p.GB.api = (a, b) => new Promise((ok, no) => { p.calls.push({ a, b, ok, no: (code) => no(Object.assign(new Error('x'), { code })) }); });
+    p.win.MockAPI = { handle: () => new Promise((ok) => { p.calls.push({ ok: (r) => ok(Object.assign({ ok: true }, r)), no: (code) => ok({ ok: false, error: code, message: 'x' }) }); }) };
     p.win.GB.resetDemo = () => {};
     vm.runInContext(SHIP, p.win);
     p.root = p.doc.querySelector('#root');
@@ -201,8 +201,9 @@ const NEW = () => html('new1');
   // 11 A 登入過期 → 沒有權限的人登入 → 按上一頁：看不到 A 的清單
   {
     const p = await ship();
-    delete p.session.gb_id_token; p.reload(); p.calls[1].no('AUTH'); await settle();
+    p.reload(); p.calls[1].no('AUTH'); await settle();
     assert.ok(!p.leaks());
+    assert.ok(!p.session.gb_id_token);
     await relogin(p);
     p.calls[2].no('FORBIDDEN'); await settle();
     assert.ok(p.root.textContent.includes('沒有出貨權限'));

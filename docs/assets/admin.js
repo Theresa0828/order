@@ -23,7 +23,7 @@
     bpick: {}, // 建批次：每一團選的分法（'max'＝條數最多的先，或某一堆）
   };
   // 有新版本時（common.js 的 checkNew）：還沒存完、草稿還在就先問；開著對話、在備份頁、在讀檔案就先不動；更新後回到同一頁
-  GB.page.unsaved = () => (queue.length || msgWait.size ? '剛剛按的可能沒有存到。' : editDraft.size || addDraft || Array.from(replyDraft.values()).some((d) => d.text || d.image) ? '打到一半的內容會不見。' : '');
+  GB.page.unsaved = () => (queue.length || msgWait.size ? '剛剛按的可能沒有存到。' : editDraft.size || addDraft || replying() ? '打到一半的內容會不見。' : '');
   GB.page.hold = () => !!S.thread || S.view === 'backup' || S.view === 'clear' || (!!xlsxP && !window.XLSX);
   GB.page.keep = () => ({ view: S.view, product: S.product, filter: S.filter, from: S.from, to: S.to, bopen: S.bopen, early: S.early, bpick: S.bpick });
   const back = GB.kept();
@@ -200,9 +200,12 @@
       h('button', { class: 'btn ghost', style: 'margin-top:12px', onclick: () => GB.signOut() }, '換帳號登入')));
   }
 
-  function showSignIn(msg) {
-    if (queue.length || msgWait.size || GB.saving()) { lost = '剛剛改的可能沒有存到，請再看一次'; msg += '。' + lost; }
+  /** miss＝剛剛按的沒有做成，要怎麼接著做 */
+  function showSignIn(msg, miss) {
+    if (queue.length || msgWait.size || GB.saving()) miss = (miss ? miss + '。其他' : '') + '剛剛改的可能沒有存到，請再看一次';
+    if (miss) { lost = miss; msg += '。' + miss; }
     forget();
+    if (!miss && (editDraft.size || replying())) msg += '。打到一半的內容還在';
     topBtns(false);
     clear(root);
     const box = h('div');
@@ -216,6 +219,16 @@
     GB.renderSignIn(box, loadAll, { mockSuggestions: [{ label: '系統管理者', email: 'sys@demo.tw' }, { label: '團主', email: 'admin@demo.tw' }, { label: '出貨幫手', email: 'helper@demo.tw' }] });
   }
 
+  // 不管按哪一個按鈕，要重新登入時都到這裡（GB.api）。後端先看登入才做事，所以剛剛按的一定還沒做
+  GB.page.expired = (e, { action, saving }) => {
+    let miss = '剛剛按的沒有成功，請再做一次';
+    if (!saving || action === 'msgStatus' || (action === 'update' && queue.length)) miss = ''; // 只是要看資料，或 showSignIn 會說
+    else if (action === 'editOrder' && shutForm) miss = '改單還沒存檔，再打開這筆按「改單」，剛剛打的還在';
+    else if (action === 'addOrder') miss = '補單還沒存檔，再按「補單」，剛剛填的還在';
+    else if (action === 'reply') miss = '回覆還沒送出，剛剛打的還在';
+    showSignIn(e.message, miss);
+  };
+
   async function loadAll(keepView) {
     out = false; // 有人登入了。沒有權限、又過期的，下面會再關起來
     if (!keepView) clear(root).appendChild(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), '載入中'));
@@ -223,9 +236,9 @@
     try {
       res = await GB.api('adminList');
     } catch (e) {
-      if (e.code === 'HELPER' || e.code === 'FORBIDDEN' || e.code === 'AUTH') {
+      if (e.code === 'HELPER' || e.code === 'FORBIDDEN') {
         if (e.code === 'HELPER') { forget(); clear(root); location.replace(SHIP_PAGE); } // 出貨幫手：同一個後台網址，直接進出貨幫手頁
-        else if (e.code === 'AUTH') showSignIn(e.message); else showNotAdmin();
+        else showNotAdmin();
         return new Promise(() => {}); // 等著重新載入的（更新訂單、還原備份…），後面的事都不用做了
       }
       if (e.code === 'MASTER') return showMasterGone();
@@ -307,7 +320,6 @@
         err = { message: why('NOT_PAID') ? '要先對帳成功，才能匯入好賣+／出貨' : why('PHONE_WAIT') ? '手機還沒核對，不能出貨' : why('TIME_WAIT') ? '他還沒確認取貨時間，不能出貨' : why('MEET') ? '這筆是面交，不用交給好賣+' : why('NO_PLAN') ? '還沒選寄出日' : why('SEALED') ? '這包已經貼單或寄出了，不能再改退款' : why('COD') ? '取貨付款的訂單不用對帳，只能改成下單成功、已取消或已退款' : why('MONEY') ? '取貨金額不對，不能出貨，請先按「改單」填應收金額' : why('JOINED') ? '這筆和別筆合成一包，不能只改一筆。要分開就先移出這批，再拆開' : '有人剛改過這筆' };
       }
       if (err) {
-        if (err.code === 'AUTH') { showSignIn(err.message); return; } // 沒存到的，由它說明和清掉
         queue.length = 0;
         pumping = false;
         saveState('');
@@ -363,7 +375,7 @@
         if (res.unknown) SC.fail = '有 ' + res.unknown + ' 間暫時查不到';
         if (!res.left || (res.unknown && !res.rows.length)) break;
       }
-    } catch (e) { SC.fail = e.code === 'AUTH' ? '' : e.message; }
+    } catch (e) { SC.fail = e.message; }
     SC.busy = false;
     if (found) {
       render();
@@ -2611,6 +2623,7 @@
 
   // 打到一半的回覆留著，換對話再回來還在
   const replyDraft = new Map();
+  const replying = () => Array.from(replyDraft.values()).some((d) => d.text || d.image);
   function replyBox(o, onDone) {
     const d = replyDraft.get(o.orderId) || { text: '', image: '' };
     const keep = () => replyDraft.set(o.orderId, { text: ta.value, image: pic.value });
@@ -2970,10 +2983,7 @@
       btn.disabled = true;
       btn.textContent = '儲存中…';
       let res;
-      try { res = await GB.api('update', { changes: ch }); } catch (e) {
-        if (e.code === 'AUTH') { sheet.close(); showSignIn(e.message); return; }
-        return fail('沒有存到：' + e.message);
-      }
+      try { res = await GB.api('update', { changes: ch }); } catch (e) { return fail('沒有存到：' + e.message); }
       applyRows(res.rows);
       res.results.forEach((r) => { if (r.ok && !moved.has(r.orderId)) moved.set(r.orderId, before.get(r.orderId)); });
       const miss = res.results.filter((r) => !r.ok).length;
@@ -3172,7 +3182,6 @@
         render();
         toast('已改好，也記在更動紀錄' + (res.repack ? '。記得請出貨幫手重包' : ''), false, { label: '復原', fn: () => undoEdit(id, back) });
       } catch (e) {
-        if (e.code === 'AUTH') { showSignIn(e.message + '。登入後再打開這筆按「改單」，剛剛打的還在'); return; }
         if (e.code === 'CONFLICT') await rebase();
         else toast(e.message, true);
         show();
@@ -3270,7 +3279,6 @@
         toast('已補單 ' + o.orderId + '・' + o.name, false, { label: '看訂單', fn: () => openDetail(o.orderId) });
         if (o.storeCode) verifyStores();
       } catch (e) {
-        if (e.code === 'AUTH') { sheet.close(); showSignIn(e.message + '。登入後再按「補單」，剛剛填的還在'); return; }
         toast(e.message, true);
         btn.textContent = '建立這筆訂單';
         show();
@@ -3349,7 +3357,6 @@
       LOG.next = res.next;
     } catch (e) {
       if (run !== LOG.run) return;
-      if (e.code === 'AUTH') { LOG.key = null; showSignIn(e.message); return; }
       LOG.err = e.message;
     }
     LOG.busy = false;
@@ -3401,7 +3408,6 @@
   }
   async function bkCall(action, payload) {
     try { return await GB.api(action, payload || {}); } catch (e) {
-      if (e.code === 'AUTH') { showSignIn(e.message); return null; }
       if (e.code === 'MASTER') { showMasterGone(); return null; }
       throw e;
     }

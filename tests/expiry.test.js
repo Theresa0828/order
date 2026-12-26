@@ -74,6 +74,44 @@ async function page(name) {
     assert.strictEqual(p.GB.getToken(), 'mock:b@example.com');
   }
 
+  // 2b 要重新登入時，由 api 叫那一頁登記的 expired，不回答按鈕；同時好幾個只叫一次。沒登記的頁（客人頁）照舊拿到錯誤代碼
+  {
+    const p = open();
+    p.win.MockAPI = { handle: async () => ({ ok: false, error: 'AUTH', message: '請重新登入' }) };
+    await assert.rejects(p.GB.api('myOrders'), (e) => e.code === 'AUTH');
+    p.session[KEY] = 'mock:a@example.com';
+    const told = []; const got = [];
+    p.GB.page.expired = (e, o) => { told.push([e.message, o.action, o.saving, o.payload.orderId, p.GB.saving()]); p.GB.forget(); };
+    const call = (...a) => p.GB.api(...a).then(() => got.push('好'), () => got.push('錯'));
+    call('shipMark', { orderId: 'A-1' }); call('adminList');
+    await settle();
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(told)), [['請重新登入', 'shipMark', true, 'A-1', false]]);
+    // 先回來的只是看資料，同一瞬間還有一個要存的也沒存到：那一頁看得到「還有別的在存」
+    told.length = 0; p.session[KEY] = 'mock:a@example.com';
+    call('adminList'); call('shipMark', { orderId: 'A-2' });
+    await settle();
+    assert.deepStrictEqual(told.map((x) => [x[1], x[4]]), [['adminList', true]]);
+    assert.deepStrictEqual(got, []);
+    assert.ok(!p.GB.saving());
+  }
+
+  // 2c 後台、幫手頁用到的每一個動作（從程式裡找，之後新加的也會測到）：開著視窗時過期，都回到登入頁
+  for (const [name, who, ready] of [['admin', '系統管理者', '.prod-tabs'], ['ship', '幫手', '.sp-batch']]) {
+    const src = read('assets/' + name + '.js');
+    assert.ok(!src.includes("'AUTH'"), name + '.js：過期只在 common.js 的 api 處理，不要每個按鈕各寫一次');
+    const acts = Array.from(new Set(Array.from(src.matchAll(/(?:GB\.api|bkCall|demoDo)\('(\w+)'|\[+'(setWish|joinOrders)', \{/g)).map((m) => m[1] || m[2])));
+    assert.ok(acts.length >= (name === 'admin' ? 30 : 3), name + '：找到 ' + acts.length + ' 個動作');
+    const p = await page(name);
+    for (const a of acts) {
+      await p.signIn(who); assert.ok(p.all(ready).length, a + '：登入後看得到清單');
+      p.GB.tell('測試'); assert.strictEqual(p.all('.sheet-bg').length, 1);
+      p.answer = { [a]: { ok: false, error: 'AUTH', message: '請重新登入' } };
+      p.GB.api(a, {}); await settle();
+      p.atLogin(name + ' ' + a);
+      p.answer = {};
+    }
+  }
+
   // ---------- 後台 ----------
   const admin = async () => { const p = await page('admin'); await p.signIn('團主'); assert.ok(p.all('.prod-tabs').length, '看得到後台'); return p; };
   const pay = async (p) => { await p.press('button', '還沒對帳'); assert.ok(p.all('.oc').length > 10); };
@@ -249,6 +287,89 @@ async function page(name) {
     if (!back) p.atLogin('Excel 工具載入好了');
   }
 
+  // 8i 會存東西的按鈕：按下去才過期，說沒有成功；登入後再說一次。[走到那裡, 按哪個, 登入頁要說的]
+  const ask = '.sheet-bg.ask .ask-btns .btn.go';
+  const xlsx = (p) => { p.win.XLSX = { utils: new Proxy({}, { get: () => () => ({}) }), writeFile() {}, write: () => '' }; };
+  const AGAIN = '剛剛按的沒有成功，請再做一次';
+  for (const [what, to, btn, say] of [
+    ['更新訂單', [], ['#syncBtn'], AGAIN],
+    ['匯出', [['.tb', '今天寄出'], ['button', '匯出']], [ask], AGAIN],
+    ['標籤印好了', [['.tb', '今天寄出']], ['button', '標籤印好了'], AGAIN],
+    ['解散這批', [['.tb', '今天寄出'], ['button', '解散這批']], ['.sheet-bg.ask .ask-btns .btn.danger'], AGAIN],
+    ['怎麼寄', [['.tb-r', '特別要求']], ['.wish button', '照常寄'], AGAIN],
+    ['面交改回寄送', [['.tb-r', '面交']], ['button', '改回寄送'], AGAIN],
+    ['對帳', [['button', '還沒對帳']], [okBtn], '剛剛改的可能沒有存到'],
+    ['拿新訊息（只是要看）', [], ['.tb', '訊息'], ''],
+  ]) {
+    const p = await admin(); xlsx(p);
+    for (const x of to) await p.press(...x);
+    p.answer.messages = { ok: false, error: 'AUTH', message: '請重新登入' }; p.now += 60e3;
+    p.expire(); await p.press(...btn);
+    if (p.all(ask).length) await p.press(ask);
+    p.atLogin(what);
+    assert.ok(say ? p.err().includes(say) : p.err() === '請重新登入', what + '：' + p.err());
+    p.answer = {}; await p.signIn('團主');
+    assert.strictEqual(p.all('.toast.error', say || '沒有').length, say ? 1 : 0, what + '：登入後再說一次');
+    assert.ok(p.all('.prod-tabs').length && !p.all('.loading').length, what);
+  }
+
+  // 8j 回覆打好按送出才過期：說還沒送出，登入後還在，也送得出去
+  {
+    const p = await admin();
+    await p.press('.tb', '訊息'); await p.press('.ib-row');
+    const ta = () => p.all('.reply textarea')[0];
+    ta().value = '測試回覆'; ta().on.input.forEach((f) => f());
+    p.expire(); await p.press('.reply button', '送出並處理完');
+    p.atLogin('回覆');
+    assert.ok(p.err().includes('回覆還沒送出，剛剛打的還在'));
+    await p.signIn('團主');
+    assert.strictEqual(ta().value, '測試回覆');
+    const n = p.sent.filter((x) => x === 'reply').length;
+    await p.press('.reply button', '送出並處理完');
+    assert.strictEqual(p.sent.filter((x) => x === 'reply').length, n + 1);
+    assert.ok(p.all('.toast', '已回覆').length);
+    // 打到一半、還沒送出，按別的才過期：說還在
+    const q = await admin();
+    await q.press('.tb', '訊息'); await q.press('.ib-row');
+    const tb = q.all('.reply textarea')[0]; tb.value = '打到一半'; tb.on.input.forEach((f) => f());
+    await q.press('button', '‹ 今天'); await q.press('.more-btn'); q.expire(); await q.press('button', '更動紀錄');
+    q.atLogin('打到一半');
+    assert.ok(q.err().includes('打到一半的內容還在'));
+  }
+
+  // 8k 補單、改登入帳號；做完之後才按「復原」
+  {
+    const p = await admin();
+    await p.press('.more-btn'); await p.press('button', '補單');
+    const type = (x, v) => { x.value = v; (x.on.input || []).forEach((f) => f()); };
+    const f = (l) => p.all('.sheet label', l).pop().querySelector('input');
+    const go = p.all('.sheet select')[0]; go.value = 'A'; go.on.change.forEach((x) => x());
+    type(f('姓名'), '測試補單'); type(f('電話'), '0900000000'); type(f('數量'), '1'); type(f('訂購金額'), '100'); type(f('應匯金額'), '100');
+    type(p.all('.sheet .why textarea')[0], '測試原因');
+    p.expire(); await p.press('.pin-foot .btn.go');
+    p.atLogin('補單');
+    assert.ok(p.err().includes('補單還沒存檔'));
+    await p.signIn('團主'); await p.press('button', '補單');
+    assert.strictEqual(f('姓名').value, '測試補單');
+    assert.strictEqual(p.all('.sheet .why textarea')[0].value, '測試原因');
+    await p.press('.pin-foot .btn.go');
+    assert.ok(p.all('.toast', '已補單').length);
+
+    const q = await admin(); await pay(q);
+    q.all('.oc button').find((x) => x.attrs.title === '詳細資料').click(); await settle(); await q.press('.sheet button', '改登入帳號');
+    type(q.all('.sheet input').find((x) => x.attrs.type === 'email'), 'new@gmail.com');
+    q.expire(); await q.press('.pin-foot .btn.go');
+    q.atLogin('改登入帳號');
+    assert.ok(q.err().includes(AGAIN));
+
+    const r = await admin(); xlsx(r);
+    await r.press('.tb-r', '特別要求'); await r.press('.wish button', '照常寄');
+    if (r.all(ask).length) await r.press(ask);
+    r.expire(); await r.press('.toast button', '復原');
+    r.atLogin('怎麼寄的「復原」');
+    assert.ok(r.err().includes(AGAIN));
+  }
+
   // ---------- 幫手頁 ----------
   const ship = async () => { const p = await page('ship'); await p.signIn('幫手'); assert.ok(p.all('.sp-batch').length, '看得到批次'); return p; };
 
@@ -287,6 +408,50 @@ async function page(name) {
     r.held = null; r.answer.shipList = { ok: false, error: 'FORBIDDEN', message: 'x' };
     await r.signIn('幫手'); assert.ok(r.root.textContent.includes('沒有出貨權限'));
     assert.strictEqual(r.all('.toast').length, 0);
+  }
+  // 11 「都交寄了」、它的「復原」、「改回還沒寄」、「包好了」的「復原」：過期時說沒有存到；重新登入後做得成
+  {
+    const done = '.sp-batch.dim';
+    const sendBtn = (p) => p.all('.btn.big.full').find((x) => /這批都交寄了|數字還不一樣/.test(x.textContent));
+    const p = await ship();
+    await p.press('.sp-batch', 'C2'); await p.press('.stepper button', '交寄');
+    assert.ok(sendBtn(p)); sendBtn(p).click(); await settle();
+    p.expire(); await p.press(ask);
+    p.atLogin('都交寄了');
+    assert.ok(p.err().includes('第 C2 批還沒記成「都交寄了」'), p.err());
+    await p.signIn('幫手');
+    assert.ok(p.all('.toast.error', '還沒記成').length);
+    sendBtn(p).click(); await settle(); await p.press(ask);
+    assert.ok(p.root.textContent.includes('這批寄出了'));
+    p.expire(); await p.press('.toast button', '復原');
+    p.atLogin('都交寄了的「復原」');
+    assert.ok(p.err().includes('第 C2 批沒有改回來'), p.err());
+    await p.signIn('幫手');
+    assert.ok(p.all('.sp-batch.dim', 'C2').length, '沒有存到，所以還是寄出');
+
+    const q = await ship();
+    await q.press(done); await q.press('.stepper button', '交寄');
+    q.expire(); await q.press('button', '改回還沒寄');
+    q.atLogin('改回還沒寄');
+    assert.ok(q.err().includes('沒有改回來'), q.err());
+
+    const r = await ship();
+    await r.press('.sp-batch', 'A1'); await r.press('.btn.st', '包好了');
+    r.expire(); await r.press('.toast button', '復原');
+    r.atLogin('包好了的「復原」');
+    assert.ok(/剛剛取消的 A1-\d+ 沒有存到/.test(r.err()), r.err());
+    // 連按兩個，都還在存就過期：兩個都要提醒
+    const t = await ship();
+    await t.press(done); await t.press('.stepper button', '貼單');
+    const only = t.all('.sp-toggle input')[0]; if (only.checked) { only.checked = false; only.on.change.forEach((f) => f()); await settle(); }
+    const [one, two] = t.all('.chk.on');
+    t.held = []; one.click(); await settle(); await t.press(ask);
+    const hold = t.held; assert.strictEqual(hold.length, 1); t.held = null;
+    t.expire(); two.click(); await settle(); await t.press(ask);
+    t.atLogin('連按兩個');
+    assert.ok(t.err().includes('其他剛剛按的也請再看一次'), t.err());
+    hold.forEach((f) => f()); await settle();
+    t.atLogin('晚回來');
   }
   console.log('expiry.test.js 全部通過');
 })().catch((e) => { console.error(e); process.exit(1); });
