@@ -93,6 +93,10 @@ async function page(name) {
     assert.deepStrictEqual(told.map((x) => [x[1], x[4]]), [['adminList', true]]);
     assert.deepStrictEqual(got, []);
     assert.ok(!p.GB.saving());
+    // 只是看有哪些測試團，不算在存東西；真的清除才算
+    p.session[KEY] = 'mock:a@example.com'; p.win.MockAPI = { handle: () => new Promise(() => {}) };
+    p.GB.api('testGroups'); assert.ok(!p.GB.saving());
+    p.GB.api('clearTest'); assert.ok(p.GB.saving());
   }
 
   // 2c 後台、幫手頁用到的每一個動作（從程式裡找，之後新加的也會測到）：開著視窗時過期，都回到登入頁
@@ -298,7 +302,7 @@ async function page(name) {
     ['解散這批', [['.tb', '今天寄出'], ['button', '解散這批']], ['.sheet-bg.ask .ask-btns .btn.danger'], AGAIN],
     ['怎麼寄', [['.tb-r', '特別要求']], ['.wish button', '照常寄'], AGAIN],
     ['面交改回寄送', [['.tb-r', '面交']], ['button', '改回寄送'], AGAIN],
-    ['對帳', [['button', '還沒對帳']], [okBtn], '剛剛改的可能沒有存到'],
+    ['對帳', [['button', '還沒對帳']], [okBtn], '剛剛改的可能沒有存到，請再看一次'],
     ['拿新訊息（只是要看）', [], ['.tb', '訊息'], ''],
   ]) {
     const p = await admin(); xlsx(p);
@@ -307,10 +311,22 @@ async function page(name) {
     p.expire(); await p.press(...btn);
     if (p.all(ask).length) await p.press(ask);
     p.atLogin(what);
-    assert.ok(say ? p.err().includes(say) : p.err() === '請重新登入', what + '：' + p.err());
+    assert.strictEqual(p.err(), '請重新登入' + (say ? '。' + say : ''), what);
     p.answer = {}; await p.signIn('團主');
     assert.strictEqual(p.all('.toast.error', say || '沒有').length, say ? 1 : 0, what + '：登入後再說一次');
     assert.ok(p.all('.prod-tabs').length && !p.all('.loading').length, what);
+  }
+
+  // 8i-2 對帳還在存，又按了別的才過期：兩件都要說
+  {
+    const p = await admin(); await pay(p);
+    p.held = []; await p.press(okBtn);
+    const hold = p.held; assert.strictEqual(hold.length, 1); p.held = null;
+    p.expire(); await p.press('#syncBtn');
+    p.atLogin('對帳還在存');
+    assert.strictEqual(p.err(), '請重新登入。' + AGAIN + '。其他剛剛改的可能沒有存到，請再看一次');
+    hold.forEach((f) => f()); await settle();
+    p.atLogin('對帳晚回來');
   }
 
   // 8j 回覆打好按送出才過期：說還沒送出，登入後還在，也送得出去
