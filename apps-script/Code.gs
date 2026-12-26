@@ -235,6 +235,7 @@ function route_(req) {
   if (action === 'shipList' || action === 'shipMark' || action === 'shipBatch') {
     if (!isStaff_(email)) throw userErr_('FORBIDDEN', '此帳號沒有出貨權限');
     if (action === 'shipList') return apiShipList_(email);
+    if (action === 'shipMark' && req.items !== undefined) return apiShipPack_(email, req.items, req.what, req.on === true);
     if (action === 'shipMark') return apiShipMark_(email, req.orderId, req.what, req.on === true, req.refund);
     return apiShipBatch_(email, req.batch, req.orderIds, req.undo === true, req.sentOn);
   }
@@ -2935,6 +2936,57 @@ function apiShipMark_(user, orderId, what, on, refund) {
     }
     return { ok: true, item: shipParcel_(t, r) };
   });
+}
+
+/**
+ * 一堆一次記好幾個「包好了」（on=false 是改回還沒包）。items＝[{ orderId, batch, variant, qty }]，後三個是出貨幫手畫面上看到的。
+ * 有問題的那幾包跳過、說原因，其他的照樣記。already＝早就是這樣的有幾包（可能有別人同時在記，畫面要換成最新的）
+ */
+var PACK_MAX = 200;
+function apiShipPack_(user, items, what, on) {
+  if (what !== 'packed' || !Array.isArray(items) || !items.length || items.length > PACK_MAX) throw userErr_('BAD_REQUEST', '未知的操作');
+  var seen = {};
+  items = items.map(function (x) { return x && typeof x === 'object' ? x : {}; }).filter(function (x) {
+    var id = String(x.orderId || '');
+    return id && !has_(seen, id) && (seen[id] = true);
+  });
+  return withLock_(function () {
+    var ids = items.map(function (x) { return String(x.orderId); });
+    var t = ids.length > 3 ? readOrders_() : readOrdersFor_(ids, true); // 好幾筆的時候，整張一次讀比一列一列讀快
+    var now = nowStr_();
+    var nv = on ? now : '';
+    var touched = {}, logs = [], found = [], skipped = [], already = 0;
+    items.forEach(function (x) {
+      var id = String(x.orderId);
+      var i = has_(t.byId, id) ? t.byId[id] : undefined;
+      if (i === undefined) { skipped.push({ orderId: id, reason: '找不到這筆訂單' }); return; }
+      var r = t.rows[i];
+      found.push(r);
+      var why = packStop_(t, r, x, on);
+      if (why) { skipped.push({ orderId: id, reason: why }); return; }
+      if (!!String(r[F.packedAt]) === on) { already++; return; }
+      logs.push([now, user, '出貨幫手', id, FIELD_LABEL.packedAt, String(r[F.packedAt]), nv]);
+      r[F.packedAt] = nv;
+      bumpRow_(r, now, user);
+      touched[i] = 1;
+    });
+    if (logs.length) {
+      appendLog_(logs);
+      writeOrderRows_(t, touched); // 只寫有改的那幾列
+      bumpDataVersion_();
+    }
+    return { ok: true, items: shipItems_(t, found), skipped: skipped, already: already };
+  });
+}
+/** 這一包為什麼不能跟著整堆一起記（空字串＝可以）。每包都不同的（放退款、兩筆一包、備註寫多匯）要一包一包按 */
+function packStop_(t, r, x, on) {
+  if (!String(r[F.batch]) || String(r[F.batch]) !== String(x.batch || '')) return '已經不在這一批裡了';
+  if (r[F.shipStatus] === '已出貨') return '已經寄出了';
+  if (!on) return r[F.join] ? '改成最後包的了' : '';
+  if (r[F.payStatus] !== '下單成功') return '訂單取消了，不要寄，把包裹拿出來';
+  if (r[F.join] || Number(r[F.refund]) || noteOver_(r, [r])) return '改成最後包的了，要單獨包';
+  if (String(r[F.variant]) !== String(x.variant) || String(r[F.qty]) !== String(x.qty)) return '內容改過了，看新的數量再包';
+  return '';
 }
 
 /**

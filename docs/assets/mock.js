@@ -924,6 +924,16 @@
     save(db);
     return { ok: true, rows: group };
   }
+  // 這一包為什麼不能跟著整堆一起記（和 Code.gs 的 packStop_ 一樣）
+  function packStop(r, x, on) {
+    if (!String(r[F.batch] || '') || String(r[F.batch]) !== String(x.batch || '')) return '已經不在這一批裡了';
+    if (r[F.shipStatus] === '已出貨') return '已經寄出了';
+    if (!on) return r[F.join] ? '改成最後包的了' : '';
+    if (r[F.payStatus] !== '下單成功') return '訂單取消了，不要寄，把包裹拿出來';
+    if (r[F.join] || Number(r[F.refund]) || GB.pile.noteOver(objOf(r), [objOf(r)])) return '改成最後包的了，要單獨包';
+    if (String(r[F.variant]) !== String(x.variant) || String(r[F.qty]) !== String(x.qty)) return '內容改過了，看新的數量再包';
+    return '';
+  }
   function staffApi(db, req, email, isAdmin) {
     if (req.action === 'shipList') {
       return { ok: true, user: email, isAdmin, items: shipItems(db, db.rows.filter((r) => String(r[F.batch] || ''))), batchInfo: db.binfo || {}, products: prods(db).map((p) => {
@@ -931,6 +941,24 @@
         db.rows.forEach((r) => { if (r[F.product] === p.code) { const v = String(r[F.variant] || '').trim(); m[v] = (m[v] || 0) + 1; } });
         return { code: p.code, name: p.name, variants: Object.entries(m) };
       }) };
+    }
+    if (req.action === 'shipMark' && req.items !== undefined) { // 一堆一次記好幾個（和 Code.gs 的 apiShipPack_ 一樣）
+      const on = req.on === true;
+      if (req.what !== 'packed' || !Array.isArray(req.items) || !req.items.length || req.items.length > 200) return err('BAD_REQUEST', '未知的操作');
+      const seen = new Set(); const found = []; const skipped = []; let already = 0;
+      req.items.map((x) => x || {}).filter((x) => x.orderId && !seen.has(x.orderId) && seen.add(x.orderId)).forEach((x) => {
+        const r = db.rows.find((y) => y[F.orderId] === x.orderId);
+        if (!r) { skipped.push({ orderId: x.orderId, reason: '找不到這筆訂單' }); return; }
+        found.push(r);
+        const why = packStop(r, x, on);
+        if (why) { skipped.push({ orderId: x.orderId, reason: why }); return; }
+        if (!!r[F.packedAt] === on) { already++; return; }
+        const nv = on ? now() : '';
+        db.log.push([now(), email, '出貨幫手', x.orderId, LABELS.packedAt, String(r[F.packedAt] || ''), nv]);
+        r[F.packedAt] = nv; bump(r, email);
+      });
+      save(db);
+      return { ok: true, items: shipItems(db, found), skipped, already };
     }
     if (req.action === 'shipMark') {
       if (req.what !== 'packed' && req.what !== 'labeled') return err('BAD_REQUEST', '未知的操作');

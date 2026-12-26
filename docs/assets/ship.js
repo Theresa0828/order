@@ -49,6 +49,7 @@
   function go(b, tab, push) {
     const changed = b !== S.batch;
     S.batch = b;
+    stay.clear();
     S.tab = tab || 'pack';
     S.q = '';
     writeUrl(push);
@@ -64,6 +65,7 @@
   /** 登入過期、沒有權限：前一個人的清單不能留著，不然換人登入後按上一頁又會出現；開著的視窗也關掉 */
   function forget() {
     GB.forget();
+    dropMarks();
     loads++;
     first = true;
     S.items = []; S.products = []; S.info = {}; S.isAdmin = false; S.q = '';
@@ -71,7 +73,7 @@
 
   /** miss＝沒存到的是哪一個 */
   function showSignIn(msg, miss) {
-    if (!miss && GB.saving()) miss = '剛剛按的可能沒有存到，請再看一次';
+    if (!miss && (GB.saving() || dirty())) miss = '剛剛按的可能沒有存到，請再看一次';
     if (miss) { lost = miss; msg += '。' + miss; }
     forget();
     topBtns(false);
@@ -98,16 +100,19 @@
 
   async function load(keep) {
     const run = ++loads;
+    const had = saves;
     if (!keep) clear(root).appendChild(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), '載入中'));
     try {
       const res = await GB.api('shipList');
       if (run !== loads) return;
+      if (had !== saves) return load(keep); // 拿的途中又存好了幾個：這份是舊的，重拿
       S.items = res.items;
       S.products = res.products || [];
       S.info = res.batchInfo || {};
       // 這裡只看得到已分批的訂單，整團有哪些款式由後端給（舊版後端沒有就照原字分堆）
       S.products.forEach((p) => { if (p.variants) GB.pile.learn(p.code, p.variants); });
       S.isAdmin = !!res.isAdmin;
+      overlay();
     } catch (e) {
       if (run !== loads) return;
       if (e.code === 'FORBIDDEN') return showNoAccess();
@@ -306,11 +311,12 @@
     const ok = { pack: g.packed === g.n, label: g.labeled === g.n, send: g.done };
     const p = ok.label || ok.send ? 1 : ok.pack ? 0.5 : 0;
     const cnt = { pack: g.packed + '/' + g.n, label: g.labeled + '/' + g.n, send: g.done ? '✓' : g.shipped + '/' + g.n };
-    root.appendChild(h('div', { class: 'stepper', role: 'tablist', style: '--p:' + p },
+    const step = root.appendChild(h('div', { class: 'stepper', role: 'tablist', style: '--p:' + p },
       TABS.map((k) => h('button', {
         class: ST[k] + (S.tab === k ? ' on' : '') + (ok[k] ? ' ok' : ''), role: 'tab', 'aria-selected': String(S.tab === k), type: 'button',
         onclick: () => { if (S.tab !== k) go(g.b, k, false); },
       }, h('span', { class: 'dot' }, icon(ICON[k])), h('span', { class: 't' }, (TABS.indexOf(k) + 1) + ' ' + NAME[k]), h('span', { class: 'c' }, cnt[k])))));
+    view = { sig: S.tab === 'pack' ? signOf(g) : '', draws: [(x) => { const c = step.querySelector('.st-pack .c'); if (c) c.textContent = x.packed + '/' + x.n; }] };
     ({ pack: viewPack, label: viewLabel, send: viewSend })[S.tab](g);
   }
 
@@ -318,16 +324,20 @@
     return h('div', { class: 'sp-tip ' + ST[k] }, icon(ICON[k], GB.once(key).trim()), h('div', null, h('b', null, title), h('span', null, sub)));
   }
 
-  function todoToggle(left, label) {
-    const cb = h('input', { type: 'checkbox', checked: S.todoOnly, onchange: () => { S.todoOnly = cb.checked; GB.ls.set(TODO_KEY, cb.checked ? '1' : '0'); render(); } });
-    return h('label', { class: 'sp-toggle' }, cb, h('span', null, label + '（還有 ' + left + ' 個）'));
+  /** count＝數字變了要重算的（包貨畫面只改數字，不整頁重畫） */
+  function todoToggle(left, label, count) {
+    const cb = h('input', { type: 'checkbox', checked: S.todoOnly, onchange: () => { S.todoOnly = cb.checked; stay.clear(); GB.ls.set(TODO_KEY, cb.checked ? '1' : '0'); render(); } });
+    const say = h('span', null, label + '（還有 ' + left + ' 個）');
+    const el = h('label', { class: 'sp-toggle' }, cb, say);
+    if (count) el.redraw = (g) => { say.textContent = label + '（還有 ' + count(g) + ' 個）'; };
+    return el;
   }
 
   function allDone(k, g, text, nextK) {
     return h('div', { class: 'card sp-done ' + ST[nextK || k] },
       GB.doneMark(GB.once('dm-' + g.b + k)),
       h('div', { class: 'big' }, text),
-      h('p', { class: 'fine' }, '按錯了？把上面「只看還沒…」的勾拿掉，再按一次那個人的 ✓ 就能取消'),
+      h('p', { class: 'fine' }, k === 'pack' ? '按錯了？打開下面的「按錯了，要改數量」' : '按錯了？把上面「只看還沒…」的勾拿掉，再按一次那個人的 ✓ 就能取消'),
       nextK ? h('button', { class: 'btn big full st cue' + GB.once('cue-' + g.b + nextK), onclick: () => go(g.b, nextK, false) }, '下一步：' + NAME[nextK] + ' ›') : null);
   }
 
@@ -335,47 +345,223 @@
   function viewPack(g) {
     const piles = GB.pile.group(g.live);
     // 只剩最後包的：那一堆每包都不同、要寫序號，這段說明就不對了
-    if (piles.some((p) => p.key !== GB.pile.LAST && p.items.some((x) => !x.packed))) root.appendChild(tip('pack', 'tip-pack-' + g.b, '一堆一堆包：同一堆的包裹都一樣', '不用寫名字。包好一個就按一次「＋ 包好一個」，同一堆放在一起，旁邊放張紙寫堆名（例：' + (piles[0] ? piles[0].name : '一組20條 ×1') + '）'));
+    if (piles.some((p) => p.key !== GB.pile.LAST && p.items.some((x) => !x.packed))) root.appendChild(tip('pack', 'tip-pack-' + g.b, '一堆一堆包：同一堆的包裹都一樣', '不用寫名字，同一堆放在一起，旁邊放張紙寫堆名（例：' + (piles[0] ? piles[0].name : '一組20條 ×1') + '）。整堆包完按「全部包好」；只包一部分，就改「一共包好幾個」'));
     if (g.n && g.packed === g.n) {
-      root.appendChild(allDone('pack', g, g.n + ' 個都包好了！', g.next === 'wait' ? null : 'label'));
+      const box = allDone('pack', g, g.n + ' 個都包好了！', g.next === 'wait' ? null : 'label');
+      const note = box.appendChild(h('div', { class: 'pile-save', role: 'status' }));
+      const say = () => { note.textContent = !dirty() ? '' : fails ? '⚠ 還沒存到，會自己再存，先不要關掉網頁' : '儲存中…'; note.classList.toggle('bad', fails > 0); };
+      say();
+      view.draws.push(say);
+      root.appendChild(box);
       if (g.next === 'wait') root.appendChild(waitCard(g, '現在'));
+      const fix = h('details', { class: 'more' }, h('summary', null, '按錯了，要改數量'));
+      piles.forEach((p) => { if (p.key === GB.pile.LAST) lastPile(g, p, false, fix); else { stay.add(p.key); fix.appendChild(pileCard(g.b, p, '')); } });
+      root.appendChild(fix);
       return;
     }
-    root.appendChild(todoToggle(piles.filter((p) => p.items.some((x) => !x.packed)).length, '只看還沒包好的堆'));
+    const togg = root.appendChild(todoToggle(leftPiles(g), '只看還沒包好的堆', leftPiles));
     let cued = false;
     piles.forEach((p) => {
       if (p.key === GB.pile.LAST) return lastPile(g, p, !cued);
-      const n = p.items.length;
-      const k = p.items.filter((x) => x.packed).length;
-      if (S.todoOnly && k === n) return;
-      const next = p.items.find((x) => !x.packed);
-      const last = p.items.slice().reverse().find((x) => x.packed);
-      const msg = (on) => p.name + (on ? ' 包好 ' + (k + 1) : ' 改回 ' + (k - 1)) + ' / ' + n;
-      const cue = next && !cued ? ' cue' + GB.once('cue-pile-' + g.b) : '';
-      if (next) cued = true;
-      root.appendChild(h('div', { class: 'card pile-card st-pack' + (k === n ? ' done' : '') },
-        h('div', { class: 'pile-name' }, h('small', null, k === n ? '✓ 這堆包好了' : n === 1 ? '這堆只有 1 個' : '這堆 ' + n + ' 個都一樣'), p.name),
-        h('div', { class: 'pile-cnt', 'aria-label': '包好 ' + k + ' 個，共 ' + n + ' 個' }, k, h('small', null, ' / ' + n)),
-        h('div', { class: 'sp-track' }, h('div', { class: 'sp-fill', style: 'background:var(--st);width:' + Math.round((k / n) * 100) + '%' })),
-        h('div', { class: 'pile-btns' },
-          next ? h('button', { class: 'btn big st' + cue, onclick: (e) => mark(next, 'packed', true, e.currentTarget, { msg }) }, '＋ 包好一個') : h('span'),
-          last ? h('button', { class: 'btn', 'aria-label': p.name + ' 少算一個', onclick: (e) => mark(last, 'packed', false, e.currentTarget, { msg, noAsk: true }) }, '− 1') : null),
-        h('details', null, h('summary', null, '這堆是誰的（' + n + '）'),
-          h('div', { class: 'pile-who' }, p.items.map((x) => h('span', { class: x.packed ? 'done' : '' }, seqLabel(x) + ' ' + GB.maskName(x.name)))))));
+      const left = p.items.some((x) => !x.packed);
+      if (left) stay.add(p.key);
+      if (S.todoOnly && !left && !stay.has(p.key)) return;
+      const cue = left && !cued ? ' cue' + GB.once('cue-pile-' + g.b) : '';
+      if (left) cued = true;
+      root.appendChild(pileCard(g.b, p, cue));
     });
+    view.draws.push((x) => togg.redraw(x));
+  }
+  const leftPiles = (g) => GB.pile.group(g.live).filter((p) => p.items.some((x) => !x.packed)).length;
+
+  // ---------- 一堆一堆記：按了畫面馬上變，背景再一次存好幾個（後端存一次要好幾秒，不能一個等一個）----------
+  const want = new Map(); // 還沒送出去的：訂單 → { on: 要改成, from: 原本 }
+  let flying = new Map(); // 正在存的：訂單 → 要改成
+  let flight = null; // 正在存的那一次
+  let timer = 0;
+  let since = 0; // 最早一個還沒送的是什麼時候按的
+  let fails = 0; // 連續幾次沒存到（網路不穩、後端在忙）：不用重按，會自己再存
+  let saves = 0; // 存好幾次了：拿清單的途中有存好的，那份清單就是舊的
+  const stay = new Set(); // 打開這一頁之後才包好的堆：先留在原地，不然下一堆會跳上來，連按兩下就按到別堆
+  let view = { sig: '', draws: [] }; // 包貨畫面：只有數字變的時候，只改數字，不整頁重畫（重畫的那一下會按不到）
+
+  const dirty = () => want.size > 0 || flying.size > 0;
+  GB.page.unsaved = () => (dirty() ? '剛剛記的數量還沒存好。' : '');
+  function dropMarks() { want.clear(); flying = new Map(); flight = null; clearTimeout(timer); since = 0; fails = 0; stay.clear(); }
+
+  function put(id, on) {
+    const x = S.items.find((y) => y.orderId === id);
+    if (!x || x.packed === on) return false;
+    const from = want.has(id) ? want.get(id).from : x.packed;
+    x.packed = on;
+    if (on === from) want.delete(id); else want.set(id, { on, from });
+    return true;
+  }
+  /** 把這幾包改成包好（或還沒包）。now＝馬上存；不然等他停手一下，連按好幾下只存一次 */
+  function putAll(ids, on, now) {
+    const done = ids.filter((id) => put(id, on));
+    if (!since) since = Date.now();
+    clearTimeout(timer);
+    if (now || Date.now() - since > 3000) flush(); else timer = setTimeout(flush, 700);
+    paint();
+    return done;
+  }
+  function flush() {
+    clearTimeout(timer);
+    if (flight) return flight; // 存完會接著存下一次
+    if (!want.size) { since = 0; return Promise.resolve(); }
+    return (flight = save().finally(() => { flight = null; if (want.size && !fails) flush(); }));
+  }
+  async function save() {
+    const on = want.values().next().value.on;
+    const xs = S.items.filter((x) => want.has(x.orderId) && want.get(x.orderId).on === on).slice(0, 200);
+    if (!xs.length) { want.clear(); return; }
+    const mine = flying = new Map(xs.map((x) => [x.orderId, on]));
+    xs.forEach((x) => want.delete(x.orderId));
+    since = want.size ? Date.now() : 0;
+    const again = fails > 0;
+    paint();
+    let res;
+    try {
+      res = await GB.api('shipMark', { what: 'packed', on, items: xs.map((x) => ({ orderId: x.orderId, batch: x.batch, variant: x.variant, qty: x.qty })) });
+    } catch (e) {
+      if (mine !== flying) return; // 回到登入頁了
+      if (e.code === 'AUTH') { showSignIn(e.message, '剛剛記的包好數量沒有存到，請再看一次'); return; }
+      flying = new Map();
+      if (!e.code || e.code === 'BUSY' || e.code === 'SERVER') { // 還是照他按的顯示，等一下自己再存
+        xs.forEach((x) => { want.set(x.orderId, { on: want.has(x.orderId) ? want.get(x.orderId).on : on, from: null }); }); // from 空的＝不知道後端存了沒，一定要再送一次
+        since = Date.now();
+        if (!fails++) toast('還沒存到：' + e.message + '。不用重按，會自己再存', true);
+        clearTimeout(timer);
+        timer = setTimeout(flush, Math.min(30, 5 * fails) * 1000);
+        paint();
+        return;
+      }
+      want.forEach((w, id) => { const x = S.items.find((y) => y.orderId === id); if (x && w.from !== null) x.packed = w.from; });
+      xs.forEach((x) => { const y = S.items.find((z) => z.orderId === x.orderId); if (y) y.packed = !on; });
+      want.clear(); since = 0; fails = 0;
+      if (e.code === 'FORBIDDEN') { showNoAccess(); return; }
+      render();
+      toast(e.message + '（沒存到，再按一次）', true);
+      return;
+    }
+    if (mine !== flying) return;
+    flying = new Map(); fails = 0; saves++;
+    const got = new Set(res.items.map((x) => x.orderId));
+    const names = new Map(xs.map((x) => [x.orderId, seqLabel(x) + ' ' + writeText(x)]));
+    S.items = S.items.filter((x) => !names.has(x.orderId) || got.has(x.orderId)); // 找不到的、被合進別包的
+    res.items.forEach((x) => { if (x.batch) setItem(x); else S.items = S.items.filter((y) => y.orderId !== x.orderId); });
+    overlay();
+    paint();
+    if (res.skipped.length) toast(res.skipped.slice(0, 3).map((x) => (names.get(x.orderId) || x.orderId) + '：' + x.reason).join('；') + (res.skipped.length > 3 ? '…等 ' + res.skipped.length + ' 包' : '') + '（沒有記）', true);
+    else if (on && res.already && !again) toast('有人也在記這一批，數字換成最新的了，數一下對不對', true);
+    if (res.skipped.length || (on && res.already && !again)) load(true);
+  }
+  /** 拿到新的清單後：還沒存好的，照他按的顯示 */
+  function overlay() {
+    want.forEach((w, id) => {
+      const x = S.items.find((y) => y.orderId === id);
+      if (!x) { want.delete(id); return; }
+      w.from = flying.has(id) ? flying.get(id) : x.packed;
+      if (w.on === w.from) want.delete(id); else x.packed = w.on;
+    });
+    flying.forEach((on, id) => { if (want.has(id)) return; const x = S.items.find((y) => y.orderId === id); if (x) x.packed = on; });
+  }
+  /** 等都存好（交寄前）。false＝現在存不到 */
+  async function settled() {
+    while (dirty()) { await flush(); if (fails) return false; }
+    return true;
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); }); // 切去別的地方：馬上存
+  window.addEventListener('beforeunload', (e) => { if (dirty()) { flush(); e.preventDefault(); e.returnValue = ''; } });
+
+  const signOf = (g) => JSON.stringify([g.b, S.tab, S.todoOnly, g.packed === g.n, g.next, g.gone.length, g.hold.length,
+    GB.pile.group(g.live).map((p) => [p.key, p.items.map((x) => x.orderId + (p.key === GB.pile.LAST ? x.packed : ''))])]);
+  function paint() {
+    const g = !first && S.batch ? groups().find((x) => x.b === S.batch) : null;
+    // 貼單那頁不重畫：正在打末 3 碼，重畫會打斷
+    if (!g || (S.tab !== 'label' && (S.tab !== 'pack' || view.sig !== signOf(g)))) { render(); return; }
+    view.draws.forEach((f) => f(g));
+  }
+
+  /** 一堆的卡片：全部包好，或記一共包好幾個 */
+  function pileCard(b, p0, cue) {
+    const key = p0.key, name = p0.name, n = p0.items.length;
+    const cur = () => { const g = groups().find((x) => x.b === b); return ((g && GB.pile.group(g.live).find((p) => p.key === key)) || { items: [] }).items; };
+    const count = (xs) => xs.filter((x) => x.packed).length;
+    /** 改成一共包好 k 個 */
+    const setTo = (k, now) => {
+      const xs = cur();
+      const d = k - count(xs);
+      const ids = (d > 0 ? xs.filter((x) => !x.packed).slice(0, d) : d < 0 ? xs.filter((x) => x.packed).slice(d) : []).map((x) => x.orderId);
+      return putAll(ids, d > 0, now);
+    };
+    const tell = (ids) => toast(name + ' 包好 ' + count(cur()) + ' / ' + n, false, ids.length ? { label: '復原', fn: () => putAll(ids, false, true) } : null);
+    const all = h('button', { class: 'btn big st' + cue, type: 'button', onclick: () => { const ids = setTo(n, true); if (ids.length) tell(ids); } });
+    const less = h('button', { class: 'btn', type: 'button', 'aria-label': name + ' 少算一個', onclick: () => setTo(Math.max(0, count(cur()) - 1)) }, '−');
+    const more = h('button', { class: 'btn', type: 'button', 'aria-label': name + ' 多包好一個', onclick: () => setTo(Math.min(n, count(cur()) + 1)) }, '＋');
+    let typing = false;
+    const input = h('input', {
+      type: 'number', inputmode: 'numeric', min: '0', max: String(n), step: '1', autocomplete: 'off', enterkeyhint: 'done', 'aria-label': name + ' 一共包好幾個',
+      onfocus: () => input.select(), oninput: () => { typing = true; }, onblur: () => { typing = false; draw(); }, onkeydown: (e) => { if (e.key === 'Enter') input.blur(); },
+      onchange: async () => {
+        const v = String(input.value).trim();
+        const k = count(cur());
+        typing = false;
+        if (!/^\d+$/.test(v) || Number(v) > n) { draw(); toast(/^\d+$/.test(v) ? '這堆只有 ' + n + ' 個' : '請填 0 到 ' + n + ' 的數字', true); return; }
+        if (Number(v) < k && !(await GB.ask(name + ' 現在記了 ' + k + ' 個，要改成一共 ' + Number(v) + ' 個嗎？\n這裡填的是一共包好幾個，不是這次包了幾個。', '改成 ' + Number(v) + ' 個', false, false, '不用'))) { draw(); return; }
+        const up = Number(v) > k;
+        const ids = setTo(Number(v), true);
+        if (ids.length) tell(up ? ids : []);
+      },
+    });
+    const small = h('small'), cnt = h('span'), fill = h('div', { class: 'sp-fill' }), who = h('div', { class: 'pile-who' });
+    const cntBox = h('div', { class: 'pile-cnt' }, cnt, h('small', null, ' / ' + n));
+    const note = h('div', { class: 'pile-save', role: 'status' });
+    let saw = false; // 這張卡片有存過東西
+    const num = h('div', { class: 'pile-num' }, h('span', null, '一共包好'), less, input, more, h('span', null, '個'));
+    const card = h('div', { class: 'card pile-card st-pack' },
+      h('div', { class: 'pile-name' }, small, name), cntBox, h('div', { class: 'sp-track' }, fill),
+      h('div', { class: 'pile-btns' }, all),
+      num,
+      note, h('details', null, h('summary', null, '這堆是誰的（' + n + '）'), who));
+    function draw() {
+      const xs = cur();
+      const k = count(xs);
+      card.classList.toggle('done', k === n);
+      small.textContent = k === n ? '✓ 這堆包好了' : n === 1 ? '這堆只有 1 個' : '這堆 ' + n + ' 個都一樣';
+      cnt.textContent = String(k);
+      cntBox.setAttribute('aria-label', '包好 ' + k + ' 個，共 ' + n + ' 個');
+      fill.style.cssText = 'background:var(--st);width:' + Math.round((k / n) * 100) + '%';
+      all.disabled = k === n;
+      all.textContent = k === n ? '✓ 全部包好了' : n === 1 ? '✓ 包好了' : '✓ 全部包好（' + (k ? '還有 ' : '') + (n - k) + ' 個）';
+      num.style.display = n === 1 && !k ? 'none' : ''; // 只有 1 個的：包好了才需要能改回來
+      less.disabled = k === 0;
+      more.disabled = k === n;
+      if (!typing) input.value = String(k);
+      const busy = xs.some((x) => want.has(x.orderId) || flying.has(x.orderId));
+      saw = saw || busy;
+      note.textContent = busy ? (fails ? '⚠ 還沒存到，會自己再存，先不要關掉網頁' : '儲存中…') : saw ? '✓ 存好了' : '';
+      note.classList.toggle('bad', busy && fails > 0);
+      clear(who);
+      xs.forEach((x) => who.appendChild(h('span', { class: x.packed ? 'done' : '' }, seqLabel(x) + ' ' + GB.maskName(x.name))));
+    }
+    draw();
+    view.draws.push(draw);
+    return card;
   }
 
   // 最後包：多匯的錢要放進包裹，或同一個人兩筆裝一包。每包都不同，一包一包勾，外面要寫序號，貼單時才認得出來
-  function lastPile(g, p, now) {
+  function lastPile(g, p, now, box) { // box＝放在哪裡（沒給＝畫面上）
     const money = p.items.reduce((a, x) => a + x.refund, 0);
     const two = p.items.some((x) => inPack(x).length > 1);
     const ask = p.items.filter((x) => GB.pile.noMoney(x) && !x.packed).length; // 團主備註寫了多匯，還沒填放多少
     const doIt = (x) => (GB.pile.noMoney(x) ? '問過團主，包好了' : x.refund && inPack(x).length > 1 ? '東西和錢放好，包好了' : x.refund ? '錢放好，包好了' : inPack(x).length + ' 樣都放好，包好了');
     const left = p.items.filter((x) => !x.packed);
-    root.appendChild(h('div', { class: 'card rf-card st-pack' },
+    (box || root).appendChild(h('div', { class: 'card rf-card st-pack' },
       h('div', { class: 'pile-name' }, h('small', null, left.length ? (now ? '最後包這一堆' : '上面的先包，最後再包這一堆') : '✓ 這堆包好了'), '最後包的 ' + p.items.length + ' 包'),
       h('p', { class: 'rf-sum' }, money ? ['要準備退款 ', h('b', null, GB.money(money)), '。'] : null, two ? '寫「裝一包」的，全部放進同一包。' : null, ask ? h('b', null, '有 ' + ask + ' 包多匯，團主還沒填放多少錢，先問他再封。') : null, '放好再封，外面寫序號。'),
-      p.items.filter((x) => !S.todoOnly || !x.packed).map((x) => h('div', { class: 'rf-row' + (x.packed ? ' done' : '') },
+      p.items.filter((x) => box || !S.todoOnly || !x.packed).map((x) => h('div', { class: 'rf-row' + (x.packed ? ' done' : '') },
         h('div', { class: 'grow' }, h('b', { class: 'mono' }, seqLabel(x)), ' ' + writeText(x), inPack(x).length > 1 ? h('div', { class: 'rf-two' }, h('small', null, inPack(x).length + ' 筆裝一包'), inPack(x).map((y) => h('div', null, GB.pile.one(y)))) : h('div', { class: 'fine' }, GB.pile.item(x))),
         x.refund ? h('div', { class: 'rf-amt' }, h('small', null, '放'), GB.money(x.refund)) : GB.pile.noMoney(x) ? h('div', { class: 'rf-amt' }, h('small', null, '多匯'), '問團主') : null,
         x.packed ? h('button', { class: 'btn', type: 'button', 'aria-label': seqLabel(x) + ' 包好了，按一下取消', onclick: (e) => mark(x, 'packed', false, e.currentTarget) }, '✓ 包好了')
@@ -500,6 +686,11 @@
   }
 
   async function send(g) {
+    if (dirty()) {
+      if (!(await settled())) { GB.tell('包好的數量還沒存到。等網路好了、自動存好，再按「都交寄了」。'); return; }
+      g = groups().find((x) => x.b === g.b);
+      if (!g || S.tab !== 'send') return;
+    }
     const lines = ['第 ' + g.b + ' 批 ' + g.n + ' 個包裹都交寄了？', '包好 ' + g.packed + ' / ' + g.n + '・貼好 ' + g.labeled + ' / ' + g.n];
     if (g.labeled < g.n) lines.push('⚠ 還有 ' + (g.n - g.labeled) + ' 個沒勾「貼好」');
     if (g.hold.length) lines.push('⚠ ' + g.hold.length + ' 包先不寄，不要一起拿去：' + g.hold.map((x) => seqLabel(x) + ' ' + writeText(x)).join('、'));
@@ -531,7 +722,7 @@
   }
 
   // ============ 啟動 ============
-  $('#reloadBtn').addEventListener('click', () => load(true));
-  $('#logoutBtn').addEventListener('click', () => GB.signOut());
+  $('#reloadBtn').addEventListener('click', () => { stay.clear(); if (fails) flush(); load(true); });
+  $('#logoutBtn').addEventListener('click', () => { flush(); GB.signOut(); }); // 還沒送的先送，GB.signOut 會問要不要等
   if (GB.getToken()) load(); else showSignIn();
 })();

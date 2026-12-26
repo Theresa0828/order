@@ -550,7 +550,13 @@ button.chip .n { margin-left: 6px; font-size: 12px; opacity: .8; }
 .pile-cnt { font-size: 28px; font-weight: 900; font-family: ui-monospace, Consolas, monospace; text-align: right; }
 .pile-cnt small { font-size: 15px; color: var(--muted); }
 .pile-card .sp-track { grid-column: 1 / -1; }
-.pile-btns { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.pile-btns { grid-column: 1 / -1; display: grid; gap: 8px; }
+.pile-num { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; font-weight: 800; }
+.pile-num .btn { width: 52px; height: 48px; padding: 0; font-size: 22px; flex: none; justify-content: center; }
+.pile-num input { width: 72px; height: 48px; flex: 0 1 72px; min-width: 0; padding: 0 4px; border: 2px solid var(--ink); border-radius: 12px; font: 900 22px ui-monospace, Consolas, monospace; text-align: center; color: var(--ink); background: #fff; appearance: textfield; -moz-appearance: textfield; }
+.pile-num input::-webkit-inner-spin-button, .pile-num input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.pile-save { grid-column: 1 / -1; min-height: 20px; font-size: 14px; font-weight: 800; color: var(--muted); }
+.pile-save.bad { color: var(--red); }
 .pile-card details { grid-column: 1 / -1; font-size: 14px; color: var(--muted); }
 .pile-card details summary { cursor: pointer; font-weight: 800; padding: 4px 0; }
 .pile-who { display: flex; flex-wrap: wrap; gap: 4px 12px; padding-top: 4px; }

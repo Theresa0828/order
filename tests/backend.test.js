@@ -2026,6 +2026,46 @@ test('退多匯：團主填金額，出貨幫手只看得到要放多少；包�
   assert.strictEqual(byId(ids[0])[F.refund], '21');
 });
 
+test('一堆一次記好幾個包好：有問題的跳過，其他照記；重按不重複；和一個一個按的結果一樣', () => {
+  const hp = 'pack.helper@gmail.com';
+  E.master.getSheetByName('管理員').appendRow([hp, '幫手', '是', '出貨幫手']);
+  E.cache.clear();
+  const ids = ['A-0074', 'A-0075', 'A-0076', 'A-0077', 'A-0078'];
+  const b = readyBatch(ids, day(10));
+  const items = (xs) => xs.map((id) => ({ orderId: id, batch: b, variant: byId(id)[F.variant], qty: byId(id)[F.qty] }));
+  const pack = (xs, on = true, who = hp) => call(who, 'shipMark', { what: 'packed', on, items: xs });
+  // 只有團主和出貨幫手；格式不對、想用來貼單的都不行
+  assert.strictEqual(pack(items(ids), true, 'someone.else@gmail.com').error, 'FORBIDDEN');
+  [[], 'x', {}, null, new Array(201).fill({ orderId: ids[0] })].forEach((x) => assert.strictEqual(pack(x).error, 'BAD_REQUEST'));
+  assert.strictEqual(call(hp, 'shipMark', { what: 'labeled', on: true, items: items(ids) }).error, 'BAD_REQUEST');
+  assert.strictEqual(pack([null, 5, { orderId: '__proto__' }, { orderId: 'X-1' }]).skipped.length, 2);
+  // 全部包好：每筆記一次紀錄；重複給的只算一次
+  const v = byId(ids[0])[F.version];
+  const r = pack(items(ids).concat(items(ids)));
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.deepStrictEqual([r.items.length, r.items.every((x) => x.packed), r.skipped, r.already], [5, true, [], 0]);
+  ids.forEach((id) => assert.ok(byId(id)[F.packedAt], id));
+  assert.strictEqual(byId(ids[0])[F.version], v + 1);
+  assert.ok(!('email' in r.items[0]) && !('phone' in r.items[0]), '只給包貨要用的資料');
+  // 再按一次（或兩個人同時按）：不會變兩次，回報早就記過幾包
+  assert.strictEqual(pack(items(ids.slice(0, 2))).already, 2);
+  assert.strictEqual(byId(ids[0])[F.version], v + 1);
+  // 改回，和一筆一筆按一樣
+  assert.strictEqual(pack(items(ids), false).items.filter((x) => x.packed).length, 0);
+  assert.strictEqual(byId(ids[4])[F.packedAt], '');
+  // 幫手畫面還是舊的：取消的、內容改過的、要放退款的、換批的跳過，好的照記
+  const old = items(ids);
+  call(owner, 'update', { changes: [{ orderId: ids[0], version: byId(ids[0])[F.version], fields: { payStatus: '已取消' } }] });
+  call(owner, 'update', { changes: [{ orderId: ids[1], version: byId(ids[1])[F.version], fields: { refund: '30' } }] });
+  old[2].qty = Number(old[2].qty) + 1;
+  old[3].batch = 'A99';
+  const s = pack(old);
+  assert.strictEqual(s.skipped.length, 4, JSON.stringify(s.skipped));
+  [/取消/, /最後包/, /內容改過/, /不在這一批/].forEach((re, i) => { assert.strictEqual(s.skipped[i].orderId, ids[i]); assert.match(s.skipped[i].reason, re); assert.ok(!byId(ids[i])[F.packedAt], ids[i]); });
+  assert.ok(byId(ids[4])[F.packedAt]);
+  assert.strictEqual(s.items.find((x) => x.orderId === ids[0]).cancelled, true, '跳過的也回傳最新的樣子');
+});
+
 // ---------- 合成一包 ----------
 // 把幾筆變成「同一個人、資料都好了、等分批」
 const sameGuy = (ids, more) => {

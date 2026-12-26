@@ -20,7 +20,7 @@
     info: {}, // 每一批的期限：拿到寄件編號、標籤印好的時間，解散過的批次
     plans: null, early: {}, // 每一團選的寄出日；early＝不等還沒回的，先分批
     bopen: undefined, bstep: {}, blist: '', bmore: '', bshow: 100, // ③ 分批：展開哪一團（''＝都收起來）、上次看到它在第幾步、打開「看名單」「其他」的是哪一團
-    bpick: {}, // 建批次：每一團選的分法（'max'＝條數最多的先，或某一堆）
+    bpick: {}, // 建批次：每一團勾了哪幾種內容物（沒勾＝全部，條數多的先）
   };
   // 有新版本時（common.js 的 checkNew）：還沒存完、草稿還在就先問；開著對話、在備份頁、在讀檔案就先不動；更新後回到同一頁
   GB.page.unsaved = () => (queue.length || msgWait.size ? '剛剛按的可能沒有存到。' : editDraft.size || addDraft || Array.from(replyDraft.values()).some((d) => d.text || d.image) ? '打到一半的內容會不見。' : '');
@@ -1449,7 +1449,8 @@
       h('p', null, (S.plans ? '說可以取貨的 ' : '') + n + ' 筆' + (n > t.take.length ? '（' + t.take.length + ' 包）' : '') + '，排成第 ' + id + ' 批。' + (left.length ? left.join('、') + '，這次不排。' : '') + (n < by.yes.length ? '其他 ' + (by.yes.length - n) + ' 筆留到下一批。' : '')),
       joinBox(code, by.yes),
       refundBox(by.yes),
-      later > 0 ? h('p', { class: 'rf-later' }, '這批排不到 ' + later + ' 包最後包的，會留到後面的批次。') : null,
+      pickBox(code, t),
+      later > 0 && !t.pick.length ? h('p', { class: 'rf-later' }, '這批排不到 ' + later + ' 包最後包的，會留到後面的批次。') : null,
       h('button', { class: 'btn go big full cue' + GB.once('cue-batch-' + code), type: 'button', onclick: (e) => makeBatch(code, t.take, id, e.currentTarget) }, '建立第 ' + id + ' 批（' + t.take.length + ' 包）')];
   }
 
@@ -1583,14 +1584,11 @@
     };
     if (S.blist === code) fill();
     const people = h('details', { class: 'bp-d', open: S.blist === code, ontoggle: (e) => { if (e.target.open) fill(); keep('blist')(e); } }, h('summary', null, '看名單'), roll);
-    const t = step === 2 ? batchTake(code, by.yes) : null;
     const opts = [
       step === 2 && by.wait.length ? [h('h4', null, '還沒回的 ' + by.wait.length + ' 筆'),
         h('button', { class: 'btn', type: 'button', onclick: () => copyPlan(code, p, by.wait) }, '📋 再提醒一次')] : null,
       step === 1 && by.yes.length ? [h('h4', null, '不想等了'), h('p', null, '先排可以分批的 ' + by.yes.length + ' 筆，還沒回的 ' + by.wait.length + ' 筆這次不排。'),
         h('button', { class: 'btn', type: 'button', onclick: () => { S.early[code] = true; S.bopen = code; render(); } }, '現在就分批')] : null,
-      t && t.piles.length > 1 ? [h('h4', null, '這批要排哪些款式'),
-        h('div', { class: 'chips' }, t.chip('max', '全部（條數多的先）'), t.piles.map((x) => t.chip(x.key, '只排 ' + x.name, x.items.length)))] : null,
       p ? [h('h4', null, '全部日期'), planLine(p, j.T),
         h('div', { class: 'acts' }, calBtn('分批日加到行事曆', '分批：' + name, p.batchOn), calBtn('寄出日加到行事曆', '寄出：' + name, p.ship))] : null,
     ].filter(Boolean);
@@ -1805,20 +1803,33 @@
     return out.sort((a, b) => a.d.localeCompare(b.d));
   }
 
-  // 這一批排哪些：條數最多的先，或只排某一堆
+  // 這一批排哪些：全部（條數最多的先），或只排勾起來的那幾種
   function batchTake(code, os) {
     os = parcels(os); // 合成一包的算一包
     const piles = GB.pile.group(os);
-    let pick = S.bpick[code];
-    if (pick !== 'max' && !piles.some((p) => p.key === pick)) pick = 'max';
-    const take = pick === 'max'
-      ? os.slice().sort((a, b) => GB.pile.cmp(a, b) || byTime(a, b)).slice(0, BATCH_MAX)
-      : piles.find((p) => p.key === pick).items.slice().sort(byTime).slice(0, BATCH_MAX);
-    const chip = (key, label, n) => h('button', {
-      class: 'chip' + (pick === key ? ' on' : ''), type: 'button', 'aria-pressed': String(pick === key),
-      onclick: () => { S.bpick[code] = key; render(); },
-    }, label, n !== undefined ? h('span', { class: 'n' }, n + ' 包') : null);
-    return { piles, pick, take, chip };
+    const pick = [].concat(S.bpick[code] || []).filter((k) => piles.some((p) => p.key === k)); // 排完的那種就不見了
+    const from = pick.length ? os.filter((o) => pick.includes(GB.pile.key(o))) : os;
+    const take = from.slice().sort((a, b) => GB.pile.cmp(a, b) || byTime(a, b)).slice(0, BATCH_MAX);
+    return { piles, pick, take, over: from.length - take.length };
+  }
+  /** 選內容物：放在「建立批次」按鈕上面，可以勾好幾種 */
+  function pickBox(code, t) {
+    if (t.piles.length < 2) return null; // 內容物都一樣，不用選
+    const chip = (key, label, n) => {
+      const on = key ? t.pick.includes(key) : !t.pick.length;
+      return h('button', { class: 'chip' + (on ? ' on' : ''), type: 'button', 'aria-pressed': String(on), 'data-k': key, onclick: () => {
+        S.bpick[code] = !key ? [] : on ? t.pick.filter((k) => k !== key) : t.pick.concat(key);
+        render();
+        const b = Array.from(body.querySelectorAll('.pk-box .chip')).find((x) => x.getAttribute('data-k') === key); // 重畫後停在原本的地方
+        if (b) b.focus({ preventScroll: true });
+      } }, (on ? '✓ ' : '') + label, h('span', { class: 'n' }, n + ' 包'));
+    };
+    const all = t.piles.reduce((n, p) => n + p.items.length, 0);
+    return h('div', { class: 'rf-box pk-box' },
+      h('h4', null, '這批要排哪幾種？'),
+      h('p', null, '一樣的排同一批，按一下選，可以選好幾種。沒選就全部排，數量多的先。'),
+      h('div', { class: 'chips' }, chip('', '全部', all), t.piles.map((p) => chip(p.key, p.name, p.items.length))),
+      t.over > 0 ? h('p', { class: 'rf-later' }, '一批最多 ' + BATCH_MAX + ' 包，還有 ' + t.over + ' 包' + (t.pick.length ? '選到的' : '') + '留到下一批。') : null);
   }
 
   async function makeBatch(code, rows, id, btn) {
