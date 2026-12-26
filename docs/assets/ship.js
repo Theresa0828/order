@@ -3,7 +3,8 @@
 // 出貨幫手只拿得到包貨、貼單要用的資料（姓名、手機末 3 碼、品項、門市、好賣+訂單編號、寄件編號），看不到 Email、完整電話和金額
 (function () {
   'use strict';
-  const { h, clear, toast, icon } = window.GB;
+  const { h, clear, icon } = window.GB;
+  const toast = (...a) => { if (!first) GB.toast(...a); }; // 停在登入頁：不放提示
   const $ = (s) => document.querySelector(s);
 
   if (GB.handleInAppBrowser()) return;
@@ -59,8 +60,9 @@
   // ============ 登入與載入 ============
   let first = true; // 還沒拿到清單（沒登入、剛登出）：按上一頁不能把登入畫面換成清單
   let loads = 0; // 第幾次拿清單：換人之後，前一個人的才回來就不要了
-  /** 登入過期、沒有權限：前一個人的清單不能留著，不然換人登入後按上一頁又會出現 */
+  /** 登入過期、沒有權限：前一個人的清單不能留著，不然換人登入後按上一頁又會出現；開著的視窗也關掉 */
   function forget() {
+    GB.forget();
     loads++;
     first = true;
     S.items = []; S.products = []; S.info = {}; S.isAdmin = false; S.q = '';
@@ -404,8 +406,8 @@
     } catch (e) {
       btn.disabled = false;
       if (li) li.classList.remove('filling');
+      if (e.code === 'AUTH') { showSignIn(e.message + '。剛剛按的沒有存到，登入後再按一次'); return; }
       toast(e.message + '（沒存到，再按一次）', true);
-      if (e.code === 'AUTH') showSignIn(e.message);
       if (e.code === 'STATE') load(true); // 團主剛改過：換成最新的
     }
   }

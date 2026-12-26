@@ -1,71 +1,9 @@
 // 舊分頁自己換成新版（common.js 的 checkNew）、幫手頁換人登入不留前一個人的清單（ship.js）：node tests/refresh.test.js
-const fs = require('fs');
-const path = require('path');
 const vm = require('vm');
 const assert = require('assert');
+const { read, VER, html, settle, Node, open } = require('./fake-dom.js');
 
-const read = (f) => fs.readFileSync(path.join(__dirname, '../docs', f), 'utf8');
-const COMMON = read('assets/common.js');
 const SHIP = read('assets/ship.js');
-const VER = (COMMON.match(/const VER = '([\w.-]+)'/) || [])[1];
-const html = (v) => '<script src="assets/common.js?v=' + v + '"></script>';
-const settle = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
-
-// 最小的假網頁：記得住子元素和文字
-class Node {
-  constructor(tag) { this.tag = tag; this.tagName = String(tag || '').toUpperCase(); this.style = {}; this.kids = []; this.on = {}; this.cls = new Set(); this.attrs = {}; this.offsetWidth = 0;
-    this.classList = { add: (c) => this.cls.add(c), remove: (c) => this.cls.delete(c), toggle: (c, on) => { if (on === undefined ? !this.cls.has(c) : on) this.cls.add(c); else this.cls.delete(c); }, contains: (c) => this.cls.has(c) }; }
-  set className(v) { this.cls = new Set(v.split(' ')); }
-  set textContent(v) { this.kids = [v]; }
-  get textContent() { return this.kids.map((k) => (typeof k === 'string' ? k : k.textContent)).join(''); }
-  get firstChild() { return this.kids[0] || null; }
-  setAttribute(k, v) { this.attrs[k] = v; }
-  getAttribute(k) { return this.attrs[k]; }
-  appendChild(c) { c.parent = this; this.kids.push(c); return c; }
-  append(...cs) { cs.forEach((c) => this.appendChild(typeof c === 'string' ? text(c) : c)); }
-  prepend(c) { c.parent = this; this.kids.unshift(c); }
-  removeChild(c) { this.kids = this.kids.filter((k) => k !== c); }
-  remove() { if (this.parent) this.parent.removeChild(this); }
-  addEventListener(k, f) { (this.on[k] = this.on[k] || []).push(f); }
-  click() { (this.on.click || []).forEach((f) => f({ target: this, currentTarget: this, preventDefault() {} })); }
-  focus() {}
-  closest() { return null; }
-  all() { return this.kids.flatMap((k) => (k instanceof Node ? [k, ...k.all()] : [])); }
-  get isConnected() { return this.top ? true : !!this.parent && this.parent.isConnected; }
-  has(sel) { return sel.split(',').some((s) => { const p = s.trim().split(' '); const m = p.pop().match(/^([a-z]*)((?:[.#][\w-]+)*)/i); return (!m[1] || m[1] === this.tag) && (m[2].match(/[.#][\w-]+/g) || []).every((x) => (x[0] === '.' ? this.cls.has(x.slice(1)) : this.attrs.id === x.slice(1))) && (!p.length || (() => { let q = this.parent; while (q) { if (q.has(p.join(' '))) return true; q = q.parent; } return false; })()); }); }
-  querySelectorAll(sel) { return this.all().filter((k) => k.has(sel)); }
-  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
-}
-const text = (s) => { const n = new Node('#text'); n.kids = [String(s)]; return n; };
-
-/** 打開一頁。session＝這個分頁的儲存空間（null＝被封鎖）；live＝線上的網頁 */
-function open(o = {}) {
-  const session = o.session === undefined ? {} : o.session;
-  const p = { reloads: 0, asked: [], now: 1e12, live: o.live || (() => html(VER)), hidden: false };
-  const body = new Node('body'); body.top = true;
-  const on = {}, docOn = {};
-  const add = (m) => (k, f) => { (m[k] = m[k] || []).push(f); };
-  const box = (s) => ({ getItem: (k) => (k in s ? s[k] : null), setItem: (k, v) => { s[k] = String(v); }, removeItem: (k) => { delete s[k]; } });
-  const doc = { body, head: new Node('head'), documentElement: { style: {} }, addEventListener: add(docOn), removeEventListener() {}, createElement: (t) => new Node(t), createElementNS: (n, t) => new Node(t), createTextNode: text,
-    querySelector: (s) => body.querySelector(s), querySelectorAll: (s) => body.querySelectorAll(s), get hidden() { return p.hidden; }, activeElement: null };
-  const D = class extends Date { static now() { return p.now; } };
-  const win = { Node, document: doc, navigator: { userAgent: '' }, localStorage: box({}), URLSearchParams, URL, console, AbortController, atob, Date: D, clearTimeout() {},
-    setTimeout: (f, ms) => { if (ms <= 1000) setImmediate(f); return 1; }, matchMedia: () => ({ matches: false }),
-    fetch: async (u, q) => { p.asked.push([u, q.cache]); const t = await p.live(); return { ok: t !== 404, text: async () => t }; },
-    APP_CONFIG: { API_URL: '' }, location: { pathname: o.path || '/order/admin.html', search: '', href: 'https://x.test/order/admin.html?b=A1#top', reload: () => { p.reloads++; } },
-    history: { pushState() {}, replaceState() {} }, scrollTo() {}, addEventListener: add(on) };
-  Object.defineProperty(win, 'sessionStorage', { get() { if (!session) throw new Error('封鎖'); return box(session); } });
-  win.window = win; win.top = win; win.self = win;
-  if (o.token !== null && session) session.gb_id_token = o.token || 'mock:a@example.com';
-  vm.createContext(win);
-  vm.runInContext(COMMON, win);
-  const fire = (m) => (k, e) => (m[k] || []).forEach((f) => f(e || {}));
-  return Object.assign(p, { win, GB: win.GB, body, session, doc, win_: fire(on), doc_: fire(docOn),
-    show: async () => { fire(on)('pageshow', {}); await settle(); }, // 第一次打開
-    leave: () => { p.hidden = true; fire(docOn)('visibilitychange'); p.now += 60e3; },
-    back: async () => { p.hidden = false; fire(docOn)('visibilitychange'); await settle(); },
-    bar: () => body.querySelector('.new-ver') });
-}
 const NEW = () => html('new1');
 
 (async () => {

@@ -1,7 +1,7 @@
 // 團主後台：① 對帳 → ② 門市（消費者自己填）→ ③ 分批（一批最多 50 筆，給序號）→ ④ 出貨（每批：包貨、匯出匯單檔、匯入好賣+訂單檔、貼單、交寄）
 (function () {
   'use strict';
-  const { h, clear, toast, money } = window.GB;
+  const { h, clear, money } = window.GB;
   const $ = (s) => document.querySelector(s);
 
   if (GB.handleInAppBrowser()) return;
@@ -151,6 +151,30 @@
 
   // ============ 登入與載入 ============
   const root = $('#root');
+  let out = false; // 停在登入頁：不畫清單，也不放提示
+  const toast = (...a) => { if (!out) GB.toast(...a); };
+  /**
+   * 回到登入頁＝重新開始：訂單、訊息、紀錄、備份、等著存的都清掉，視窗關掉。
+   * 打到一半的改單、補單、回覆留著，登入後再打開還在
+   */
+  function forget() {
+    out = true;
+    S.rows = []; S.products = []; S.staff = []; S.user = ''; S.info = {}; S.plans = null; S.lastReport = null;
+    Object.keys(S.q).forEach((k) => { S.q[k] = ''; });
+    if (S.view === 'backup') S.view = 'home'; // 備份的清單清掉了，要重新打開才會再拿
+    reindex();
+    WX = null; PID = new Map(); SAME = new Map(); MSG = new Map(); msgWait.clear(); msgQueue.clear();
+    body = h('div'); doneBox = null; filterBar = null; dateUI = null; IB = null; ibTabs = null;
+    clearTimeout(LOG.timer);
+    Object.assign(LOG, { key: null, entries: [], next: 0, busy: false, err: '' });
+    Object.assign(BK, { health: null, list: null, cmp: null, mail: null, busy: false, err: '' });
+    // 還沒回來的結果不會再回來了（GB.forget），「正在忙」的記號要自己放掉
+    queue.length = 0; pumping = false; recheck = false; wishBusy = false;
+    Object.assign(SC, { busy: false, again: false, fail: '' });
+    syncBtn(false);
+    if (shutForm) shutForm();
+    GB.forget();
+  }
   const CONSUMER_URL = GB.CFG.DEMO_USERS ? 'consumer.html' : './';
   const SHIP_PAGE = 'ship.html';
   const HM_URL = 'https://famistore.famiport.com.tw/'; // 全家好賣+ 賣家（手機有裝好賣+ App 時，可能會直接跳進 App）
@@ -161,6 +185,8 @@
 
   // 不是團主的人登入：帶他去查自己的訂單（登入狀態保留，到消費者頁不用再登入一次）
   function showNotAdmin() {
+    forget();
+    editDraft.clear(); replyDraft.clear(); addDraft = null; // 換成沒有權限的人：打到一半的也不留
     topBtns(false);
     clear(root).appendChild(h('div', { class: 'card signin' },
       GB.drop('drop-big'),
@@ -170,6 +196,8 @@
   }
 
   function showSignIn(msg) {
+    if (queue.length || msgWait.size) msg += '。剛剛改的可能沒有存到，登入後請再看一次';
+    forget();
     topBtns(false);
     clear(root);
     const box = h('div');
@@ -184,14 +212,17 @@
   }
 
   async function loadAll(keepView) {
+    out = false; // 有人登入了。沒有權限、又過期的，下面會再關起來
     if (!keepView) clear(root).appendChild(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), '載入中'));
     let res;
     try {
       res = await GB.api('adminList');
     } catch (e) {
       if (e.code === 'HELPER') { location.replace(SHIP_PAGE); return; } // 出貨幫手：同一個後台網址，直接進出貨幫手頁
-      if (e.code === 'FORBIDDEN') return showNotAdmin();
-      if (e.code === 'AUTH') return showSignIn(e.message);
+      if (e.code === 'FORBIDDEN' || e.code === 'AUTH') {
+        if (e.code === 'AUTH') showSignIn(e.message); else showNotAdmin();
+        return new Promise(() => {}); // 等著重新載入的（更新訂單、還原備份…），後面的事都不用做了
+      }
       if (e.code === 'MASTER') return showMasterGone();
       const broken = e.code === 'SCHEMA' || e.code === 'SETUP'; // 工作表被改壞或刪掉：備份頁還是能用
       if (broken) topBtns(false);
@@ -270,10 +301,10 @@
         err = { message: why('NOT_PAID') ? '要先對帳成功，才能匯入好賣+／出貨' : why('PHONE_WAIT') ? '手機還沒核對，不能出貨' : why('TIME_WAIT') ? '他還沒確認取貨時間，不能出貨' : why('MEET') ? '這筆是面交，不用交給好賣+' : why('NO_PLAN') ? '還沒選寄出日' : why('SEALED') ? '這包已經貼單或寄出了，不能再改退款' : why('COD') ? '取貨付款的訂單不用對帳，只能改成下單成功、已取消或已退款' : why('MONEY') ? '取貨金額不對，不能出貨，請先按「改單」填應收金額' : why('JOINED') ? '這筆和別筆合成一包，不能只改一筆。要分開就先移出這批，再拆開' : '有人剛改過這筆' };
       }
       if (err) {
+        if (err.code === 'AUTH') { showSignIn(err.message); return; } // 沒存到的，由它說明和清掉
         queue.length = 0;
         pumping = false;
         saveState('');
-        if (err.code === 'AUTH') { showSignIn(err.message); return; }
         toast('沒有存到：' + err.message + '，已重新載入', true);
         await loadAll(true);
         return;
@@ -439,6 +470,7 @@
   let dateUI = null; // 📅 下單日期（每天的按鈕＋從／到），① 對帳和 🔎 篩選才有
 
   function render() {
+    if (out) return; // 停在登入頁
     WX = null;
     clear(root);
     const all = mine();
@@ -2793,6 +2825,7 @@
     // 改了就存，不用按儲存；可以復原
     const autoSave = async (fields, msg) => {
       const cur = get(id);
+      if (!cur) return; // 回到登入頁，視窗正在關
       const before = Object.assign({}, cur);
       const ch = change(cur, fields);
       if (!Object.keys(ch.fields).length) return;
@@ -2810,10 +2843,11 @@
       f[k].addEventListener('change', () => autoSave({ [k]: f[k].value.trim() }, '已儲存'));
     });
     f.refund.addEventListener('change', async () => {
+      if (!get(id)) return;
       const n = readMoney(f.refund.value);
       if (n < 0) { badMoney(); f.refund.value = get(id).refund || ''; return; }
       if (n !== refundOf(get(id)) && await setRefund(get(id), n)) toast(n ? '包裹裡放退款 ' + GB.money(n) + '，會排在最後包' : '不放退款了');
-      f.refund.value = get(id).refund || '';
+      f.refund.value = (get(id) || {}).refund || '';
     });
     f.shipStatus.disabled = o.payStatus !== '下單成功';
     const kv = [['產品', pname(o.product)], ['款式', [o.variant, o.qty > 1 ? '×' + o.qty : ''].join(' ')], ['金額', money(o.amount)],
@@ -3011,17 +3045,19 @@
       payRows, lab('buyerNote')] };
   }
   const reasonBox = (ph, onChange, v) => h('textarea', { maxlength: 200, rows: 2, placeholder: ph, oninput: onChange, value: v || '' });
+  let shutForm = null; // 開著改單、補單這種視窗時＝把它關掉（不問，內容留著）
   /**
    * 改單、補單的視窗。打了字還沒存就要離開（✕、點旁邊、Esc、手機返回鍵、重新整理、關分頁）都會先提醒。
    * foot：固定在視窗最下面（存檔按鈕、重要提醒），中間的內容自己捲
-   * onDrop：選了「不存檔，離開」時呼叫
+   * onDrop：選了「不存檔，離開」時呼叫；keep：登入過期、視窗被關掉時呼叫，把打的內容留下來
    */
-  function formSheet(title, kids, foot, dirty, onDrop) {
+  function formSheet(title, kids, foot, dirty, onDrop, keep) {
     let open = true;
     let asking = false;
     const close = () => {
       if (!open) return;
       open = false;
+      shutForm = null;
       bg.remove();
       window.removeEventListener('beforeunload', unload);
       window.removeEventListener('popstate', back);
@@ -3053,6 +3089,7 @@
     window.addEventListener('beforeunload', unload);
     window.addEventListener('popstate', back);
     document.addEventListener('keydown', esc);
+    shutForm = () => { if (keep && dirty()) keep(); close(); };
     return { close };
   }
   const goTo = (el) => { el.scrollIntoView({ block: 'center' }); el.focus(); };
@@ -3117,12 +3154,7 @@
         render();
         toast('已改好，也記在更動紀錄' + (res.repack ? '。記得請出貨幫手重包' : ''), false, { label: '復原', fn: () => undoEdit(id, back) });
       } catch (e) {
-        if (e.code === 'AUTH') {
-          editDraft.set(id, { values: d.map(([k, , b]) => [k, b]), reason: reason.value });
-          sheet.close();
-          showSignIn(e.message + '。登入後再打開這筆按「改單」，剛剛打的還在');
-          return;
-        }
+        if (e.code === 'AUTH') { showSignIn(e.message + '。登入後再打開這筆按「改單」，剛剛打的還在'); return; }
         if (e.code === 'CONFLICT') await rebase();
         else toast(e.message, true);
         show();
@@ -3140,7 +3172,8 @@
     }
     const sheet = formSheet('改單　' + (o.name || '') + '　' + id, [
       h('div', { class: 'fine' }, pname(o.product) + '。只會改這裡的訂單，不會動到表單；之後更新訂單也不會被蓋回去。'),
-      h('div', { class: 'form' }, F.box(), h('label', { class: 'why' }, '為什麼改？ *（會記在更動紀錄）', reason)), sum], [warns, btn], () => diff().length > 0 || reason.value.trim() !== (why || ''));
+      h('div', { class: 'form' }, F.box(), h('label', { class: 'why' }, '為什麼改？ *（會記在更動紀錄）', reason)), sum], [warns, btn], () => diff().length > 0 || reason.value.trim() !== (why || ''),
+      null, () => editDraft.set(id, { values: diff().map(([k, , b]) => [k, b]), reason: reason.value }));
     const kept = editDraft.get(id);
     if (kept) {
       kept.values.forEach(([k, v]) => { F.f[k].value = v; });
@@ -3628,10 +3661,13 @@
   }
 
   // ============ 更新訂單（同步表單）============
-  async function runSync(payload) {
+  function syncBtn(busy) {
     const btn = $('#syncBtn');
-    btn.disabled = true;
-    btn.textContent = '更新中…';
+    btn.disabled = busy;
+    btn.textContent = busy ? '更新中…' : '⟳ 更新訂單';
+  }
+  async function runSync(payload) {
+    syncBtn(true);
     try {
       const res = await GB.api('sync', payload || {});
       S.lastReport = res.report;
@@ -3642,8 +3678,7 @@
     } catch (e) {
       toast(e.message, true);
     } finally {
-      btn.disabled = false;
-      btn.textContent = '⟳ 更新訂單';
+      syncBtn(false);
     }
   }
 

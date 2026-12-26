@@ -612,6 +612,14 @@
     return t;
   }
 
+  let era = 0; // 第幾次回到登入頁
+  /** 回到登入頁＝重新開始：關掉視窗、圖片、提示，還沒回來的結果也不要了（見 api）。記憶體裡的訂單由各頁自己清 */
+  function forget() {
+    era++;
+    document.querySelectorAll('.sheet-bg, .img-view, .cv-bg, .toast').forEach((x) => x.remove());
+    imgCache.clear();
+  }
+
   /** 先蓋住畫面，再整頁重來：記憶體裡的訂單、電話、末五碼、還沒回來的查詢全部丟掉 */
   function startOver() {
     document.documentElement.style.display = 'none';
@@ -640,7 +648,7 @@
   // 打開網頁、或切回這個分頁時，看線上是不是出了新版。沒在忙就重新整理；在忙就在最下面放一條提示，讓他自己按。
   // VER＝這支程式的版本，和四個 html 的 ?v= 一起換（tests/refresh.test.js 會檢查）。寫在程式裡，不看網址上的 ?v=：
   // GitHub 的暫存不分 ?v=，剛上線時可能是新的網頁配到舊的程式，那樣還是要再更新一次
-  const VER = '20261226c';
+  const VER = '20261227a';
   const TRY_KEY = 'gb_ver_try_' + location.pathname; // 這一頁為了哪一版、什麼時候自動重新整理過（每一頁的暫存各自不同）
   const AGAIN = 10 * 60e3; // 同一版 10 分鐘內只自動重來一次（GitHub 的網頁最多暫存 10 分鐘）
   const KEEP_KEY = 'gb_keep_' + PAGE;
@@ -827,9 +835,16 @@
   const READS = /^(adminList|shipList|myOrders|lookup|contact|previewAs|getImage|messages|log|checkStore|checkStores|checkPhone|backupList|backupCompare|backupRead)$/;
   let writing = 0;
   async function api(action, payload, open) {
-    if (READS.test(action)) return call(action, payload, open);
-    writing++;
-    try { return await call(action, payload, open); } finally { writing--; }
+    const at = era;
+    const saving = !READS.test(action);
+    let res;
+    let err;
+    if (saving) writing++;
+    try { res = await call(action, payload, open); } catch (e) { err = e; }
+    if (saving) writing--;
+    if (at !== era) return new Promise(() => {}); // 等的時候回到登入頁了：不回答，等它的那件事就停在這裡
+    if (err) throw err;
+    return res;
   }
   // open = true：不用登入的查詢（電話＋末五碼）
   async function call(action, payload, open) {
@@ -860,7 +875,7 @@
     if (!res.ok) {
       const e = new Error(res.message || '發生錯誤');
       e.code = res.error;
-      if (res.error === 'AUTH') ss.del(TOKEN_KEY);
+      if (res.error === 'AUTH' && ss.get(TOKEN_KEY) === token) ss.del(TOKEN_KEY); // 晚回來的，可能已經重新登入了：不要把新的登入刪掉
       throw e;
     }
     const c = res.settings ? res.settings.contact : res.contact;
@@ -892,5 +907,5 @@
       h('span', null, lab.over ? lab.until + ' 到期。' + (helper ? '先不要寄，等團主重印再重新貼' : '到全家機台重印，再請出貨幫手重新貼') : lab.until + ' 前要到全家櫃檯交寄，過期要重印'));
   }
 
-  window.GB = { page, kept, labelBar, askSent, CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, normPhone, normEmail, wish, phoneBad, phoneOk, ship, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, inApp, handleInAppBrowser, loginScene, renderSignIn, getToken, signOut, askAdmin, adminMail, mailTo, api, mockBanner, decodeJwt };
+  window.GB = { page, kept, labelBar, askSent, CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, normPhone, normEmail, wish, phoneBad, phoneOk, ship, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, inApp, handleInAppBrowser, loginScene, renderSignIn, getToken, forget, signOut, askAdmin, adminMail, mailTo, api, mockBanner, decodeJwt };
 })();

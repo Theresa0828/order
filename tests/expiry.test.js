@@ -1,0 +1,232 @@
+// 登入過期、沒有權限，回到登入頁（common.js 的 forget、admin.js、ship.js）：node tests/expiry.test.js
+const vm = require('vm');
+const assert = require('assert');
+const { read, settle, Node, open } = require('./fake-dom.js');
+
+const KEY = 'gb_id_token';
+const el = (tag, id, parent) => { const n = new Node(tag); n.attrs.id = id; parent.appendChild(n); return n; };
+
+/** 打開後台或幫手頁，用試用版的假後端。沒有登入，要在頁面上按登入 */
+async function page(name) {
+  const p = open({ path: '/order/' + name + '.html', token: null, now: Date.now() });
+  const wrap = new Node('div'); wrap.className = 'wrap'; p.body.appendChild(wrap);
+  el('small', '', el('div', 'brand', wrap));
+  ['saveState', 'syncBtn', 'consumerLink', 'reloadBtn', 'logoutBtn'].forEach((id) => el('button', id, wrap));
+  p.root = el('div', 'root', wrap);
+  p.win.history.back = () => {};
+  vm.runInContext(read('assets/mock.js'), p.win);
+  // 後端的回答可以先扣著：p.held 有值時，之後送出的都排在裡面，叫它才回答。p.answer＝指定某個動作怎麼回答
+  const real = p.win.MockAPI.handle;
+  p.held = null;
+  p.answer = {};
+  p.sent = [];
+  p.win.MockAPI.handle = async (b) => { p.sent.push(b.action); const r = p.answer[b.action] || await real(b); if (p.held) await new Promise((ok) => p.held.push(ok)); return r; };
+  vm.runInContext(read('assets/' + name + '.js'), p.win);
+  await settle();
+  p.all = (sel, t) => p.body.querySelectorAll(sel).filter((x) => !t || x.textContent.includes(t));
+  p.press = async (sel, t) => { const x = p.all(sel, t)[0]; assert.ok(x, '找不到按鈕：' + sel + ' ' + (t || '')); x.click(); await settle(); };
+  p.signIn = async (who) => { await p.press('.mock-g'); await p.press('.g-acc', who); };
+  p.expire = () => { delete p.session[KEY]; };
+  p.err = () => (p.body.querySelector('.lg-err') || { textContent: '' }).textContent;
+  // 停在登入頁：沒有清單、視窗、提示
+  p.atLogin = (say) => {
+    assert.ok(p.body.querySelector('.mock-g'), say + '：有登入按鈕');
+    assert.strictEqual(p.root.kids.length, 1, say + '：只有登入卡片');
+    assert.strictEqual(p.all('.sheet-bg').length, 0, say + '：視窗關掉');
+    assert.strictEqual(p.all('.toast').length, 0, say + '：沒有提示');
+  };
+  return p;
+}
+
+(async () => {
+  // ---------- common.js ----------
+  // 1 回到登入頁後，之前送出的（成功、失敗）都不回答；「正在儲存」要放掉，之後的照常
+  {
+    const p = open();
+    const got = [];
+    const wait = [];
+    p.win.MockAPI = { handle: () => new Promise((ok) => wait.push(ok)) };
+    p.GB.api('adminList').then(() => got.push('資料'), () => got.push('資料失敗'));
+    p.GB.api('update', {}).then(() => got.push('存好'), () => got.push('沒存到'));
+    await settle();
+    p.GB.forget();
+    wait[0]({ ok: true }); wait[1]({ ok: false, error: 'SERVER', message: 'x' }); await settle();
+    assert.deepStrictEqual(got, []);
+    const next = p.GB.api('adminList'); await settle(); wait[2]({ ok: true, n: 1 });
+    assert.strictEqual((await next).n, 1);
+    p.GB.signOut(); await settle();
+    assert.strictEqual(p.reloads, 1, '沒有東西在存，登出不用再問');
+  }
+
+  // 2 後端說登入不對：清掉登入。晚回來、已經重新登入的，不清新的
+  {
+    const p = open();
+    const wait = [];
+    p.win.MockAPI = { handle: () => new Promise((ok) => wait.push(ok)) };
+    const bad = { ok: false, error: 'AUTH', message: '請重新登入' };
+    const a = p.GB.api('adminList'); a.catch(() => {}); p.GB.api('adminList').catch(() => {}); await settle();
+    wait[0](bad); await assert.rejects(a);
+    assert.strictEqual(p.GB.getToken(), null);
+    p.GB.forget();
+    p.session[KEY] = 'mock:b@example.com';
+    wait[1](bad); await settle();
+    assert.strictEqual(p.GB.getToken(), 'mock:b@example.com');
+  }
+
+  // ---------- 後台 ----------
+  const admin = async () => { const p = await page('admin'); await p.signIn('團主'); assert.ok(p.all('.prod-tabs').length, '看得到後台'); return p; };
+  const pay = async (p) => { await p.press('button', '還沒對帳'); assert.ok(p.all('.oc').length > 10); };
+  const okBtn = '.oc .btn.go';
+
+  // 3 存的時候過期：回到登入頁，說可能沒存到。重新登入後清單、「復原」照常
+  {
+    const p = await admin(); await pay(p);
+    await p.press(okBtn); assert.ok(p.all('.toast button', '復原').length);
+    p.expire(); await p.press(okBtn);
+    p.atLogin('存的時候過期');
+    assert.ok(p.err().includes('可能沒有存到'));
+    await p.signIn('團主');
+    assert.ok(p.all('.oc').length > 10, '回到 ① 對帳');
+    await p.press(okBtn); await p.press('.toast button', '復原');
+    assert.ok(p.all('.toast', '已復原').length);
+    assert.ok(!p.err());
+  }
+
+  // 4 開著訂單視窗時過期
+  {
+    const p = await admin(); await pay(p);
+    p.all('.oc button').find((x) => x.attrs.title === '詳細資料').click(); await settle();
+    const t = p.all('.sheet textarea').find((x) => x.attrs.placeholder === '只有後台看得到');
+    p.expire(); t.value = '測試'; t.on.change.forEach((f) => f()); await settle();
+    p.atLogin('開著訂單視窗');
+    t.on.change.forEach((f) => f()); await settle(); // 視窗關掉時，瀏覽器可能再送一次
+    p.atLogin('視窗關掉之後');
+  }
+
+  // 5 清單還沒回來就過期：晚回來也停在登入頁；「更新訂單」要放開
+  {
+    const p = await admin(); await pay(p);
+    p.held = []; await p.press('#syncBtn'); p.held.shift()(); await settle(); // 同步好了，正在拿清單
+    const late = p.held; assert.strictEqual(late.length, 1); p.held = null;
+    p.expire(); await p.press(okBtn);
+    p.atLogin('過期');
+    late[0](); await settle();
+    p.atLogin('清單晚回來');
+    const b = p.all('#syncBtn')[0];
+    assert.ok(!b.disabled && b.textContent.includes('更新訂單'));
+  }
+
+  // 6 打到一半的改單：過期時留著，登入後再打開還在
+  {
+    const p = await admin(); await pay(p);
+    const edit = async () => { p.all('.oc button').find((x) => x.attrs.title === '詳細資料').click(); await settle(); await p.press('.edit-btn'); };
+    const qty = () => p.all('.sheet input').find((x) => x.attrs.maxlength === '3' && x.attrs.inputmode === 'numeric');
+    const why = () => p.all('.sheet .why textarea')[0];
+    const type = (x, v) => { x.value = v; x.on.input.forEach((f) => f()); };
+    await edit(); type(qty(), '7'); type(why(), '測試原因');
+    p.expire(); await p.press('.pin-foot .btn.go');
+    p.atLogin('改單');
+    assert.ok(p.err().includes('剛剛打的還在'));
+    await p.signIn('團主'); await edit();
+    assert.strictEqual(qty().value, '7'); assert.strictEqual(why().value, '測試原因');
+  }
+
+  // 7 換沒有權限的人登入：只看到說明
+  {
+    const p = await admin(); await pay(p);
+    p.expire(); await p.press(okBtn);
+    await p.press('.mock-g');
+    p.all('.g-pick input')[0].value = 'nobody@example.com';
+    p.all('.g-pick form')[0].on.submit.forEach((f) => f({ preventDefault() {} })); await settle();
+    assert.ok(p.root.textContent.includes('這個帳號不是團主'));
+    assert.ok(!p.all('.oc').length && !p.all('.prod-tabs').length && !p.all('.toast').length && !p.all('.sheet-bg').length);
+  }
+
+  // 8 備份頁過期：登入後回到「今天」，不會一直顯示載入中
+  {
+    const p = await admin();
+    await p.press('.more-btn'); p.expire(); await p.press('button', '備份');
+    p.atLogin('備份');
+    await p.signIn('團主');
+    assert.ok(p.all('.tb').length && !p.all('.loading').length);
+  }
+
+  // 8b 停在登入頁時，之前畫面上的按鈕就算還按得到，也不會有反應；登入後拿不到清單時，也沒有前一次的
+  {
+    const p = await admin(); await pay(p);
+    const tab = p.all('.prod-tabs button')[1];
+    p.expire(); await p.press(okBtn);
+    tab.click(); await settle();
+    p.atLogin('按之前的按鈕');
+    p.answer.adminList = { ok: false, error: 'SERVER', message: '忙碌中' };
+    await p.signIn('團主'); assert.ok(p.root.textContent.includes('載入失敗'));
+    tab.click(); await settle();
+    assert.strictEqual(p.all('.oc').length, 0);
+  }
+
+  // 8c 訊息：狀態還在存的時候回到登入頁，之後也不會有提示
+  {
+    const p = await admin();
+    await p.press('.tb', '訊息'); await p.press('.ib-row'); await p.press('.ib-state button', '處理完');
+    const undo = p.all('.toast button', '復原')[0];
+    await p.press('button', '‹ 今天'); await p.press('.more-btn'); p.expire(); await p.press('button', '更動紀錄');
+    p.atLogin('更動紀錄');
+    undo.click(); await settle();
+    p.atLogin('按之前的「復原」');
+  }
+
+  // 8d 還有一筆在存就回到登入頁：登入後再改的，照常存得進去
+  {
+    const p = await admin(); await pay(p);
+    p.held = []; await p.press(okBtn);
+    await p.press('.more-btn'); p.expire(); await p.press('button', '更動紀錄');
+    p.atLogin('還在存');
+    p.held = null; await p.signIn('團主'); await p.press('button', '‹ 今天'); await pay(p);
+    const n = p.sent.filter((x) => x === 'update').length;
+    await p.press(okBtn);
+    assert.strictEqual(p.sent.filter((x) => x === 'update').length, n + 1);
+  }
+
+  // 8e 更新訂單到一半，重新載入時才說過期、或權限被拿掉：後面的事不做了
+  for (const error of ['AUTH', 'FORBIDDEN']) {
+    const p = await admin(); await pay(p); await p.press(okBtn);
+    const tab = p.all('.prod-tabs button')[1];
+    p.answer.sync = { ok: true, report: [{ ok: false, product: 'A', name: '測試團', message: '測試' }] };
+    p.answer.adminList = { ok: false, error, message: '請重新登入' };
+    await p.press('#syncBtn');
+    if (error === 'AUTH') p.atLogin('重新載入時過期'); else assert.ok(p.root.textContent.includes('這個帳號不是團主'));
+    tab.click(); await settle();
+    assert.ok(!p.all('.prod-tabs').length && !p.all('.toast').length && !p.all('.sheet-bg').length);
+    p.answer = {};
+    if (error === 'AUTH') { await p.signIn('團主'); assert.ok(p.all('.oc').length > 10, '還在 ① 對帳，沒有跳到「要處理」'); }
+  }
+
+  // ---------- 幫手頁 ----------
+  const ship = async () => { const p = await page('ship'); await p.signIn('幫手'); assert.ok(p.all('.sp-batch').length, '看得到批次'); return p; };
+
+  // 9 開著確認視窗時過期（手機按上一頁才發現）；重新登入後照常
+  {
+    const p = await ship();
+    await p.press('.sp-batch.dim'); await p.press('.stepper button', '貼單');
+    const only = p.all('.sp-toggle input')[0]; if (only.checked) { only.checked = false; only.on.change.forEach((f) => f()); await settle(); }
+    await p.press('.chk.on'); assert.strictEqual(p.all('.sheet-bg.ask').length, 1);
+    p.expire(); p.win_('popstate'); await settle();
+    p.atLogin('幫手頁');
+    await p.signIn('幫手');
+    assert.ok(p.root.textContent.includes('批'));
+  }
+
+  // 10 按「包好了」才發現過期：說沒有存到。剛包好的「復原」也收起來
+  {
+    const p = await ship();
+    await p.press('.sp-batch', 'A1'); await p.press('.btn.st', '包好了');
+    assert.ok(p.all('.toast button', '復原').length);
+    p.expire(); await p.press('#reloadBtn');
+    p.atLogin('幫手頁，剛包好');
+    const q = await ship();
+    await q.press('.sp-batch', 'A1'); q.expire(); await q.press('.btn.st', '包好了');
+    q.atLogin('幫手頁，沒存到');
+    assert.ok(q.err().includes('沒有存到'));
+  }
+  console.log('expiry.test.js 全部通過');
+})().catch((e) => { console.error(e); process.exit(1); });
