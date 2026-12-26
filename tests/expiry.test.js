@@ -142,12 +142,12 @@ async function page(name) {
     assert.ok(!p.all('.oc').length && !p.all('.prod-tabs').length && !p.all('.toast').length && !p.all('.sheet-bg').length);
   }
 
-  // 8 備份頁過期：登入後回到「今天」，不會一直顯示載入中
-  {
-    const p = await admin();
-    await p.press('.more-btn'); p.expire(); await p.press('button', '備份');
-    p.atLogin('備份');
-    await p.signIn('團主');
+  // 8 備份、清除測試團這兩頁過期：登入後回到「今天」，不會一直顯示載入中
+  for (const view of ['備份', '清除測試團']) {
+    const p = await page('admin'); await p.signIn('系統管理者');
+    await p.press('.more-btn'); p.expire(); await p.press('button', view);
+    p.atLogin(view);
+    await p.signIn('系統管理者');
     assert.ok(p.all('.tb').length && !p.all('.loading').length);
   }
 

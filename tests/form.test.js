@@ -142,6 +142,8 @@ test('表單寫的金額＝系統算的＝好賣+檔案；照印出來的「產�
   const E = newEnv();
   const { form, out } = run(E, { 款式: [['藍色', 450], ['限定橘色', 1200]] });
   const src = printed(out);
+  assert.match(src.產品名稱, /^【測試】/); // 試完才清得掉
+  assert.match(out, /1 個英文字母 A～Z/);
   assert.deepStrictEqual([src.匯款加減, src.收款方式, src['欄:Email'], src['欄:匯款末五碼']], ['+5', '取貨付款', '電子郵件地址', '']);
   connect(E, src);
 
@@ -478,7 +480,7 @@ async function testAsync(name, fn) { try { await fn(); results.push(['✔', name
       const a = Object.assign({ email: ' Demo.VIP@Gmail.com', 姓名: ' 測試甲 ', 電話: '０９００-000-501', '脆 ID': '@demo_id', 'LINE 社群暱稱': '小測試', 款式: '三個一組 $195', 備註: '要面交 ' }, more);
       const E = newEnv();
       const { form, out, ctx } = run(E, g);
-      connect(E, printed(out));
+      connect(E, Object.assign(printed(out), { 產品名稱: g.團名 })); // 試用表單演的是正式的團，名稱沒有「【測試】」
       form.fill(1, Object.assign({}, a, { at: new Date(), raw: true }));
       if (g.總數) ctx['公告名單']();
       const rep = E.call(E.owner, 'sync').report.find((r) => r.product === 'F');

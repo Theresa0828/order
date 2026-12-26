@@ -274,6 +274,8 @@ function route_(req) {
     case 'backupRead': return apiBackupRead_(email, req);
     case 'backupSaved': return apiBackupSaved_();
     case 'testMail': return apiTestMail_();
+    case 'testGroups': return apiTestGroups_(email);
+    case 'clearTest': return apiClearTest_(email, req);
     default: throw userErr_('BAD_REQUEST', '未知的操作');
   }
 }
@@ -339,10 +341,16 @@ function verifyIdToken_(token) {
   return email;
 }
 
-// 「管理員」工作表：D 欄「角色」寫「出貨幫手」的人只能用出貨幫手頁；「系統管理者」和團主權限一樣，只是紀錄上分得出來；空白或其他＝團主
+// 「管理員」工作表：D 欄「角色」寫「出貨幫手」的人只能用出貨幫手頁；「系統管理者」和團主一樣，另外多一個「清除測試團」；空白或其他＝團主
 function isAdmin_(email) {
   var ne = normEmail_(email);
   return readAdmins_().some(function (a) { return a.enabled && a.role !== 'helper' && normEmail_(a.email) === ne; });
+}
+
+/** 名單上啟用中的「系統管理者」（團主不算） */
+function isSysadmin_(email) {
+  var ne = normEmail_(email);
+  return readAdmins_().some(function (a) { return a.enabled && a.role === 'sysadmin' && normEmail_(a.email) === ne; });
 }
 
 function isStaff_(email) {
@@ -360,7 +368,7 @@ function readAdmins_() {
     return {
       email: String(r[0]).trim().toLowerCase(),
       name: String(r[1] || '').trim(),
-      enabled: !/^(否|n|no|false|0|停用)$/i.test(String(r[2]).trim()),
+      enabled: isOn_(r[2]),
       role: /幫手|helper/i.test(String(r[3] || '')) ? 'helper' : /系統管理/.test(String(r[3] || '')) ? 'sysadmin' : 'admin',
     };
   });
@@ -854,7 +862,8 @@ function timeProblem_(r) {
  */
 function apiSetShipPlan_(user, req) {
   var product = String(req.product || '').trim().toUpperCase();
-  if (!/^[A-Z0-9]{1,6}$/.test(product)) throw userErr_('BAD_REQUEST', '請先選一團');
+  if (!product) throw userErr_('BAD_REQUEST', '請先選一團');
+  if (req.clear !== true && codeBad_(product)) throw userErr_('BAD_REQUEST', codeBad_(product));
   var today = today_();
   var ship = String(req.ship || '');
   var arrive = String(req.arrive || '');
@@ -1463,7 +1472,7 @@ function apiAdminList_(email) {
   var t = readOrders_();
   var products = [];
   try {
-    products = readSources_().map(function (s) { return { code: s.code, name: s.name, enabled: s.enabled, haomaiUrl: s.haomaiUrl, adjust: s.adjust, payWay: s.payWay }; });
+    products = readSources_().map(function (s) { return { code: s.code, name: s.name, enabled: s.enabled, haomaiUrl: s.haomaiUrl, adjust: s.adjust, payWay: s.payWay, bad: !!s.codeBad }; });
   } catch (e) {
     products = [];
   }
@@ -1834,6 +1843,7 @@ function apiAddOrder_(user, req) {
   var code = String(req.product || '').trim().toUpperCase();
   var src = readSources_().filter(function (x) { return x.code === code; })[0];
   if (!src) throw userErr_('BAD_REQUEST', '請先選一團');
+  if (src.codeBad) throw userErr_('CONFIG', src.codeBad);
   if (src.payWayBad) throw userErr_('CONFIG', src.payWayBad);
   var raw = req.fields && typeof req.fields === 'object' ? req.fields : {};
   Object.keys(raw).forEach(function (k) {
@@ -1913,6 +1923,7 @@ function apiLog_(req) {
   var n = Math.min(LOG_HEAD.length, sh.getMaxColumns());
   var end = sh.getLastRow();
   if (Number(req.before) > 1) end = Math.min(end, Number(req.before) - 1);
+  var gone = orderId ? cleared_() : []; // 清除過的測試團：編號再用時，不要看到上一團的紀錄
   var out = [];
   for (var scanned = 0; end >= 2 && out.length < limit && (orderId || scanned < 40000);) {
     var start = Math.max(2, end - 3999);
@@ -1922,8 +1933,8 @@ function apiLog_(req) {
       end = start + i - 1;
       var r = vals[i].map(function (x) { return x instanceof Date ? fmtTime_(x) : String(x); });
       while (r.length < LOG_HEAD.length) r.push('');
-      if (orderId && r[3] !== orderId) continue;
-      if (req.kind === 'manual' && !/^手動|^寫入失敗|^備份/.test(r[2])) continue;
+      if (orderId && (r[3] !== orderId || clearedLine_(gone, r[3], r[0]))) continue;
+      if (req.kind === 'manual' && !/^手動|^寫入失敗|^備份|^清除/.test(r[2])) continue;
       if (who && normEmail_(r[1]) !== who) continue;
       if (q && !has_(ids, r[3]) && r.join(' ').toLowerCase().indexOf(q) < 0) continue;
       out.push(r);
@@ -2527,7 +2538,7 @@ function batchProblem_(r, into, wish) {
  */
 function apiMakeBatch_(user, product, orderIds, batch, seqs) {
   product = String(product || '').trim().toUpperCase();
-  if (!/^[A-Z]$/.test(product)) throw userErr_('BAD_REQUEST', '請先選一團');
+  if (codeBad_(product)) throw userErr_('BAD_REQUEST', product ? codeBad_(product) : '請先選一團');
   if (!Array.isArray(orderIds) || !orderIds.length) throw userErr_('BAD_REQUEST', '請選要排進這一批的訂單');
   if (orderIds.length > BATCH_MAX) throw userErr_('BAD_REQUEST', '一批最多 ' + BATCH_MAX + ' 包');
   batch = String(batch || '').trim().toUpperCase();
@@ -3028,7 +3039,7 @@ function autoSync() {
 function sourcesGrew_() {
   var seen = {};
   try { seen = JSON.parse(PropertiesService.getScriptProperties().getProperty('SRC_ROWS') || '{}'); } catch (e) { return true; }
-  var sources = readSources_().filter(function (s) { return s.enabled; });
+  var sources = readSources_().filter(function (s) { return s.enabled && !s.codeBad; }); // 代碼不能用的本來就不會更新，不用一直重試
   for (var i = 0; i < sources.length; i++) {
     var src = sources[i];
     if (seen[src.code] === undefined) return true;
@@ -3047,9 +3058,17 @@ function syncAll_(user, opts) {
   // 讀表單回應最花時間，先在鎖外面讀完；鎖只包住比對和寫入，團主對帳、留言不用等太久
   var sources = readSources_().filter(function (s) { return s.enabled; });
   var pre = sources.map(function (src) {
-    try { return { data: readSource_(src) }; } catch (e) { return { err: e }; }
+    try {
+      if (src.codeBad) throw userErr_('CONFIG', src.codeBad + '。這一團先不更新，其他團照常；已經匯入的訂單都還在');
+      return { data: readSource_(src) };
+    } catch (e) { return { err: e }; }
   });
   return withLock_(function () {
+    // 讀表單要一陣子，這中間可能有人停用某一團、或清除了測試團：以現在的為準，不然剛清掉的又會匯進來
+    var live = {};
+    readSources_().forEach(function (s) { if (s.enabled) live[s.code + '|' + s.ref] = 1; });
+    pre = pre.filter(function (p, i) { return live[sources[i].code + '|' + sources[i].ref]; });
+    sources = sources.filter(function (s) { return live[s.code + '|' + s.ref]; });
     var t = readOrders_();
     var ctx = { user: user, force: !!opts.force, accept: opts.accept || [], touched: {}, logs: [], now: nowStr_() };
     var report = sources.map(function (src, si) {
@@ -3681,6 +3700,15 @@ function safeUrl_(v) {
   return /^https:\/\/[^\s<>"']+$/.test(u) && u.length <= 500 ? u : '';
 }
 
+// 產品代碼只能是 1 個英文字母：訂單編號（A-0001）、批次編號（A1）、好賣+檔案都靠它對。所有地方都看這一個規則
+var CODE_RE = /^[A-Z]$/;
+/** 代碼為什麼不能用（空字串＝可以） */
+function codeBad_(code) {
+  return CODE_RE.test(code) ? '' : '產品代碼「' + code + '」不能用，要剛好是 1 個英文字母（A～Z，半形）。請到「產品來源」換一個還沒用過的字母';
+}
+/** 「啟用」欄：填「否」「停用」才是停用，空白＝啟用 */
+function isOn_(v) { return !/^(否|n|no|false|0|停用)$/i.test(String(v).trim()); }
+
 function readSources_() {
   var sh = sheet_(SHEETS.SOURCES);
   var v = sh.getDataRange().getValues();
@@ -3694,8 +3722,8 @@ function readSources_() {
   var seen = {};
   return v.slice(1).filter(function (r) { return String(r[col['產品代碼']]).trim(); }).map(function (r) {
     var code = String(r[col['產品代碼']]).trim().toUpperCase();
-    if (!/^[A-Z0-9]{1,6}$/.test(code)) throw userErr_('SETUP', '產品代碼只能用英文或數字（1～6 字）：' + code);
-    if (seen[code]) throw userErr_('SETUP', '產品代碼重複：' + code);
+    var bad = codeBad_(code); // 只停這一團，不影響別團；訂單已經進來的仍然看得到、可以取消
+    if (seen[code] && !bad) throw userErr_('SETUP', '產品代碼重複：' + code);
     seen[code] = 1;
     var map = {};
     MAP_COLS.forEach(function (m) {
@@ -3703,12 +3731,13 @@ function readSources_() {
     });
     return {
       code: code,
+      codeBad: bad,
       name: String(r[col['產品名稱']]).trim() || code,
       ref: String(r[col['回應試算表ID或網址']]).trim(),
       sheetName: String(r[col['工作表名稱']]).trim(),
-      enabled: !/^(否|n|no|false|0|停用)$/i.test(String(r[col['啟用']]).trim()),
+      enabled: isOn_(r[col['啟用']]),
       haomaiUrl: safeUrl_(r[col['好賣+連結']]),
-      adjust: parseAdjust_(r[col['匯款加減']]),
+      adjust: bad ? 0 : parseAdjust_(r[col['匯款加減']]), // 代碼不能用的不會同步，加減填錯也不要擋到別團
       payWay: payWayOf_(col[SOURCE_PAY_HEAD] === undefined ? '' : r[col[SOURCE_PAY_HEAD]]) || '',
       payWayNone: col[SOURCE_PAY_HEAD] === undefined ? '找不到「收款方式」這一欄（標題要剛好是這四個字）' : String(r[col[SOURCE_PAY_HEAD]]).trim() ? '' : '的「收款方式」是空白',
       payWayBad: payWayOf_(col[SOURCE_PAY_HEAD] === undefined ? '' : r[col[SOURCE_PAY_HEAD]]) === null ? '「產品來源」' + code + ' 的「收款方式」只能填「取貨付款」，或留空白（先匯款）' : '',
@@ -3884,6 +3913,204 @@ function sha256_(s) {
 }
 
 // ============================================================
+// 清除測試團：整團從系統消失（訂單、留言、圖片、寄出日、批次、「產品來源」那一列）
+// 只清產品名稱開頭是「【測試】」、而且已經停用的團；真的團不管怎樣都刪不到
+// ============================================================
+
+var TEST_RE = /^\s*【測試】/;
+function isTestName_(n) { return TEST_RE.test(String(n)); }
+
+/**
+ * 清除過的測試團：[{ c 代碼, f 最早那筆的匯入時間, t 清除時間 }]，存在指令碼屬性。
+ * 舊的備份裡還有這些單：比對時不算少、還原時不補回來，都靠這份名單。
+ * 看名稱、代碼和時間，不只看編號：代碼之後給真的團用，真的單少了一樣會提醒。
+ */
+function cleared_() {
+  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('TEST_CLEARED') || '[]'); } catch (e) { return []; }
+}
+function clearedOrder_(list, r) {
+  return list.length > 0 && isTestName_(r[F.productName]) && list.some(function (x) { return x.c === String(r[F.product]) && String(r[F.importedAt]) <= x.t; });
+}
+/** 留言、圖片、紀錄只有訂單編號和時間：代碼一樣，而且在那一團開始到清除之間 */
+function clearedLine_(list, id, time) {
+  if (!list.length) return false;
+  var c = String(id).replace(/-\d+$/, '');
+  var t = time instanceof Date ? fmtTime_(time) : String(time);
+  return list.some(function (x) { return x.c === c && t >= x.f && t <= x.t; });
+}
+/** 備份裡的訂單，去掉清除過的測試單 */
+function bkAlive_(rows, list) {
+  list = list || cleared_();
+  return rows.filter(function (r) { return !clearedOrder_(list, r); });
+}
+/** 備份裡的留言（含標題列），去掉清除過的測試單的 */
+function bkAliveMsgs_(data, list) {
+  list = list || cleared_();
+  return data.filter(function (r, i) { return i === 0 || !clearedLine_(list, r[1], r[0]); });
+}
+
+/** 「產品來源」每一列的代碼、名稱、有沒有啟用。別列填錯也讀得到，所以不用 readSources_ */
+function sourceLines_() {
+  var v = sheet_(SHEETS.SOURCES).getDataRange().getValues();
+  var head = v[0].map(function (h) { return String(h).trim(); });
+  var c = head.indexOf('產品代碼'), n = head.indexOf('產品名稱'), on = head.indexOf('啟用');
+  if (c < 0 || n < 0 || on < 0) throw userErr_('SETUP', '「產品來源」的標題列不完整');
+  return v.slice(1).map(function (r, i) {
+    return { row: i + 2, code: String(r[c]).trim().toUpperCase(), name: String(r[n]).trim(), on: isOn_(r[on]) };
+  }).filter(function (x) { return x.code; });
+}
+
+/** 名稱有「【測試】」的團。why＝為什麼還不能清（空字串＝可以清） */
+function testGroups_(rows, lines) {
+  var by = Object.create(null);
+  var of = function (code) { return by[code] || (by[code] = { code: code, name: '', ids: [], real: 0, hm: 0, lines: [], from: '9' }); }; // from＝最早的匯入時間，'9'＝還沒有訂單
+  rows.forEach(function (r) {
+    if (!r[F.orderId]) return;
+    var g = of(String(r[F.product]));
+    if (!isTestName_(r[F.productName])) { g.real++; return; }
+    g.ids.push(String(r[F.orderId]));
+    g.name = String(r[F.productName]).trim();
+    if (String(r[F.importedAt]) < g.from) g.from = String(r[F.importedAt]);
+    if (r[F.shipStatus] === '已匯入好賣+' && r[F.payStatus] !== '已取消' && r[F.payStatus] !== '已退款') g.hm++;
+  });
+  lines.forEach(function (x) { of(x.code).lines.push(x); });
+  return Object.keys(by).map(function (k) { return by[k]; }).filter(function (g) {
+    return g.ids.length || g.lines.some(function (x) { return isTestName_(x.name); });
+  }).map(function (g) {
+    var named = g.lines.filter(function (x) { return !isTestName_(x.name); })[0];
+    if (!g.name) g.name = g.lines[0].name;
+    g.why = !g.code ? '訂單沒有產品代碼，不能清除'
+      : g.real ? '代碼 ' + g.code + ' 裡有 ' + g.real + ' 筆的產品名稱開頭不是「【測試】」，可能是真的訂單，不能清除'
+        : named ? '「產品來源」的代碼 ' + g.code + ' 現在是「' + (named.name || '沒有名稱') + '」，開頭不是「【測試】」，不能清除'
+          : g.lines.some(function (x) { return x.on; }) ? '還在啟用中。先到「產品來源」把代碼 ' + g.code + ' 的「啟用」改成「否」，再回來清除' : '';
+    return g;
+  });
+}
+
+/** 只有系統管理者能用（團主也不行）：刪了就補不回來 */
+function needSysadmin_(user) {
+  if (!isSysadmin_(user)) throw userErr_('FORBIDDEN', '只有系統管理者可以清除測試團');
+}
+
+/** 這一團的留言在第幾列 */
+function testLines_(sh, col, ids, list) {
+  var last = sh ? sh.getLastRow() : 0;
+  var want = {};
+  ids.forEach(function (id) { want[id] = 1; });
+  var out = [];
+  if (last > 1) sh.getRange(2, 1, last - 1, 3).getValues().forEach(function (r, i) {
+    var id = String(r[col.id]);
+    if (has_(want, id) && clearedLine_(list, id, r[col.t])) out.push(i + 2);
+  });
+  return out;
+}
+var MSG_COL = { t: 0, id: 1 };
+var IMG_COL = { t: 2, id: 1 };
+
+function apiTestGroups_(user) {
+  needSysadmin_(user);
+  var msgs = ss_().getSheetByName(SHEETS.MSG);
+  var now = nowStr_();
+  return {
+    ok: true,
+    groups: testGroups_(readOrders_().rows, sourceLines_()).map(function (g) {
+      return { code: g.code, name: g.name, n: g.ids.length, first: g.ids[0] || '', last: g.ids[g.ids.length - 1] || '', hm: g.hm,
+        msgs: testLines_(msgs, MSG_COL, g.ids, [{ c: g.code, f: g.from, t: now }]).length, source: g.lines.length, why: g.why };
+    }),
+  };
+}
+
+/**
+ * 刪掉這幾列（由小到大）；從下面刪上來，上面的列號才不會跑掉。
+ * ok(那一列的內容)：刪之前再看一次是不是要刪的。有人剛好直接在試算表排序、插入列，就停下來，不會刪到別人的。
+ */
+function deleteRows_(sh, rows, ok) {
+  if (!rows.length) return;
+  if (sh.getMaxRows() - rows.length < 2) sh.insertRowsAfter(sh.getMaxRows(), 10); // Google 不准把標題以外的列刪光
+  for (var end = rows.length - 1; end >= 0;) {
+    var k = end;
+    while (k > 0 && rows[k - 1] === rows[k] - 1) k--;
+    if (!sh.getRange(rows[k], 1, end - k + 1, sh.getLastColumn()).getValues().every(ok)) throw userErr_('STATE', '有人正在動試算表，先停下來，沒有刪到別的資料。請等他弄完，再按一次清除');
+    sh.deleteRows(rows[k], end - k + 1);
+    end = k - 1;
+  }
+}
+
+/**
+ * 清除一個測試團。req：{ code, count 畫面上看到的筆數 }。先備份，備份沒成功就不刪。
+ * 刪的順序：先記名單、清周邊，訂單最後刪。中途斷掉的話訂單還在，再按一次就會清完。
+ */
+function apiClearTest_(user, req) {
+  needSysadmin_(user);
+  var code = String(req.code || '').trim().toUpperCase();
+  var pick = function (t) {
+    var g = testGroups_(t.rows, sourceLines_()).filter(function (x) { return x.code === code; })[0];
+    if (!g) throw userErr_('NOT_FOUND', '找不到這個測試團，可能剛剛已經清掉了');
+    if (g.why) throw userErr_('STATE', g.why);
+    if (g.ids.length !== req.count) throw userErr_('STATE', '這一團的筆數變了，現在是 ' + g.ids.length + ' 筆。請看過新的內容再按');
+    return g;
+  };
+  var first = pick(readOrders_()); // 不能清的先擋下，不用白等備份
+  var seen = first.ids.join();
+  var made;
+  try {
+    made = makeBackup_(user, 'clear', '', { c: code, f: first.from, t: nowStr_() });
+  } catch (e) {
+    if (!e.userMessage) console.error(e && e.stack ? e.stack : e);
+    throw userErr_(e.code === 'BUSY' ? 'BUSY' : 'BACKUP', '備份沒有成功，所以什麼都沒有刪。' + (e.userMessage || '請稍後再試一次'));
+  }
+  return withLock_(function () {
+    needSysadmin_(user);
+    PLANS_ = null;
+    BATCHES_ = null;
+    var props = PropertiesService.getScriptProperties();
+    var t = readOrders_();
+    var g = pick(t); // 備份的時候可能有人改過，全部重新檢查一次
+    if (g.ids.join() !== seen) throw userErr_('STATE', '備份的時候這一團又有變動，請再按一次');
+    var now = nowStr_();
+    var mark = { c: code, f: g.from, t: now };
+    // 指令碼屬性一格最多 9KB：留最近 100 團，更早的那時備份早就輪掉了
+    props.setProperty('TEST_CLEARED', JSON.stringify(cleared_().filter(function (x) { return x.c !== mark.c || x.f !== mark.f; }).concat(mark).slice(-100)));
+
+    var msgs = ss_().getSheetByName(SHEETS.MSG);
+    var hit = testLines_(msgs, MSG_COL, g.ids, [mark]);
+    deleteRows_(msgs, hit, function (r) { return clearedLine_([mark], r[MSG_COL.id], r[MSG_COL.t]); });
+    SpreadsheetApp.flush(); // 真的刪完才換版本，不然別人會把舊的留言又存進快取
+    props.setProperty('MSG_VERSION', Date.now() + '_clear');
+    var imgs = null;
+    try { imgs = imgSheet_(false); } catch (e) { imgs = null; } // 圖片試算表打不開：不影響清除，備份頁另外會提醒
+    var pics = testLines_(imgs, IMG_COL, g.ids, [mark]);
+    deleteRows_(imgs, pics, function (r) { return clearedLine_([mark], r[IMG_COL.id], r[IMG_COL.t]); });
+
+    var plans = plans_();
+    if (has_(plans, code)) { delete plans[code]; props.setProperty('SHIP_PLANS', JSON.stringify(plans)); }
+    var info = batchInfo_();
+    var mine = Object.keys(info).filter(function (b) { return b.replace(/\d+$/, '') === code; });
+    mine.forEach(function (b) { delete info[b]; });
+    if (mine.length) props.setProperty('BATCH_INFO', JSON.stringify(info));
+    var rowsSeen = JSON.parse(props.getProperty('SRC_ROWS') || '{}');
+    delete rowsSeen[code];
+    props.setProperty('SRC_ROWS', JSON.stringify(rowsSeen));
+    var last = JSON.parse(props.getProperty('LAST_SYNC') || 'null'); // 「要處理」照上次更新的結果顯示
+    if (last && last.report) {
+      last.report = last.report.filter(function (r) { return r.product !== code; });
+      props.setProperty('LAST_SYNC', JSON.stringify(last));
+    }
+
+    deleteRows_(sheet_(SHEETS.SOURCES), g.lines.map(function (x) { return x.row; }), function (r) { // 欄位順序可能不一樣：看整列有沒有這個代碼和「【測試】」
+      return r.some(function (v) { return String(v).trim().toUpperCase() === code; }) && r.some(isTestName_);
+    });
+    appendLog_([[now, user, '清除測試團', '', '產品代碼', code + ' ' + g.name, g.ids.length + ' 筆訂單、' + hit.length + ' 則留言、' + pics.length + ' 張圖片', '清除前先備份了一份（' + made.t.slice(0, 16) + '）']]);
+    var at = [];
+    t.rows.forEach(function (r, i) { if (r[F.orderId] && String(r[F.product]) === code && isTestName_(r[F.productName])) at.push(i + 2); });
+    deleteRows_(t.sh, at, function (r) { return String(r[F.product]).trim() === code && isTestName_(r[F.productName]); });
+    SpreadsheetApp.flush(); // 刪列會讓下面的列號往上移：真的刪完才放開鎖，下一個人才不會寫到別筆
+    bumpDataVersion_();
+    return { ok: true, code: code, name: g.name, count: g.ids.length, msgs: hit.length, lost: !!made.w }; // lost＝備份時發現別的資料少了，後台會亮紅色
+  });
+}
+
+// ============================================================
 // 備份與還原
 //
 // 每天凌晨把總表（訂單、修改紀錄、留言、設定、管理員、產品來源）和各團的表單回應，
@@ -3901,7 +4128,7 @@ var BK_IMG_MS = 120 * 1000;             // 每次最多花多久補存圖片（�
 var BK_ROWS = 1500;      // 一次寫入／下載幾列
 var BK_INFO = '備份資訊';
 var BK_FORM = '表單 ';   // 各團表單回應：「表單 A」
-var BK_KIND = { auto: '每日自動', hand: '手動', before: '還原前' };
+var BK_KIND = { auto: '每日自動', hand: '手動', before: '還原前', clear: '清除測試團前' };
 // 比對時不算的欄位：門市檢查是系統自己補的（不會加版本），其他是流水資訊
 var BK_SKIP = { storeCheck: 1, importedAt: 1, updatedAt: 1, updatedBy: 1, version: 1,
   phoneCheck: 1, shipAsk: 1 }; // 消費者自己確認的：寫入時不動版本，不然會被當成有人直接改試算表
@@ -3975,10 +4202,11 @@ function bkWrite_(ss, name, data) {
 }
 
 /**
- * 做一份備份。kind：auto 每日自動／hand 手動／before 還原前的保險備份；avoid：正在拿來還原的那份，不能蓋掉。
+ * 做一份備份。kind：auto 每日自動／hand 手動／before 還原前的保險備份／clear 清除測試團前（一樣會檢查真的團有沒有少）；
+ * avoid：正在拿來還原的那份，不能蓋掉。skip：馬上要清除的測試團，照存，但不檢查它有沒有少。
  * 只有讀總表的時候上鎖（幾秒），寫備份的時候大家可以照常用。
  */
-function makeBackup_(by, kind, avoid) {
+function makeBackup_(by, kind, avoid, skip) {
   var props = PropertiesService.getScriptProperties();
   var data = {};
   withLock_(function () {
@@ -3995,7 +4223,8 @@ function makeBackup_(by, kind, avoid) {
     if (prev) { try { prevSs = SpreadsheetApp.openById(prev.id); } catch (e) { prev = null; } }
 
     var rec = { t: nowStr_(), ms: Date.now(), k: kind, by: by };
-    var w = {}; // 異常：和上一份比，少了什麼
+    var w = {}; // 異常：和上一份比，少了什麼（在後台清除的測試團不算少）
+    var gone = cleared_().concat(skip || []);
     var cur = null;
     try { cur = bkRowsOf_(data[SHEETS.ORDERS], true); } catch (e) { w.b = 1; } // 「訂單」工作表壞了：內容照存，但標出來
     rec.o = cur ? cur.length : 0;
@@ -4003,11 +4232,13 @@ function makeBackup_(by, kind, avoid) {
     rec.l = Math.max(data[SHEETS.LOG].length - 1, 0);
     if (prevSs) {
       if (cur && !(prev.w && prev.w.b)) {
-        var d = bkDiff_(bkRowsOf_(bkRead_(prevSs.getSheetByName(SHEETS.ORDERS))), cur);
+        var d = bkDiff_(bkAlive_(bkRowsOf_(bkRead_(prevSs.getSheetByName(SHEETS.ORDERS))), gone), cur);
         var lost = d.missing.length + d.reset.length + d.tampered.length + d.taken.length;
         if (lost) w.o = lost;
       }
-      if (rec.m < prev.m) w.m = prev.m - rec.m;
+      var lostM = prev.m - rec.m;
+      if (gone.length) lostM = bkAliveMsgs_(bkRead_(prevSs.getSheetByName(SHEETS.MSG)), gone).length - bkAliveMsgs_(data[SHEETS.MSG], gone).length;
+      if (lostM > 0) w.m = lostM;
       if (rec.l < prev.l) w.l = prev.l - rec.l;
     }
 
@@ -4016,20 +4247,22 @@ function makeBackup_(by, kind, avoid) {
     bkFormRefs_(data[SHEETS.SOURCES]).forEach(function (src) {
       var name = BK_FORM + src.code;
       var old = prevSs && prevSs.getSheetByName(name);
+      if (old && gone.some(function (x) { return x.c === src.code && x.t >= prev.t; })) old = null; // 上一份的是清掉的測試團，現在是別團用同一個代碼
       try {
         data[name] = bkReadForm_(src);
         if (old && data[name].length < old.getLastRow()) fewer.push(src.code);
       } catch (e) {
-        unread.push(src.code);
+        if (!skip || skip.c !== src.code) unread.push(src.code);
         data[name] = old ? bkRead_(old) : [];
       }
     });
     if (fewer.length) w.f = fewer.join('、');
     if (unread.length) rec.r = unread.join('、');
-    if (rec.r && rec.r !== (prev && prev.r)) w.r = rec.r;
+    var unreadBefore = String((prev && prev.r) || '').split('、');
+    if (unread.some(function (c) { return unreadBefore.indexOf(c) < 0; })) w.r = rec.r; // 有新的打不開才提醒
 
     var lostBefore = prev ? prev.i || 0 : 0;
-    var img = kind === 'before' ? { lost: lostBefore, left: 0 } : bkImages_();
+    var img = kind === 'before' || kind === 'clear' ? { lost: lostBefore, left: 0 } : bkImages_();
     if (img.lost) rec.i = img.lost;
     if (img.lost > lostBefore) w.i = img.lost - lostBefore;
     if (Object.keys(w).length) rec.w = w;
@@ -4107,9 +4340,10 @@ function bkImgSheet_(create) {
   props.setProperty('BK_IMG_ID', ss.getId());
   return ensureSheet_(ss, IMG_SHEET, IMG_HEAD, []);
 }
-function bkImgIds_(sh) {
+function bkImgIds_(sh) { // 清除過的測試單的圖片不算
   var last = sh ? sh.getLastRow() : 0;
-  return last < 2 ? [] : sh.getRange(2, 1, last - 1, 1).getValues().map(function (r) { return String(r[0]); }).filter(String);
+  var gone = cleared_();
+  return last < 2 ? [] : sh.getRange(2, 1, last - 1, 3).getValues().filter(function (r) { return !clearedLine_(gone, r[1], r[2]); }).map(function (r) { return String(r[0]); }).filter(String);
 }
 
 /** 把 from 有、to 沒有的圖片補過去；圖片大，一次 5 張，時間到就停（下次接著補） */
@@ -4118,9 +4352,10 @@ function bkCopyImgs_(from, to) {
   var have = {};
   bkImgIds_(to).forEach(function (id) { have[id] = 1; });
   var last = from.getLastRow();
-  var ids = last < 2 ? [] : from.getRange(2, 1, last - 1, 1).getValues();
+  var ids = last < 2 ? [] : from.getRange(2, 1, last - 1, 3).getValues();
+  var gone = cleared_();
   var todo = [];
-  ids.forEach(function (r, i) { if (r[0] && !have[String(r[0])]) todo.push(i + 2); });
+  ids.forEach(function (r, i) { if (r[0] && !have[String(r[0])] && !clearedLine_(gone, r[1], r[2])) todo.push(i + 2); });
   var done = 0;
   while (done < todo.length && Date.now() - t0 < BK_IMG_MS) {
     var rows = todo.slice(done, done + 5).map(function (r) {
@@ -4203,6 +4438,15 @@ function bkMissingRows_(old, cur, n) {
   return old.slice(1).filter(function (r) { var k = key(r); if (have[k]) { have[k]--; return false; } return true; });
 }
 
+/** 「產品來源」去掉清除過的測試團；at＝備份時間，清除之後才新加的不動 */
+function bkAliveSources_(data, list, at) {
+  var head = (data[0] || []).map(function (h) { return String(h).trim(); });
+  var c = head.indexOf('產品代碼'), n = head.indexOf('產品名稱');
+  return data.filter(function (r, i) {
+    return i === 0 || !isTestName_(r[n]) || !list.some(function (x) { return x.c === String(r[c]).trim().toUpperCase() && at <= x.t; });
+  });
+}
+
 function bkOpen_(slot) {
   var ix = bkIndex_();
   var rec = has_(ix.slots, String(slot || '')) ? ix.slots[String(slot)] : null;
@@ -4270,7 +4514,7 @@ function apiBackupCompare_(slot) {
   var t = null;
   try { sheet_(SHEETS.LOG); t = readOrders_(); } catch (e) { if (!e.userMessage) throw e; out.broken = e.userMessage; }
   if (t && !out.badBackup) {
-    var d = bkDiff_(bkRowsOf_(bkRead_(bk.ss.getSheetByName(SHEETS.ORDERS))), t.rows);
+    var d = bkDiff_(bkAlive_(bkRowsOf_(bkRead_(bk.ss.getSheetByName(SHEETS.ORDERS)))), t.rows);
     Object.keys(d).forEach(function (kind) {
       out[kind] = d[kind].map(function (x) {
         return {
@@ -4284,7 +4528,9 @@ function apiBackupCompare_(slot) {
   }
   var lines = function (name, n) {
     var now = ss.getSheetByName(name), old = bk.ss.getSheetByName(name);
-    return old ? bkMissingRows_(bkRead_(old), now ? bkRead_(now) : [], n).length : 0;
+    if (!old) return 0;
+    var was = bkRead_(old);
+    return bkMissingRows_(name === SHEETS.MSG ? bkAliveMsgs_(was) : was, now ? bkRead_(now) : [], n).length;
   };
   out.msgs = lines(SHEETS.MSG, MSG_HEAD.length);
   out.logs = out.broken ? 0 : lines(SHEETS.LOG, LOG_HEAD.length);
@@ -4321,6 +4567,7 @@ function bkSettle_(slot) {
 /** 補回不見的留言或修改紀錄；現在有的一列都不會動到 */
 function bkRestoreLines_(user, bk, isMsg, why) {
   var old = bkRead_(bk.ss.getSheetByName(isMsg ? SHEETS.MSG : SHEETS.LOG));
+  if (isMsg) old = bkAliveMsgs_(old);
   return withLock_(function () {
     var sh = isMsg ? msgSheet_() : sheet_(SHEETS.LOG);
     var n = isMsg ? MSG_HEAD.length : LOG_HEAD.length;
@@ -4362,6 +4609,10 @@ function bkLeaveGone_(row) {
 function bkRestoreOrders_(user, bk, slot, items, why) {
   if (!Array.isArray(items) || !items.length || items.length > 5000) throw userErr_('BAD_REQUEST', '請先選要還原的訂單');
   var old = bkRowsOf_(bkRead_(bk.ss.getSheetByName(SHEETS.ORDERS)));
+  var gone = {};
+  old.forEach(function (r) { gone[r[F.orderId]] = 1; });
+  old = bkAlive_(old);
+  old.forEach(function (r) { delete gone[r[F.orderId]]; }); // 剩下的＝在後台清除過的測試單，不補回來
   var want = {};
   items.forEach(function (x) { want[String(x && x.id)] = String(x && x.v); });
   makeBackup_(user, 'before', slot); // 還原前先存一份現在的，按錯也回得去
@@ -4407,7 +4658,7 @@ function bkRestoreOrders_(user, bk, slot, items, why) {
         count++;
       });
     });
-    Object.keys(want).forEach(function (id) { skipped.push({ id: id, why: '現在和備份一樣，不用還原' }); });
+    Object.keys(want).forEach(function (id) { skipped.push({ id: id, why: has_(gone, id) ? '這是清除過的測試單，不會補回來' : '現在和備份一樣，不用還原' }); });
     if (logs.length) { writeLogged_(t, touched, logs); bumpDataVersion_(); }
     return { ok: true, count: count, skipped: skipped, moved: moved };
   });
@@ -4418,7 +4669,7 @@ function bkRestoreOrders_(user, bk, slot, items, why) {
  * 先從壞的那張用標題名稱救回還讀得到的內容（比備份新），救不到的才用備份的；壞的那張改名留著，不刪。
  */
 function bkRestoreSheet_(user, bk, why) {
-  var old = bkRowsOf_(bkRead_(bk.ss.getSheetByName(SHEETS.ORDERS)));
+  var old = bkAlive_(bkRowsOf_(bkRead_(bk.ss.getSheetByName(SHEETS.ORDERS))));
   var oldLog = bkRead_(bk.ss.getSheetByName(SHEETS.LOG));
   return withLock_(function () {
     BATCHES_ = null;
@@ -4536,7 +4787,10 @@ function rebuildMaster() {
     if (!src) throw new Error('找不到打得開的備份。有下載到電腦的備份檔，請照說明設定 REBUILD_FROM。');
   }
   [SHEETS.ORDERS, SHEETS.SETTINGS, SHEETS.ADMINS, SHEETS.SOURCES].forEach(function (n) { if (!src.getSheetByName(n)) throw new Error('這份備份缺少「' + n + '」，請換一份'); });
-  var orders = bkRowsOf_(bkRead_(src.getSheetByName(SHEETS.ORDERS)));
+  var gone = cleared_(); // 清除過的測試團不要跟著回來
+  var orders = bkAlive_(bkRowsOf_(bkRead_(src.getSheetByName(SHEETS.ORDERS))), gone);
+  var info = src.getSheetByName(BK_INFO);
+  var madeAt = info ? String((bkRead_(info).filter(function (r) { return r[0] === '備份時間'; })[0] || [])[1] || '') : '';
   return withLock_(function () {
     BATCHES_ = null;
     orders.forEach(bkLeaveGone_);
@@ -4545,6 +4799,8 @@ function rebuildMaster() {
     bkSheets_().forEach(function (name) {
       var sh = src.getSheetByName(name);
       var data = name === SHEETS.ORDERS ? [ORDER_FIELDS.map(function (f) { return f[1]; })].concat(orders) : sh ? bkRead_(sh) : [];
+      if (name === SHEETS.MSG) data = bkAliveMsgs_(data, gone);
+      if (name === SHEETS.SOURCES) data = bkAliveSources_(data, gone, madeAt);
       if (!data.length) data = [name === SHEETS.LOG ? LOG_HEAD : MSG_HEAD];
       var made = bkWrite_(ss, name, data);
       if (name === SHEETS.ORDERS || name === SHEETS.LOG || name === SHEETS.MSG) protect_(made);
@@ -4729,7 +4985,7 @@ function ntForms_(report) {
   var bad = report.filter(function (r) { return !r.ok; });
   if (!bad.length) { ntClear_('form'); return; }
   ntProblem_('form', bad.some(function (r) { return r.blocked; }) ? 1 : 2, bad.length + ' 團的表單有問題，已暫停更新', [
-    '這幾團的 Google 表單回應讀不到，或有人刪除、排序了裡面的列：' + bad.map(function (r) { return r.productName; }).join('、'),
+    '這幾團的 Google 表單回應讀不到、有人刪除或排序了裡面的列，或「產品來源」填錯了：' + bad.map(function (r) { return r.productName; }).join('、'),
     '已經匯入的訂單不受影響，但新訂單暫時進不來。', '', '怎麼處理：打開後台的「要處理」看原因。通常到那份回應試算表按「檔案 → 版本記錄」還原就好。']);
 }
 
@@ -4883,7 +5139,7 @@ function applyLocalSources() {
  */
 function moveProductOrders_(fromCode, toCode, toName) {
   fromCode = String(fromCode).toUpperCase(); toCode = String(toCode).toUpperCase();
-  if (!/^[A-Z0-9]+$/.test(fromCode) || !/^[A-Z0-9]+$/.test(toCode) || fromCode === toCode) throw new Error('產品代碼不正確');
+  if (!/^[A-Z0-9]+$/.test(fromCode) || !CODE_RE.test(toCode) || fromCode === toCode) throw new Error('產品代碼不正確（新的代碼只能是 1 個英文字母 A～Z）');
   return withLock_(function () {
     var t = readOrders_();
     var from = [], hasTo = 0;
@@ -4985,7 +5241,7 @@ function createDemoData() {
   var made = 0;
 
   sources.forEach(function (src, si) {
-    if (src.ref) return;
+    if (src.ref || src.codeBad) return;
     var conf = DEMO[src.code] || { item: src.name, opts: [['標準款', 200]] };
     var file = SpreadsheetApp.create('【測試】' + src.name + ' 表單回應');
     var rs = file.getSheets()[0];
@@ -5051,6 +5307,7 @@ function fakeTigerOrder_(conf, i, code, adjust) {
 }
 
 /**
+ * （已經有真的團時，請改用後台「更多」→「清除測試團」，可以只清一團。）
  * 測試完要換成真實資料時執行：清空「訂單」與「修改紀錄」，並清掉「產品來源」裡的測試 ID。
  * 只有在所有產品來源都是 createDemoData 建立的測試表時才會執行，避免誤刪真實訂單。
  */

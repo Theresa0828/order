@@ -3,9 +3,9 @@
   'use strict';
   if (window.APP_CONFIG && window.APP_CONFIG.API_URL) return;
 
-  const KEY = 'gb_mock_v33';
+  const KEY = 'gb_mock_v34';
   const STAFF = [{ email: 'sys@demo.tw', name: '小系', role: '系統管理者' }, { email: 'admin@demo.tw', name: '小主', role: '團主' }, { email: 'helper@demo.tw', name: '小幫', role: '出貨幫手' }];
-  const ADMINS = ['sys@demo.tw', 'admin@demo.tw']; // 系統管理者和團主權限一樣
+  const ADMINS = ['sys@demo.tw', 'admin@demo.tw']; // 系統管理者和團主一樣，另外多一個「清除測試團」
   const HELPERS = ['helper@demo.tw']; // 出貨幫手：只能用出貨幫手頁
   const BATCH_MAX = 50;
   const FIELDS = ['orderId', 'product', 'productName', 'sourceRow', 'formTime', 'rawEmail', 'email', 'name', 'phone', 'variant', 'qty', 'amount',
@@ -31,11 +31,23 @@
     { code: 'E', name: '機甲吊飾', opts: [['銀色', 250], ['黑色', 250], ['金色', 280]] },
     { code: 'F', name: '小魚燈籠吊飾', opts: [['藍色', 450], ['橘色', 450]], n: 14, cod: true, adjust: 5 }, // 取貨付款：不用匯款，應收 = 訂購金額 + 5（包材）
   ];
+  // 測試團：T 已經停用、T 之前用過不能用的代碼 TEST（只剩訂單），給「清除測試團」試用；U 還在啟用，不能清
+  const TEST_P = [
+    { code: 'T', name: '【測試】小魚燈籠吊飾', opts: [['藍色', 450]], n: 4, cod: true, adjust: 5, off: true },
+    { code: 'U', name: '【測試】還在試的團', opts: [['藍色', 450]], n: 1, cod: true, adjust: 5 },
+  ];
+  PRODUCTS.push(...TEST_P);
   // 試用表單的那一團（demo/dist/config.js 的 DEMO_FORM，由 tools/form-preview.js 寫進去）：一開始沒有訂單，自己填單才有
   const FORM = window.APP_CONFIG && window.APP_CONFIG.DEMO_FORM;
   let formP = FORM ? PRODUCTS.find((p) => p.name === FORM.name) : null;
   if (FORM && !formP) { formP = { code: 'G', name: FORM.name, opts: FORM.opts, n: 0, cod: true, adjust: FORM.adjust, form: true }; PRODUCTS.push(formP); }
   const F = {}; FIELDS.forEach((f, i) => { F[f] = i; });
+  const isTest = (n) => /^\s*【測試】/.test(String(n));
+  const codeBad = (c) => (/^[A-Z]$/.test(c) ? '' : '產品代碼「' + c + '」不能用，要剛好是 1 個英文字母（A～Z，半形）。請到「產品來源」換一個還沒用過的字母');
+  const prods = (db) => PRODUCTS.filter((p) => !(db.srcGone || []).includes(p.code)); // 清除過的測試團，「產品來源」那一列也沒了
+  // 清除過的測試團（和 Code.gs 的 clearedOrder_、clearedLine_ 一樣）
+  const clearedOrder = (db, r) => isTest(r[F.productName]) && (db.cleared || []).some((x) => x.c === r[F.product] && String(r[F.importedAt]) <= x.t);
+  const clearedLine = (db, id, t) => { const c = String(id).replace(/-\d+$/, ''); return (db.cleared || []).some((x) => x.c === c && t >= x.f && t <= x.t); };
   const adjustOf = (p) => (p.adjust === undefined ? ADJUST : p.adjust);
   const isCod = (r) => r[F.payWay] === GB.pile.COD;
   const codBad = (rs) => GB.pile.codBad(rs.map(objOf), HM.hmShip);
@@ -90,7 +102,10 @@
 
   function seedDb() {
     const rows = [];
-    PRODUCTS.forEach((p) => { for (let i = 0; i < (p.n === undefined ? 40 : p.n); i++) rows.push(fakeRow(p, i)); });
+    PRODUCTS.filter((p) => !TEST_P.includes(p)).forEach((p) => { for (let i = 0; i < (p.n === undefined ? 40 : p.n); i++) rows.push(fakeRow(p, i)); });
+    const seed0 = seed; // 測試團不能影響別團的假資料
+    TEST_P.concat({ code: 'TEST', name: '【測試】小魚燈籠吊飾', opts: [['藍色', 450]], n: 2, cod: true, adjust: 5 }).forEach((p) => { for (let i = 0; i < p.n; i++) rows.push(fakeRow(p, i)); });
+    seed = seed0;
     const set = (id, o) => { const r = rows.find((x) => x[F.orderId] === id); Object.keys(o).forEach((k) => { r[F[k]] = o[k]; }); return r; };
     // 試用資料用的全家門市（店號和店名對得上）
     const STORES = [['022130', '六張黎店'], ['022131', '樹林新柑園店'], ['022132', '八德新市店']];
@@ -268,8 +283,9 @@
         ['2026-12-13 18:00:00', 'D-0003', '消費者', '消費者（電話 0912-***-003）', '請問什麼時候會寄？'],
         ['2026-12-13 19:10:00', 'D-0003', '團主', 'admin@demo.tw', '預計這週五寄出，寄了這裡會更新'],
         ['2026-12-13 19:10:05', 'D-0003', '狀態', 'admin@demo.tw', '處理完'],
+        [now(), 'T-0002', '消費者', '消費者（buyer001t@gmail.com）', '測試留言'],
       ],
-      nextRow: { A: 42, B: 42, C: 42, D: 42, E: 42, F: 16 },
+      nextRow: { A: 42, B: 42, C: 42, D: 42, E: 42, F: 16, U: 3 },
     };
   }
 
@@ -394,7 +410,7 @@
   function addOrder(db, req, email) {
     const reason = String(req.reason || '').trim();
     if (reason.length < 2) return err('BAD_REQUEST', '請寫下原因，之後才查得到為什麼改');
-    const p = PRODUCTS.find((x) => x.code === req.product);
+    const p = prods(db).find((x) => x.code === req.product);
     if (!p) return err('BAD_REQUEST', '請先選一團');
     const raw = req.fields || {};
     const d = {};
@@ -439,8 +455,8 @@
     for (; i >= 0 && out.length < (req.limit || 300); i--) {
       const x = db.log[i];
       const e = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => String(x[k] === undefined ? '' : x[k])).concat(role(x[1]));
-      if (req.orderId && e[3] !== req.orderId) continue;
-      if (req.kind === 'manual' && !/^手動|^寫入失敗|^備份/.test(e[2])) continue;
+      if (req.orderId && (e[3] !== req.orderId || clearedLine(db, e[3], e[0]))) continue;
+      if (req.kind === 'manual' && !/^手動|^寫入失敗|^備份|^清除/.test(e[2])) continue;
       if (req.who && e[1] !== req.who) continue;
       if (q && !(req.ids || []).includes(e[3]) && !e.join(' ').toLowerCase().includes(q)) continue;
       out.push(e);
@@ -571,6 +587,7 @@
     const p = String(req.product || '');
     const T = GB.ship.today();
     db.plans = db.plans || {};
+    if (!req.clear && codeBad(p)) return err('BAD_REQUEST', p ? codeBad(p) : '請先選一團');
     if (req.clear) { delete db.plans[p]; save(db); return { ok: true, plans: db.plans, rows: [] }; }
     const ship = String(req.ship || '');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(ship)) return err('BAD_REQUEST', '請選寄出日');
@@ -909,7 +926,7 @@
   }
   function staffApi(db, req, email, isAdmin) {
     if (req.action === 'shipList') {
-      return { ok: true, user: email, isAdmin, items: shipItems(db, db.rows.filter((r) => String(r[F.batch] || ''))), batchInfo: db.binfo || {}, products: PRODUCTS.map((p) => {
+      return { ok: true, user: email, isAdmin, items: shipItems(db, db.rows.filter((r) => String(r[F.batch] || ''))), batchInfo: db.binfo || {}, products: prods(db).map((p) => {
         const m = {};
         db.rows.forEach((r) => { if (r[F.product] === p.code) { const v = String(r[F.variant] || '').trim(); m[v] = (m[v] || 0) + 1; } });
         return { code: p.code, name: p.name, variants: Object.entries(m) };
@@ -1018,6 +1035,7 @@
     });
     return out;
   }
+  const alive = (db, rows) => rows.filter((r) => !clearedOrder(db, r));
   function lostLines(old, cur) {
     const have = new Map();
     cur.forEach((r) => { const k = JSON.stringify(r); have.set(k, (have.get(k) || 0) + 1); });
@@ -1046,11 +1064,11 @@
     if (req.action === 'backupCompare') {
       const out = { ok: true, slot: x.slot, t: x.t, broken: b.broken, badBackup: false, missing: [], reset: [], tampered: [], taken: [], changed: [] };
       if (!b.broken) {
-        const d = bkDiff(x.rows, db.rows);
+        const d = bkDiff(alive(db, x.rows), db.rows);
         Object.keys(d).forEach((k) => { out[k] = d[k].map((y) => ({ id: y.b[F.orderId], p: y.b[F.product], name: y.b[F.name], was: y.b[F.payStatus] + '・' + y.b[F.shipStatus], v: y.c ? y.c[F.version] : '', at: y.c ? y.c[F.updatedAt] : '', by: y.c ? y.c[F.updatedBy] : '',
           d: y.d.filter((f) => !BK_HIDE[f]).map((f) => [LABEL_ALL[f] || f, String(y.c[F[f]]), String(y.b[F[f]])]) })); });
       }
-      return Object.assign(out, { msgs: lostLines(x.msgs, db.msgs || []).length, logs: b.broken ? 0 : lostLines(x.log, db.log).length, imgs: b.imgLost });
+      return Object.assign(out, { msgs: lostLines(x.msgs.filter((m) => !clearedLine(db, m[1], m[0])), db.msgs || []).length, logs: b.broken ? 0 : lostLines(x.log, db.log).length, imgs: b.imgLost });
     }
     // backupRestore
     const why = '從 ' + x.t.slice(0, 16) + ' 的備份還原';
@@ -1059,7 +1077,7 @@
     if (req.what === 'images') { const n = b.imgLost; b.imgLost = 0; log('', '圖片', '', '補回 ' + n + ' 張'); save(db); return { ok: true, count: n, left: 0 }; }
     if (req.what === 'msgs' || req.what === 'log') {
       const k = req.what === 'msgs' ? 'msgs' : 'log';
-      const add = lostLines(x[k], db[k]);
+      const add = lostLines(k === 'msgs' ? x.msgs.filter((m) => !clearedLine(db, m[1], m[0])) : x.log, db[k]);
       db[k] = db[k].concat(copy(add)).map((r, i) => [r, i]).sort((p, q) => (p[0][0] < q[0][0] ? -1 : p[0][0] > q[0][0] ? 1 : p[1] - q[1])).map((p) => p[0]);
       log('', k === 'msgs' ? '留言' : '修改紀錄', '', '補回 ' + add.length + (k === 'msgs' ? ' 則' : ' 筆'));
       save(db);
@@ -1068,8 +1086,9 @@
     const want = new Map((req.items || []).map((i) => [i.id, String(i.v)]));
     if (!want.size) return err('BAD_REQUEST', '請先選要還原的訂單');
     bkMake(db, bkNext(db, 'h', 2, x.slot), '還原前', email);
-    const d = bkDiff(x.rows, db.rows);
+    const d = bkDiff(alive(db, x.rows), db.rows);
     const skipped = [], moved = [];
+    x.rows.forEach((r) => { if (clearedOrder(db, r) && want.delete(r[F.orderId])) skipped.push({ id: r[F.orderId], why: '這是清除過的測試單，不會補回來' }); });
     let count = 0;
     Object.keys(d).forEach((k) => d[k].forEach((y) => {
       const id = y.b[F.orderId];
@@ -1090,6 +1109,59 @@
     save(db);
     return { ok: true, count, skipped, moved };
   }
+  // ---------- 清除測試團（和 Code.gs 一樣的規則）----------
+  function testGroups(db) {
+    const by = new Map();
+    const of = (code) => { if (!by.has(code)) by.set(code, { code, name: '', ids: [], real: 0, hm: 0, lines: [], from: '9' }); return by.get(code); };
+    db.rows.forEach((r) => {
+      const g = of(String(r[F.product]));
+      if (!isTest(r[F.productName])) { g.real++; return; }
+      g.ids.push(r[F.orderId]);
+      g.name = String(r[F.productName]).trim();
+      if (String(r[F.importedAt]) < g.from) g.from = String(r[F.importedAt]);
+      if (r[F.shipStatus] === '已匯入好賣+' && r[F.payStatus] !== '已取消' && r[F.payStatus] !== '已退款') g.hm++;
+    });
+    prods(db).forEach((p) => of(p.code).lines.push({ name: p.name, on: !p.off }));
+    return [...by.values()].filter((g) => g.ids.length || g.lines.some((x) => isTest(x.name))).map((g) => {
+      const named = g.lines.find((x) => !isTest(x.name));
+      if (!g.name) g.name = g.lines[0].name;
+      g.why = !g.code ? '訂單沒有產品代碼，不能清除'
+        : g.real ? '代碼 ' + g.code + ' 裡有 ' + g.real + ' 筆的產品名稱開頭不是「【測試】」，可能是真的訂單，不能清除'
+          : named ? '「產品來源」的代碼 ' + g.code + ' 現在是「' + (named.name || '沒有名稱') + '」，開頭不是「【測試】」，不能清除'
+            : g.lines.some((x) => x.on) ? '還在啟用中。先到「產品來源」把代碼 ' + g.code + ' 的「啟用」改成「否」，再回來清除' : '';
+      return g;
+    });
+  }
+  function testApi(db, req, email) {
+    if (!STAFF.some((x) => x.email === email && x.role === '系統管理者')) return err('FORBIDDEN', '只有系統管理者可以清除測試團');
+    if (req.action === 'testGroups') {
+      return { ok: true, groups: testGroups(db).map((g) => ({ code: g.code, name: g.name, n: g.ids.length, first: g.ids[0] || '', last: g.ids[g.ids.length - 1] || '', hm: g.hm,
+        msgs: (db.msgs || []).filter((m) => g.ids.includes(m[1])).length, source: g.lines.length, why: g.why })) };
+    }
+    const code = String(req.code || '').trim().toUpperCase();
+    const g = testGroups(db).find((x) => x.code === code);
+    if (!g) return err('NOT_FOUND', '找不到這個測試團，可能剛剛已經清掉了');
+    if (g.why) return err('STATE', g.why);
+    if (g.ids.length !== req.count) return err('STATE', '這一團的筆數變了，現在是 ' + g.ids.length + ' 筆。請看過新的內容再按');
+    bkOf(db);
+    bkMake(db, bkNext(db, 'h', 2), '清除測試團前', email);
+    const t = now();
+    db.cleared = (db.cleared || []).concat({ c: code, f: g.from, t });
+    const had = (db.msgs || []).length;
+    db.msgs = (db.msgs || []).filter((m) => !g.ids.includes(m[1]));
+    const msgs = had - db.msgs.length;
+    let pics = 0;
+    Object.keys(db.imgs || {}).forEach((k) => { if (g.ids.includes(db.imgs[k][0])) { delete db.imgs[k]; pics++; } });
+    if (db.plans) delete db.plans[code];
+    Object.keys(db.binfo || {}).forEach((b) => { if (b.replace(/\d+$/, '') === code) delete db.binfo[b]; });
+    if (db.lastSync) db.lastSync.report = db.lastSync.report.filter((r) => r.product !== code);
+    db.srcGone = (db.srcGone || []).concat(code);
+    db.log.push([t, email, '清除測試團', '', '產品代碼', code + ' ' + g.name, g.ids.length + ' 筆訂單、' + msgs + ' 則留言、' + pics + ' 張圖片', '清除前先備份了一份（' + t.slice(0, 16) + '）']);
+    db.rows = db.rows.filter((r) => r[F.product] !== code || !isTest(r[F.productName]));
+    save(db);
+    return { ok: true, code, name: g.name, count: g.ids.length, msgs, lost: false };
+  }
+
   /** 假裝出事（n＝1～10，和後台「假裝出事」的順序一樣） */
   function bkBreak(n, email) {
     const db = seedDb(); // 每次都從乾淨的狀態開始，才不會幾種狀況混在一起
@@ -1248,7 +1320,7 @@
 
     if (req.action === 'makeBatch') {
       const product = String(req.product || '').trim().toUpperCase();
-      if (!/^[A-Z]$/.test(product)) return err('BAD_REQUEST', '請先選一團');
+      if (codeBad(product)) return err('BAD_REQUEST', product ? codeBad(product) : '請先選一團');
       const ids = Array.isArray(req.orderIds) ? req.orderIds : [];
       if (!ids.length) return err('BAD_REQUEST', '請選要排進這一批的訂單');
       if (ids.length > BATCH_MAX) return err('BAD_REQUEST', '一批最多 ' + BATCH_MAX + ' 包');
@@ -1359,10 +1431,11 @@
       return res;
     }
     if (bkOf(db).broken) return err('SCHEMA', db.bk.broken);
+    if (req.action === 'testGroups' || req.action === 'clearTest') return testApi(db, req, email);
     if (req.action === 'adminList') {
       return {
         ok: true, user: email, fields: FIELDS, labels: LABELS, rows: db.rows,
-        products: PRODUCTS.map((p) => ({ code: p.code, name: p.name, enabled: true, adjust: adjustOf(p), payWay: p.cod ? GB.pile.COD : '' })), staff: STAFF,
+        products: prods(db).map((p) => ({ code: p.code, name: p.name, enabled: !p.off, adjust: adjustOf(p), payWay: p.cod ? GB.pile.COD : '', bad: false })), staff: STAFF,
         payStatus: PAY, shipStatus: SHIP, lastSync: db.lastSync || null, settings, messages: allMsgs(db), plans: db.plans || {}, batchInfo: db.binfo || {}, backup: bkHealth(db),
       };
     }
@@ -1539,8 +1612,8 @@
       return out;
     }
     if (req.action === 'sync') {
-      const report = PRODUCTS.map((p) => {
-        const add = p.form ? 0 : ri(3); // 試用表單的那一團只有自己填的
+      const report = prods(db).filter((p) => !p.off).map((p) => {
+        const add = p.form || isTest(p.name) ? 0 : ri(3); // 試用表單的那一團只有自己填的
         for (let k = 0; k < add; k++) { db.rows.push(fakeRow(p, db.nextRow[p.code] - 2)); db.nextRow[p.code]++; }
         const count = db.rows.filter((r) => r[F.product] === p.code && r[F.sourceMissing] !== '是' && r[F.sourceRow] !== '').length;
         return { product: p.code, productName: p.name, ok: true, blocked: false, sourceCount: count, systemCount: count, added: add, changed: 0, missing: 0, restored: 0, verified: true, message: '', identity: [] };

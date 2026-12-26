@@ -24,7 +24,7 @@
   };
   // 有新版本時（common.js 的 checkNew）：還沒存完、草稿還在就先問；開著對話、在備份頁、在讀檔案就先不動；更新後回到同一頁
   GB.page.unsaved = () => (queue.length || msgWait.size ? '剛剛按的可能沒有存到。' : editDraft.size || addDraft || Array.from(replyDraft.values()).some((d) => d.text || d.image) ? '打到一半的內容會不見。' : '');
-  GB.page.hold = () => !!S.thread || S.view === 'backup' || (!!xlsxP && !window.XLSX);
+  GB.page.hold = () => !!S.thread || S.view === 'backup' || S.view === 'clear' || (!!xlsxP && !window.XLSX);
   GB.page.keep = () => ({ view: S.view, product: S.product, filter: S.filter, from: S.from, to: S.to, bopen: S.bopen, early: S.early, bpick: S.bpick });
   const back = GB.kept();
   if (back.view in S.q) Object.assign(S, back);
@@ -161,13 +161,14 @@
     out = true;
     S.rows = []; S.products = []; S.staff = []; S.user = ''; S.info = {}; S.plans = null; S.lastReport = null;
     Object.keys(S.q).forEach((k) => { S.q[k] = ''; });
-    if (S.view === 'backup') S.view = 'home'; // 備份的清單清掉了，要重新打開才會再拿
+    if (S.view === 'backup' || S.view === 'clear') S.view = 'home'; // 這兩頁的清單要重新打開才會再拿
     reindex();
     WX = null; PID = new Map(); SAME = new Map(); MSG = new Map(); msgWait.clear(); msgQueue.clear();
     body = h('div'); doneBox = null; filterBar = null; dateUI = null; IB = null; ibTabs = null;
     clearTimeout(LOG.timer);
     Object.assign(LOG, { key: null, entries: [], next: 0, busy: false, err: '' });
     Object.assign(BK, { health: null, list: null, cmp: null, mail: null, busy: false, err: '' });
+    Object.assign(CT, { list: null, err: '' });
     // 還沒回來的結果不會再回來了（GB.forget），「正在忙」的記號要自己放掉
     queue.length = 0; pumping = false; recheck = false; wishBusy = false;
     Object.assign(SC, { busy: false, again: false, fail: '' });
@@ -476,7 +477,7 @@
     const all = mine();
     const count = (fn) => all.filter((o) => !closed(o) && fn(o)).length;
 
-    if (S.view !== 'backup') root.appendChild(h('div', { class: 'prod-tabs', role: 'tablist' },
+    if (S.view !== 'backup' && S.view !== 'clear') root.appendChild(h('div', { class: 'prod-tabs', role: 'tablist' },
       [{ code: '', name: '全部' }].concat(S.products).map((p) => h('button', {
         class: S.product === p.code ? 'on' : '', role: 'tab', 'aria-selected': S.product === p.code ? 'true' : 'false',
         onclick: () => { S.product = p.code; S.limit = PAGE; if (S.view === 'pay' && codGroup(p.code)) S.view = 'store'; render(); }, // 取貨付款的團不用對帳，不要停在空的那一步
@@ -508,6 +509,16 @@
       body = h('div');
       root.appendChild(body);
       viewBackup();
+      return;
+    }
+    if (S.view === 'clear') { // 清除測試團也是獨立的畫面
+      doneBox = null; filterBar = null; dateUI = null;
+      root.appendChild(h('div', { class: 'ib-head' },
+        h('button', { class: 'btn', onclick: () => go('home') }, '‹ 今天'),
+        h('h2', null, '🧹 清除測試團')));
+      body = h('div');
+      root.appendChild(body);
+      viewClear();
       return;
     }
     if (S.view === 'log') { // 更動紀錄也是獨立的畫面
@@ -693,7 +704,8 @@
       tool('🚫 已取消（' + all.filter(closed).length + '）', 'closed'),
       tool('➕ 補單', '', () => openAdd()),
       tool('📜 更動紀錄', '', () => { LOG.key = null; go('log'); }),
-      BK.health ? tool('💾 備份', '', () => openBackup()) : null) : null;
+      BK.health ? tool('💾 備份', '', () => openBackup()) : null,
+      roleOf(S.user) === '系統管理者' ? tool('🧹 清除測試團', '', () => openClear()) : null) : null;
     return h('div', { class: 'findall' },
       tool('👤 找人・看他的全部訂單', 'all'),
       h('button', { class: 'btn more-btn', type: 'button', 'aria-expanded': String(!!open), 'aria-controls': 'more-box', onclick: () => {
@@ -723,7 +735,7 @@
 
   function renderBody() {
     if (!body) return;
-    if (S.view === 'backup') { render(); return; }
+    if (S.view === 'backup' || S.view === 'clear') { render(); return; }
     WX = null;
     clear(body);
     // 重新算上方數字
@@ -3199,7 +3211,7 @@
     const D = addDraft || { product: S.product || '', values: {}, reqId: newId() };
     addDraft = D;
     const product = h('select', { 'aria-label': '哪一團', onchange: () => { D.product = product.value; F.setOpts(D.product); F.auto('variant'); setWay(); show(); } },
-      h('option', { value: '' }, '請選一團'), S.products.map((p) => h('option', { value: p.code, selected: p.code === D.product }, p.name)));
+      h('option', { value: '' }, '請選一團'), S.products.filter((p) => !p.bad).map((p) => h('option', { value: p.code, selected: p.code === D.product }, p.name)));
     const F = orderFields(Object.assign({ qty: 1 }, D.values), () => productAdjust(product.value), (v) => unitPrice(product.value, v), () => show());
     F.setOpts(D.product);
     const x = {
@@ -3619,6 +3631,50 @@
     S.view = 'backup';
     await loadAll(true);
     if (S.view === 'backup') await loadBackups(slot);
+  }
+
+  // ============ 🧹 清除測試團（只有系統管理者）============
+  const CT = { list: null, err: '', run: 0 };
+  function openClear() { go('clear'); loadClear(); }
+  async function loadClear() {
+    const run = ++CT.run;
+    CT.list = null; CT.err = '';
+    if (S.view === 'clear') render();
+    try {
+      const res = await bkCall('testGroups');
+      if (!res || run !== CT.run) return;
+      CT.list = res.groups;
+    } catch (e) { if (run !== CT.run) return; CT.err = e.message; }
+    if (S.view === 'clear') render();
+  }
+  function viewClear() {
+    if (CT.err) { body.appendChild(h('div', { class: 'card' }, h('p', null, CT.err), h('button', { class: 'btn', onclick: () => loadClear() }, '再試一次'))); return; }
+    if (!CT.list) { body.appendChild(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), '載入中')); return; }
+    if (!CT.list.length) {
+      body.appendChild(h('div', { class: 'card done-state' }, GB.drop('drop-big'), h('div', { class: 'big' }, '沒有測試團'), h('p', null, '產品名稱開頭是「【測試】」的團才會列在這裡。')));
+      return;
+    }
+    body.appendChild(h('p', { class: 'fine pad' }, '測試完的團，可以整團清掉。這裡只列產品名稱開頭是「【測試】」的團，真的團不會出現。'));
+    CT.list.forEach((g) => body.appendChild(h('div', { class: 'card' },
+      h('h2', { style: 'overflow-wrap:anywhere' }, g.name),
+      h('p', null, '代碼 ' + g.code + '・' + clearWhat(g), g.n ? [h('br'), g.first + (g.n > 1 ? ' ～ ' + g.last : '')] : null),
+      g.why ? h('p', null, h('b', null, '還不能清除：'), g.why + '。') : [
+        g.hm ? h('p', null, h('b', null, '⚠ 有 ' + g.hm + ' 筆匯出過好賣+。'), '這裡清掉不會取消好賣+的訂單，請先到好賣+取消。') : null,
+        h('button', { class: 'btn big full danger', onclick: (e) => clearGroup(g, e.currentTarget) }, '清除這一團')])));
+  }
+  const clearWhat = (g) => (g.n ? g.n + ' 筆訂單' : '沒有訂單') + (g.msgs ? '、' + g.msgs + ' 則留言' : '');
+  async function clearGroup(g, btn) {
+    if (!(await GB.ask('清除「' + g.name + '」（代碼 ' + g.code + '）？\n會刪掉' + (g.n ? '這一團的 ' + clearWhat(g) : '「產品來源」裡的這一列') + '，刪了就補不回來。\n其他團不會動。系統會先備份，備份沒成功就不會刪。', '清除', true))) return;
+    await slow(btn, '備份後清除中，約 1 分鐘…', async () => {
+      let res;
+      try { res = await bkCall('clearTest', { code: g.code, count: g.n }); } catch (e) { toast(e.message, true); loadClear(); return; }
+      if (!res) return;
+      if (S.product === g.code) S.product = '';
+      await loadAll(true); // 等的時候他可能已經離開這一頁，不要把他拉回來
+      loadClear();
+      if (res.lost) await GB.tell('「' + res.name + '」清掉了。\n\n另外，清除前的備份發現別的資料少了，和這次清除無關。請到「更多」→「備份」看是哪些。');
+      else toast('清掉了：' + res.name + (res.count ? '，' + res.count + ' 筆訂單' : ''));
+    });
   }
 
   // ---------- 試用版：假裝出事 ----------
