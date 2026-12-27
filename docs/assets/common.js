@@ -648,13 +648,14 @@
   // 打開網頁、或切回這個分頁時，看線上是不是出了新版。沒在忙就重新整理；在忙就在最下面放一條提示，讓他自己按。
   // VER＝這支程式的版本，和四個 html 的 ?v= 一起換（tests/refresh.test.js 會檢查）。寫在程式裡，不看網址上的 ?v=：
   // GitHub 的暫存不分 ?v=，剛上線時可能是新的網頁配到舊的程式，那樣還是要再更新一次
-  const VER = '20261227e';
+  const VER = '20261227f';
   const TRY_KEY = 'gb_ver_try_' + location.pathname; // 這一頁為了哪一版、什麼時候自動重新整理過（每一頁的暫存各自不同）
   const AGAIN = 10 * 60e3; // 同一版 10 分鐘內只自動重來一次（GitHub 的網頁最多暫存 10 分鐘）
   const KEEP_KEY = 'gb_keep_' + PAGE;
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   // 各頁自己登記。unsaved＝更新後會不見的東西（回傳要說的話，空字串＝沒有）；hold＝事情做到一半，先不要自動更新；keep＝更新後要回到哪裡
-  const page = { unsaved: () => '', hold: () => false, keep: () => null };
+  // expired＝要重新登入時怎麼回到登入頁：不管是哪一個動作，都由 api 叫它（沒登記的頁，自己看錯誤代碼 AUTH）
+  const page = { unsaved: () => '', hold: () => false, keep: () => null, expired: null };
   let newer = ''; // 線上的新版本，空字串＝沒有
   let checking = false;
   let checkedAt = 0;
@@ -832,7 +833,7 @@
 
   // ---------- 呼叫後端 ----------
   // 只拿資料的動作；其他都算「正在儲存」，登出前要先問
-  const READS = /^(adminList|shipList|myOrders|lookup|contact|previewAs|getImage|messages|log|checkStore|checkStores|checkPhone|backupList|backupCompare|backupRead)$/;
+  const READS = /^(adminList|shipList|myOrders|lookup|contact|previewAs|getImage|messages|log|checkStore|checkStores|checkPhone|backupList|backupCompare|backupRead|testGroups)$/;
   let writing = 0;
   async function api(action, payload, open) {
     const at = era;
@@ -841,8 +842,11 @@
     let err;
     if (saving) writing++;
     try { res = await call(action, payload, open); } catch (e) { err = e; }
+    const over = !!err && err.code === 'AUTH' && !!page.expired;
+    if (over) await wait(0); // 有些按鈕先改畫面再等後端：讓那一步先做完。同時有別的也沒存到，還算「正在存」，才會一起說明
     if (saving) writing--;
     if (at !== era) return new Promise(() => {}); // 等的時候回到登入頁了：不回答，等它的那件事就停在這裡
+    if (over) { page.expired(err, { action, saving, payload: payload || {} }); return new Promise(() => {}); }
     if (err) throw err;
     return res;
   }

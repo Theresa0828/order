@@ -146,9 +146,45 @@ async function page(name, who) {
     p.answer.shipMark = { ok: false, error: 'AUTH', message: '請重新登入' };
     p.btn('＋').click(); await settle();
     assert.ok(p.body.querySelector('.mock-g'));
-    assert.match(p.body.querySelector('.lg-err').textContent, /沒有存到/);
+    const say = '第 A2 批剛剛記的 1 包沒有存到，請看一下數量，再記一次';
+    assert.strictEqual(p.body.querySelector('.lg-err').textContent, '請重新登入。' + say);
     assert.strictEqual(p.GB.page.unsaved(), '');
     assert.strictEqual(p.all('.pile-card').length, 0);
+    // 重新登入：回到同一批、再說一次、數字是真的，而且還記得進去（上一次的存檔不會卡住）
+    delete p.answer.shipMark;
+    await p.press('.mock-g'); await p.press('.g-acc', '幫手');
+    assert.strictEqual(p.all('.toast.error', say).length, 1);
+    const k = () => Number(p.card().querySelector('.pile-cnt').textContent.split('/')[0]);
+    assert.strictEqual(k(), 1, '沒存到的不能算包好');
+    const n = p.marks().length;
+    p.card().querySelectorAll('button')[0].click(); await settle();
+    assert.strictEqual(p.marks().length, n + 1);
+    assert.strictEqual(p.GB.page.unsaved(), '');
+    assert.strictEqual(p.marks().pop().items.length, p.n - 1, '剩下的一次存好');
+    assert.strictEqual(p.db().rows.filter((r) => /^A-002[2-9]$/.test(r[0]) && r[42]).length, p.n);
+  }
+
+  // 4-2 正在存 2 包、又排了別的，這時才過期：全部算進去，只說一次；晚回來的不影響登入頁
+  {
+    const p = await openPack();
+    p.held = [];
+    p.btn('＋').click(); p.btn('＋').click(); await settle();
+    p.btn('＋').click(); await settle();
+    const hold = p.held; p.held = null;
+    p.answer.shipMark = { ok: false, error: 'AUTH', message: '請重新登入' };
+    delete p.session.gb_id_token; await p.press('#reloadBtn'); // 按重新整理才發現過期，存的那一次還沒回來
+    assert.strictEqual(p.body.querySelector('.lg-err').textContent, '請重新登入。剛剛按的可能沒有存到，請再看一次');
+    hold.forEach((f) => f()); await settle();
+    assert.ok(p.body.querySelector('.mock-g')); assert.strictEqual(p.all('.pile-card').length, 0);
+    assert.strictEqual(p.marks().length, 1, '回到登入頁後不再送');
+
+    const q = await openPack();
+    q.answer.shipMark = { ok: false, error: 'AUTH', message: '請重新登入' };
+    q.held = [];
+    q.btn('＋').click(); q.btn('＋').click(); await settle();
+    q.btn('＋').click(); await settle();
+    const h = q.held; q.held = null; h.forEach((f) => f()); await settle();
+    assert.strictEqual(q.body.querySelector('.lg-err').textContent, '請重新登入。第 A2 批剛剛記的 3 包沒有存到，請看一下數量，再記一次');
   }
 
   // 5 分批：可以勾好幾種內容物；只排勾起來的；再按一次取消，全部取消就回到全部

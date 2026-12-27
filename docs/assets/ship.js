@@ -73,7 +73,7 @@
 
   /** miss＝沒存到的是哪一個 */
   function showSignIn(msg, miss) {
-    if (!miss && (GB.saving() || dirty())) miss = '剛剛按的可能沒有存到，請再看一次';
+    if (GB.saving() || dirty()) miss = miss ? miss + '。其他剛剛按的也請再看一次' : '剛剛按的可能沒有存到，請再看一次'; // 還有別的在存
     if (miss) { lost = miss; msg += '。' + miss; }
     forget();
     topBtns(false);
@@ -87,6 +87,20 @@
       h('div', { class: 'lg-go cue' + GB.once('login-cue') }, box)));
     GB.renderSignIn(box, () => load(), { mockSuggestions: [{ label: '出貨幫手', email: 'helper@demo.tw' }, { label: '團主', email: 'admin@demo.tw' }] });
   }
+
+  // 不管按哪一個按鈕，要重新登入時都到這裡（GB.api）。後端先看登入才做事，所以剛剛按的一定還沒做
+  GB.page.expired = (e, { saving, payload: p }) => {
+    const x = S.items.find((i) => i.orderId === p.orderId);
+    let miss = '';
+    if (saving && p.items) { // 一堆一堆記的：正在存的和排在後面的，都沒有存到
+      const ids = new Set([...flying.keys(), ...want.keys()]);
+      const bs = Array.from(new Set(S.items.filter((i) => ids.has(i.orderId)).map((i) => i.batch)));
+      miss = (bs.length ? '第 ' + bs.join('、') + ' 批' : '') + '剛剛記的 ' + (ids.size || p.items.length) + ' 包沒有存到，請看一下數量，再記一次';
+      dropMarks(); // 已經說了，不用再說「其他剛剛按的」
+    } else if (saving && p.batch) miss = '第 ' + p.batch + ' 批' + (p.undo ? '沒有改回來' : '還沒記成「都交寄了」') + '，請再按一次';
+    else if (saving) miss = (p.on ? '剛剛按的 ' : '剛剛取消的 ') + (x ? seqLabel(x) : '') + ' 沒有存到，請再按一次';
+    showSignIn(e.message, miss);
+  };
 
   function showNoAccess() {
     forget();
@@ -116,7 +130,6 @@
     } catch (e) {
       if (run !== loads) return;
       if (e.code === 'FORBIDDEN') return showNoAccess();
-      if (e.code === 'AUTH') return showSignIn(e.message);
       clear(root).appendChild(h('div', { class: 'card done-state' }, h('div', { class: 'big' }, '載入失敗'), h('p', null, e.message),
         h('button', { class: 'btn go', onclick: () => load() }, '再試一次')));
       return;
@@ -426,8 +439,7 @@
     try {
       res = await GB.api('shipMark', { what: 'packed', on, items: xs.map((x) => ({ orderId: x.orderId, batch: x.batch, variant: x.variant, qty: x.qty })) });
     } catch (e) {
-      if (mine !== flying) return; // 回到登入頁了
-      if (e.code === 'AUTH') { showSignIn(e.message, '剛剛記的包好數量沒有存到，請再看一次'); return; }
+      if (mine !== flying) return; // 回到登入頁了（登入過期時 GB.api 不會回答，由 GB.page.expired 處理）
       flying = new Map();
       if (!e.code || e.code === 'BUSY' || e.code === 'SERVER') { // 還是照他按的顯示，等一下自己再存
         xs.forEach((x) => { want.set(x.orderId, { on: want.has(x.orderId) ? want.get(x.orderId).on : on, from: null }); }); // from 空的＝不知道後端存了沒，一定要再送一次
@@ -601,7 +613,6 @@
     } catch (e) {
       btn.disabled = false;
       if (li) li.classList.remove('filling');
-      if (e.code === 'AUTH') { showSignIn(e.message, '剛剛按的 ' + seqLabel(x) + ' 沒有存到，請再按一次'); return; }
       toast(e.message + '（沒存到，再按一次）', true);
       if (e.code === 'STATE') load(true); // 團主剛改過：換成最新的
     }
