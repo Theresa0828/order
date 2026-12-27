@@ -935,9 +935,10 @@
     if (String(r[F.variant]) !== String(x.variant) || packQty(r[F.qty]) !== packQty(x.qty)) return '內容改過了，看新的數量再包';
     return '';
   }
+  const shipSeen = (r) => !!String(r[F.batch] || ''); // 出貨幫手看得到的（Code.gs 的 shipSeen_ 還會去掉 14 天前寄出的）
   function staffApi(db, req, email, isAdmin) {
     if (req.action === 'shipList') {
-      return { ok: true, user: email, isAdmin, items: shipItems(db, db.rows.filter((r) => String(r[F.batch] || ''))), batchInfo: db.binfo || {}, products: prods(db).map((p) => {
+      return { ok: true, user: email, isAdmin, items: shipItems(db, db.rows.filter(shipSeen)), batchInfo: db.binfo || {}, products: prods(db).map((p) => {
         const m = {};
         db.rows.forEach((r) => { if (r[F.product] === p.code) { const v = String(r[F.variant] || '').trim(); m[v] = (m[v] || 0) + 1; } });
         return { code: p.code, name: p.name, variants: Object.entries(m) };
@@ -959,7 +960,7 @@
         r[F.packedAt] = nv; bump(r, email);
       });
       save(db);
-      return { ok: true, items: shipItems(db, found), skipped, already };
+      return { ok: true, items: shipItems(db, found.filter(shipSeen)), skipped, already };
     }
     if (req.action === 'shipMark') {
       if (req.what !== 'packed' && req.what !== 'labeled') return err('BAD_REQUEST', '未知的操作');

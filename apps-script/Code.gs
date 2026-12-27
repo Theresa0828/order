@@ -2870,13 +2870,17 @@ function shipItems_(t, rows) {
 }
 
 var SHIP_LIST_DAYS = 14; // 已寄出的批次留在出貨幫手頁幾天
-function apiShipList_(email) {
-  var t = readOrders_();
+/** 出貨幫手看得到的訂單：已分批，而且還沒寄出或最近才寄出。其他的不能回傳給他（訂單編號照順序，猜得到） */
+function shipSeen_() {
   var since = fmtTime_(new Date(Date.now() - SHIP_LIST_DAYS * 864e5));
-  var items = shipItems_(t, t.rows.filter(function (r) {
+  return function (r) {
     if (!r[F.orderId] || !String(r[F.batch] || '')) return false;
     return r[F.shipStatus] !== '已出貨' || String(r[F.updatedAt]) >= since;
-  }));
+  };
+}
+function apiShipList_(email) {
+  var t = readOrders_();
+  var items = shipItems_(t, t.rows.filter(shipSeen_()));
   // 整團（不只已分批的）有哪些款式、各幾筆：分堆時用來判斷哪些字只是產品名稱
   var styles = {};
   t.rows.forEach(function (r) {
@@ -2975,7 +2979,7 @@ function apiShipPack_(user, items, what, on) {
       writeOrderRows_(t, touched); // 只寫有改的那幾列
       bumpDataVersion_();
     }
-    return { ok: true, items: shipItems_(t, found), skipped: skipped, already: already };
+    return { ok: true, items: shipItems_(t, found.filter(shipSeen_())), skipped: skipped, already: already };
   });
 }
 /** 比對用的數量：看不懂的數字（NaN）傳到網頁再傳回來會變成 null，和空白當成一樣 */

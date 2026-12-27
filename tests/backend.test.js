@@ -2064,6 +2064,23 @@ test('一堆一次記好幾個包好：有問題的跳過，其他照記；重�
   [/取消/, /最後包/, /內容改過/, /不在這一批/].forEach((re, i) => { assert.strictEqual(s.skipped[i].orderId, ids[i]); assert.match(s.skipped[i].reason, re); assert.ok(!byId(ids[i])[F.packedAt], ids[i]); });
   assert.ok(byId(ids[4])[F.packedAt]);
   assert.strictEqual(s.items.find((x) => x.orderId === ids[0]).cancelled, true, '跳過的也回傳最新的樣子');
+  // 幫手只拿得到出貨清單上本來就有的：還沒分批的、14 天前就寄出的，猜編號來問也只說沒有記，不給資料
+  const leak = (xs) => { const got = pack(xs); return [got.ok, got.items.length, got.skipped.length]; };
+  const free = orders().filter((x) => x[F.orderId] && !x[F.batch]).slice(0, 6).map((x) => x[F.orderId]);
+  assert.strictEqual(free.length, 6);
+  [undefined, '', b].forEach((batch) => [free, free.slice(0, 1)].forEach((xs) => { // 1 筆和好幾筆，讀試算表的方法不一樣
+    assert.deepStrictEqual(leak(xs.map((orderId) => ({ orderId, batch }))), [true, 0, xs.length], '還沒分批的：' + batch);
+  }));
+  free.forEach((id) => assert.ok(!byId(id)[F.packedAt], id));
+  const shop = E.master.getSheetByName('訂單');
+  const cell = (k) => shop.getRange(gas.readOrders_().byId[ids[3]] + 2, F[k] + 1);
+  const was = ['shipStatus', 'updatedAt'].map((k) => byId(ids[3])[F[k]]);
+  cell('shipStatus').setValue('已出貨');
+  assert.deepStrictEqual(leak(items([ids[3]])), [true, 1, 1], '剛寄出的：清單上還有，給最新的樣子');
+  cell('updatedAt').setValue('2020-01-01 00:00:00');
+  assert.deepStrictEqual(leak(items([ids[3]])), [true, 0, 1], '很久以前寄出的不給');
+  assert.ok(!call(hp, 'shipList').items.some((x) => x.orderId === ids[3]), '和出貨清單同一條規則');
+  cell('shipStatus').setValue(was[0]); cell('updatedAt').setValue(was[1]);
   // 數量欄是看不懂的字：照樣記得成（來回一趟會變成空值）
   const sh = E.master.getSheetByName('訂單');
   const t = gas.readOrders_();
