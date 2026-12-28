@@ -202,6 +202,22 @@ const PUBLIC = ['at', 'code', 'cod', 'eta', 'left', 'name', 'note', 'plan', 'sta
     assert.match(mine[6], /放在進度頁・製作中・預計 \d+ 月中・丙/);
   });
 
+  await test('兩個人同時改同一團：後存的會被擋下，不會蓋掉剛按的「對帳完畢」；後端和預覽一樣', async () => {
+    const o = { product: 'B', on: true, stage: 'ready', eta: null, note: '' };
+    await mock(null, 'mockReset');
+    call(owner, 'setBoard', o);
+    const old = JSON.parse(E.props.get('BOARD')); old.B.at = '2026-12-01 09:00:00'; E.props.set('BOARD', JSON.stringify(old)); // 兩個人都是這時候打開的
+    assert.ok(call(owner, 'setBoard', Object.assign({ seen: old.B.at, paid: true }, o)).ok);
+    const late = call(owner, 'setBoard', Object.assign({ seen: old.B.at, paid: false }, o, { note: '晚一步' }));
+    assert.strictEqual(late.error, 'CONFLICT');
+    assert.strictEqual(JSON.parse(E.props.get('BOARD')).B.paid, true, '「對帳完畢」還在');
+    const m = await mock('admin@demo.tw', 'setBoard', Object.assign({ seen: '2026-12-01 09:00:00', paid: false }, o));
+    assert.strictEqual(m.error, 'CONFLICT'); assert.strictEqual(m.message, late.message);
+    delete old.B; E.props.set('BOARD', JSON.stringify(old));
+    assert.strictEqual(setBoard({ product: 'B', seen: 'x' }).error, 'CONFLICT');
+    assert.ok(setBoard({ product: 'B', seen: '' }).ok, '第一次寫：本來就沒有');
+  });
+
   await test('26 團都寫滿 40 個字，也存得進去（Google 一格最多 9KB）', () => {
     const one = { on: true, stage: 'order', eta: { ym: '2027-01', part: '月底' }, note: '😀'.repeat(40), paid: true, paidAt: '2026-12-28 21:00:00', at: '2026-12-28 21:00:00' };
     const full = {};

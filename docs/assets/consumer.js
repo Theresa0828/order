@@ -160,7 +160,7 @@
     // 取貨付款的一進來就是下單成功；試算表被手動改成別的狀態時，不要叫他匯款
     if (isCod(o) && p !== '下單成功') return { at: 1, store: store && !o.meet, pill: ['確認中', 'b'], tab: 'ok', msg: ['wait', '⏳ 團主確認中', '這筆是取貨付款，不用匯款'] };
     const ps = payState(o);
-    if (ps === 'wait') return { at: 0, store: store && !o.meet, pill: ['等團主回覆', 'b'], tab: 'pay', msg: ['wait', '⏳ 等團主回覆', '你傳的團主收得到，回覆後會寫在這裡'] };
+    if (ps === 'wait') return { at: 0, store: store && !o.meet, pill: ['等團主回覆', 'b'], tab: 'pay', msg: ['wait', '⏳ 等團主回覆', (p === '金額有誤' ? '匯款金額不對，' : p === '未匯款' ? '還沒收到你的匯款，' : '') + '你傳的團主收得到，回覆後會寫在這裡'] };
     if (p === '金額有誤') return { at: 0, bad: true, todo: true, store, pill: ['金額不對', 'red'], tab: 'pay', msg: ['bad', '匯款金額不對', '請看下方團主的話，或' + GB.askAdmin()], btn: payBtn(o) };
     if (p === '未匯款') return { at: 0, todo: true, store, pill: ['未匯款', 'gray'], tab: 'pay', msg: ['act', '未收到款項', '匯好後，把匯款末五碼告訴團主'], btn: payBtn(o) };
     if (o.meet === 'done') return { at: 3, pill: ['已面交', 'green'], tab: 'shipped', msg: ['ok', '🤝 已面交', '商品已經交給你了'] };
@@ -975,6 +975,8 @@
   const GOT = 'gb_got';
   const gotAll = () => { try { return JSON.parse(GB.ls.get(GOT)) || {}; } catch (e) { return {}; } };
   const setGot = (os, on) => { const all = gotAll(); os.forEach((o) => { if (on) all[o.orderId] = 1; else delete all[o.orderId]; }); GB.ls.set(GOT, JSON.stringify(all)); render(); };
+  /** 和這筆裝同一包的（寄件編號一樣）：取一次就全部取好了 */
+  const packOf = (o) => (o.together > 1 ? last.orders.filter((x) => x === o || (x.together === o.together && codeOf(x) === codeOf(o) && x.shipStatus === o.shipStatus && x.shipNo === o.shipNo && x.storeCode === o.storeCode && shipKey(x) === shipKey(o))) : [o]);
   const pickedUp = (os) => {
     if (GB.PREVIEW_AS) { GB.toast('這是預覽畫面，不能代替消費者按', true); return; }
     setGot(os, true);
@@ -995,8 +997,23 @@
 
   /** 手機、門市還沒弄好、看不到訂單時：已經到店的，直接給他看取貨要用的 */
   const pickInfo = (os) => GB.tell(h('div', { class: 'do-pick' }, h('h3', null, storeLabel(os[0].storeCode, os[0].storeName)),
-    h('p', null, '最晚 ' + GB.ship.text(os[0].ship.pickBy) + '要取'), payAll(os) ? h('p', null, '💰 ' + payAll(os)) : null,
+    h('p', null, '最晚 ' + GB.ship.text(os[0].ship.pickBy) + '要取，以全家簡訊為準'), payAll(os) ? h('p', null, '💰 ' + payAll(os)) : null,
     os.map((o) => h('p', { class: 'fine' }, [o.productName, itemText(o), o.shipNo ? '寄件編號 ' + o.shipNo : ''].filter(Boolean).join('・')))));
+
+  /**
+   * 未匯款、金額有誤：他回覆過這件事了嗎。團主改了這筆（updatedAt）之後他說的才算；以前問別的事、還沒人回，不算。
+   * 回覆過的記在手機裡：他之後填門市、核對手機，updatedAt 也會變新，不能又催他一次
+   */
+  const SAID = 'gb_pay_said';
+  function saidPay(o, mine) {
+    let all = {};
+    try { all = JSON.parse(GB.ls.get(SAID)) || {}; } catch (e) { /* 看不懂就當作沒記過 */ }
+    const key = (m) => o.payStatus + '|' + m.t;
+    const hit = mine.filter((m) => m.pending || String(m.t) >= String(o.updatedAt || '')).pop();
+    if (!hit) return mine.some((m) => key(m) === all[o.orderId]);
+    if (!hit.pending && all[o.orderId] !== key(hit)) { all[o.orderId] = key(hit); GB.ls.set(SAID, JSON.stringify(all)); }
+    return true;
+  }
 
   /**
    * 匯款的問題。空的＝沒有；todo＝要他處理；reply＝團主回了、他還沒看；wait＝等團主；seen＝團主回過、他也看過了，還在查
@@ -1007,7 +1024,7 @@
     let i = ms.length;
     while (i > 0 && ms[i - 1].me) i--;
     const mine = ms.slice(i); // 團主最後一次說話之後，他留的
-    if (!o.payAsk) return mine.length ? 'wait' : 'todo';
+    if (!o.payAsk) return saidPay(o, mine) ? 'wait' : 'todo';
     // 還沒傳過截圖。對帳完畢（payAsk＝那個時間）之前團主就回過的圖片不算：那時已經處理過，還是查不到
     const old = (k) => ms.some((x, j) => j > k && !x.me && String(x.t) <= String(o.payAsk));
     if (!ms.some((m, k) => m.me && (m.img || m.local) && !old(k))) return 'todo';
@@ -1034,12 +1051,12 @@
     });
     Array.from(picks.values()).sort((a, b) => a[0].ship.pickBy.localeCompare(b[0].ship.pickBy)).forEach((os) => {
       const o = os[0];
-      out.push({ icon: 'shop', t: '收到簡訊，就去全家取貨', s: [storeLabel(o.storeCode, o.storeName).replace(/（.*$/, '') + '，最晚 ' + GB.ship.text(o.ship.pickBy), names(os), payAll(os)], btn: '看取貨資料', go: () => (locked(orders) ? pickInfo(os) : openOrder(o)), got: os });
+      out.push({ icon: 'shop', t: '收到簡訊，就去全家取貨', s: [storeLabel(o.storeCode, o.storeName).replace(/（.*$/, '') + '，最晚 ' + GB.ship.text(o.ship.pickBy) + '，以簡訊為準', names(os), payAll(os)], btn: '看取貨資料', go: () => (locked(orders) ? pickInfo(os) : openOrder(o)), got: os });
     });
     const bad = viaPhone() ? [] : orders.filter((o) => o.phoneBad && alive(o) && !askedLeader(o));
     const tel = needPhone(orders);
     if (bad.length) out.push({ icon: 'phone', t: '改手機號碼', s: ['手機' + bad[0].phoneBad + '，會收不到取貨簡訊'], gate: true, go: toGate });
-    else if (tel.length) out.push({ icon: 'phone', t: '核對手機號碼', s: ['再打一次就好，沒核對不能寄出'], gate: true, go: toGate });
+    if (tel.length) out.push({ icon: 'phone', t: '核對手機號碼', s: ['再打一次就好，沒核對不能寄出'], gate: true, go: toGate });
     const wrong = orders.filter((o) => o.storeBad && alive(o) && o.shipStatus !== '缺貨');
     if (wrong.length) out.push({ icon: 'shop', t: '改取貨門市', s: ['店號和店名不是同一間', names(wrong)], gate: true, go: toGate });
     const need = needStore(orders);
@@ -1068,9 +1085,9 @@
     const s = o.ship;
     const g = groupOf(o);
     if (o.shipStatus === '已出貨') {
-      if (!s) return { at: 3, old: true, say: ['已經寄出了', '到店時全家會傳簡訊，收到後 7 天內去取'] }; // 很早寄的沒有記日期
-      const l = B.tripLeg({ ship: s.date, arrive: s.arrive, sent: true });
-      return l.at === 4 && gotAll()[o.orderId] ? { at: 5, say: ['取好了', '謝謝你！'] } : l;
+      const l = s ? B.tripLeg({ ship: s.date, arrive: s.arrive, sent: true })
+        : { at: 3, old: true, say: ['已經寄出了', '到店時全家會傳簡訊，收到後 7 天內去取'] }; // 很早寄的沒有記日期
+      return gotAll()[o.orderId] && (l.old || l.at >= 4) ? { at: 5, say: ['取好了', '謝謝你！'] } : l;
     }
     if (s && s.ans !== 'no') return Object.assign(B.tripLeg({ ship: s.date, arrive: s.arrive }), { plan: !o.packing }); // plan＝選好日期了，還沒開始包
     if (s) return { at: 2, say: ['這次先不寄', '下次要寄之前，會再問你'] };
@@ -1106,7 +1123,7 @@
     const n = orders.filter((o) => o.payStatus !== '已取消' && o.payStatus !== '已退款').length;
     return [h('section', { class: 'card my-lock' },
       h('h2', null, '🔒 我的訂單', n ? h('small', null, n + ' 筆') : null),
-      h('p', null, '先做完這 ' + left.length + ' 件，就看得到訂單和進度'),
+      h('p', null, '先做完下面的事，就看得到訂單和進度'),
       h('ul', null, left.map((t) => h('li', null, t))),
       h('p', { class: 'fine' }, '手機和門市沒弄好，包裹寄不到你手上'),
       h('button', { class: 'btn big full', type: 'button', onclick: toGate }, '去做 ›'),
@@ -1156,18 +1173,20 @@
     return out.flat().filter(Boolean);
   }
 
+  // 日期都是算出來的，早到、晚到一兩天都有可能：每一步都要請他看簡訊
+  const SMS = { 3: '到店時全家會傳簡訊，日期以簡訊為準', 4: '日期是預計的，最後一天以全家簡訊為準', 5: '日期是預計的。還沒取的話，看全家簡訊寫到哪一天' };
   const legSeen = new Set(); // 動畫：第一次打開那筆才播，之後不再播
   const legKey = (o, l) => o.orderId + l.at + (l.ship || '');
   /** 訂單裡的進度：現在怎樣 → 進度條 → 日曆。plain＝上面已經有一句他自己的狀況了，加個小標題分開 */
   function whereView(o, l, plain) {
     const g = groupOf(o) || {};
-    const due = !isCod(o) && l.at >= 2 && l.at < 5 && o.ship ? payAll([o]) : ''; // 取貨付款的，下面會寫怎麼算
+    const due = !isCod(o) && l.at >= 2 && l.at < 5 && (o.ship || o.packing || o.shipStatus === '已出貨') ? payAll([o]) : ''; // 取貨付款的，下面會寫怎麼算
     const got = gotAll()[o.orderId];
     return h('section', { class: 'my-leg', 'aria-label': '商品進度' }, plain ? h('h3', null, '商品到哪了') : null,
       B.legView(l, { today: GB.ship.today(), mine: true, play: !legSeen.has(legKey(o, l)), pay: due ? '💰 ' + due : '' }),
-      l.at === 3 && !l.old ? h('p', { class: 'fine' }, '到店時全家會傳簡訊，日期以簡訊為準') : null,
+      o.shipStatus === '已出貨' && !l.old && !got ? h('p', { class: 'fine' }, SMS[l.at]) : null,
       g.note && l.at < 3 ? h('p', { class: 'bd-note' }, h('b', null, '團主公告：'), g.note) : null,
-      o.shipStatus === '已出貨' && !got && (l.at === 4 || l.old) ? h('button', { class: 'btn full do-got', type: 'button', onclick: () => pickedUp([o]) }, '✓ 我取好了') : null);
+      o.shipStatus === '已出貨' && !got && (l.at === 4 || l.old) ? h('button', { class: 'btn full do-got', type: 'button', onclick: () => pickedUp(packOf(o)) }, '✓ 我取好了') : null);
   }
 
   const PILL = { 5: 'gray', 4: 'o', 3: 'b' };

@@ -1,36 +1,12 @@
 // 手機、門市、取貨時間沒弄好，就看不到訂單（consumer.js 的 locked、lockView）：node tests/gate.test.js
 // 這條規則不能放寬：手機和門市錯了，包裹寄不到。改版時這個測試沒過，就是規則被改掉了
-const vm = require('vm');
 const assert = require('assert');
-const { read, settle, Node, open } = require('./fake-dom.js');
-
-const el = (tag, id, parent) => { const n = new Node(tag); n.attrs.id = id; parent.appendChild(n); return n; };
-
-/** 打開查詢頁。orders＝後端給的訂單；old＝沒有載入 progress.js；as＝團主預覽 */
-async function page(orders, { old, as } = {}) {
-  const p = open({ path: '/order/index.html', now: Date.now() });
-  el('div', 'brand', p.body);
-  p.root = el('div', 'view', p.body);
-  if (as) p.GB.PREVIEW_AS = as;
-  if (!old) vm.runInContext(read('assets/progress.js'), p.win);
-  const settings = { hmItem: 21, hmShip: 39 };
-  p.win.MockAPI = { handle: async (b) => (b.action === 'previewAs'
-    ? { ok: true, preview: true, name: '王○明', email: 'a@example.com', phone: '', settings, emailOrders: orders, phoneOrders: [], board: null }
-    : { ok: true, email: 'a@example.com', settings, orders, board: null }) };
-  vm.runInContext(read('assets/consumer.js'), p.win);
-  await settle();
-  p.cards = () => p.root.querySelectorAll('.co').length;
-  p.lock = () => p.root.querySelector('.my-lock');
-  p.press = async (t) => { const x = p.body.querySelectorAll('button').filter((b) => b.textContent.includes(t))[0]; assert.ok(x, '找不到按鈕：' + t); x.click(); await settle(); };
-  return p;
-}
+const { open, consumerPage: page, goodOrder } = require('./fake-dom.js');
 
 (async () => {
   const S = open({ now: Date.now() }).GB.ship, T = S.today();
   const plan = (n, more) => { const d = S.add(T, n), a = S.arrive(d); return Object.assign({ date: d, arrive: a, pickBy: S.pickBy(a), askBy: '', open: true, ans: 'yes' }, more); };
-  // 都弄好的一筆
-  const good = (more) => Object.assign({ orderId: 'A-0001', productName: '測試吊飾', variant: '紅色', qty: 1, amount: 100, expected: 100, payLast5: '00000', payStatus: '下單成功', payAsk: '', shipStatus: '未匯入',
-    storeCode: '000001', storeName: '測試店', storeHint: null, storeLocked: false, storeBad: null, phoneBad: '', phoneOk: true, ship: null, packing: false, together: 1, payUnits: 1, meet: '', codItem: null, name: '王○明', phone: '0900-***-000', msgs: [] }, more);
+  const good = (more) => goodOrder(Object.assign({ updatedAt: T + ' 09:00:00' }, more));
   const BAD = {
     還沒核對手機: [{ phoneOk: false }, '核對手機號碼'],
     手機少一碼: [{ phoneBad: '少 1 碼', phoneOk: false }, '改手機號碼'],
@@ -51,7 +27,7 @@ async function page(orders, { old, as } = {}) {
     const p = await page([good({ orderId: 'A-0002' }), good(more)]);
     assert.strictEqual(p.cards(), 0, name + '：不能列出訂單');
     assert.ok(p.lock().textContent.includes(title), name + '：寫出「' + title + '」');
-    assert.ok(p.lock().textContent.includes('這 1 件'), name);
+    assert.ok(!/\d+ 件/.test(p.lock().textContent), name + '：不寫件數（一種事可能要做兩次，寫了會不準）');
     assert.ok(!p.root.textContent.includes('A-000'), name + '：沒有訂單編號');
     await p.press('去做');
     assert.ok(p.root.querySelector('.gate'), name + '：去做那一件');
@@ -61,10 +37,12 @@ async function page(orders, { old, as } = {}) {
     assert.ok(p.lock(), name);
   }
 
-  // 3 兩件都沒弄好：兩件都寫
+  // 3 不只一件沒弄好：每一種都寫
   {
     const p = await page([good({ phoneOk: false, storeCode: '', storeName: '' })]);
-    assert.ok(/這 2 件.*核對手機號碼.*填取貨門市/.test(p.lock().textContent));
+    assert.ok(/先做完下面的事.*核對手機號碼.*填取貨門市/.test(p.lock().textContent));
+    const q = await page([good({ phoneBad: '少 1 碼', phoneOk: false }), good({ orderId: 'A-0002', phone: '0900***111', phoneOk: false })]);
+    assert.ok(/改手機號碼.*核對手機號碼/.test(q.lock().textContent), '一支要改、一支要核對：兩個都寫');
   }
 
   // 4 網頁還沒載入進度的程式（剛上線）：一樣先填好

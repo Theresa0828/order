@@ -3811,11 +3811,15 @@
     async function send() {
       btn.disabled = true;
       try {
-        S.board = (await GB.api('setBoard', Object.assign({ product: p.code }, set()))).board;
+        S.board = (await GB.api('setBoard', Object.assign({ product: p.code, seen: old.at || '' }, set()))).board;
         sheet.close();
         render();
         toast(v.on ? '存好了，進度頁更新了' : '存好了', false, v.on && bdLive(p) ? { label: '📋 複製公告', fn: () => copyText(boardText(p)) } : null);
-      } catch (e) { toast(e.message, true); btn.disabled = false; }
+      } catch (e) {
+        btn.disabled = false;
+        if (e.code === 'CONFLICT') { sheet.close(); await loadAll(true); } // 換成最新的，請他看過再改
+        toast(e.message, true);
+      }
     }
     const dated = !!bdMake(p, set()).plan;
     const sheet = formSheet(p.name, [

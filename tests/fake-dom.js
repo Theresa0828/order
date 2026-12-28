@@ -72,4 +72,28 @@ function open(o = {}) {
     back: async () => { p.hidden = false; fire(docOn)('visibilitychange'); await settle(); },
     bar: () => body.querySelector('.new-ver') });
 }
-module.exports = { read, VER, html, settle, Node, text, open };
+
+/** 打開查詢頁。orders＝後端給的訂單；old＝沒有載入 progress.js；as＝團主預覽；board＝各團進度 */
+async function consumerPage(orders, { old, as, board } = {}) {
+  const p = open({ path: '/order/index.html', now: Date.now() });
+  const el = (tag, id) => { const n = new Node(tag); n.attrs.id = id; p.body.appendChild(n); return n; };
+  el('div', 'brand');
+  p.root = el('div', 'view');
+  if (as) p.GB.PREVIEW_AS = as;
+  if (!old) vm.runInContext(read('assets/progress.js'), p.win);
+  const settings = { hmItem: 21, hmShip: 39 };
+  p.win.MockAPI = { handle: async (b) => (b.action === 'previewAs'
+    ? { ok: true, preview: true, name: '王○明', email: 'a@example.com', phone: '', settings, emailOrders: orders, phoneOrders: [], board: board || null }
+    : { ok: true, email: 'a@example.com', settings, orders, board: board || null }) };
+  vm.runInContext(read('assets/consumer.js'), p.win);
+  await settle();
+  p.cards = () => p.root.querySelectorAll('.co').length;
+  p.card = (id) => p.root.querySelectorAll('.co').filter((x) => x.textContent.includes(id))[0];
+  p.lock = () => p.root.querySelector('.my-lock');
+  p.press = async (t, inside) => { const x = (inside || p.body).querySelectorAll('button').filter((b) => b.textContent.includes(t))[0]; if (!x) throw new Error('找不到按鈕：' + t); x.click(); await settle(); };
+  return p;
+}
+/** 什麼都弄好的一筆（假資料） */
+const goodOrder = (more) => Object.assign({ orderId: 'A-0001', productName: '測試吊飾', variant: '紅色', qty: 1, amount: 100, expected: 100, payLast5: '00000', payStatus: '下單成功', payAsk: '', shipStatus: '未匯入',
+  storeCode: '000001', storeName: '測試店', storeHint: null, storeLocked: false, storeBad: null, phoneBad: '', phoneOk: true, ship: null, packing: false, together: 1, payUnits: 1, meet: '', codItem: null, name: '王○明', phone: '0900-***-000', msgs: [], updatedAt: '' }, more);
+module.exports = { read, VER, html, settle, Node, text, open, consumerPage, goodOrder };

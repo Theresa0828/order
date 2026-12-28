@@ -330,6 +330,7 @@
     if (Array.from(note).length > GB.board.NOTE_MAX) return err('BAD_REQUEST', '一句話最多 ' + GB.board.NOTE_MAX + ' 個字');
     db.board = db.board || {};
     const old = db.board[p.code] || {};
+    if (req.seen !== undefined && String(req.seen) !== String(old.at || '')) return err('CONFLICT', '有人剛改過這一團的進度，這次沒有存。請看過最新的再改');
     const paid = !p.cod && req.paid === true;
     const next = { on: req.on === true, stage: req.stage, eta: eta && { ym: eta.ym, part: eta.part }, note, paid, paidAt: !paid ? '' : (old.paid && old.paidAt) || now(), at: now() };
     const say = (s) => [s.on ? '放在進度頁' : '沒放', GB.board.STAGE_TEXT[s.stage] || '', s.eta ? '預計 ' + GB.board.etaText(s.eta) : '', s.paid ? '對帳完畢' : '', s.note || ''].filter(Boolean).join('・');

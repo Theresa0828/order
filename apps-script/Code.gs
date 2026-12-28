@@ -1306,7 +1306,7 @@ function payAsk_(r) {
   return s.paid === true ? s.paidAt || s.at : '';
 }
 
-/** 團主改一團的進度。req：{ product, on, stage, eta: { ym, part } 或 null, note, paid } */
+/** 團主改一團的進度。req：{ product, on, stage, eta: { ym, part } 或 null, note, paid, seen 打開畫面時看到的更新時間（空字串＝還沒寫過） } */
 function apiSetBoard_(user, req) {
   var code = String(req.product || '').trim().toUpperCase();
   var stage = String(req.stage || '');
@@ -1324,6 +1324,7 @@ function apiSetBoard_(user, req) {
     if (!p || codeBad_(code) || isTestName_(p.name)) throw userErr_('BAD_REQUEST', '請先選一團');
     var all = boardSet_();
     var old = has_(all, code) ? all[code] : null;
+    if (req.seen !== undefined && String(req.seen) !== (old ? String(old.at) : '')) throw userErr_('CONFLICT', '有人剛改過這一團的進度，這次沒有存。請看過最新的再改');
     var now = nowStr_();
     var paid = !p.cod && req.paid === true;
     var next = { on: req.on === true, stage: stage, eta: eta, note: note, paid: paid, paidAt: !paid ? '' : (old && old.paid && old.paidAt) || now, at: now };
