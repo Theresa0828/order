@@ -129,9 +129,12 @@ const mock = async (who, action, p) => JSON.parse(JSON.stringify(await win.MockA
     const before = real();
     const g = W.group('T');
     assert.deepStrictEqual([g.name, g.n, g.first, g.last, g.msgs, g.hm, g.source, g.why], [NAME, 3, 'T-0001', 'T-0003', 3, 2, 1, '']);
+    const bd = { on: true, stage: 'make', eta: null, note: '', paid: false, at: '' }; // 各團進度：改名成測試團之前寫過的也要清
+    W.E.props.set('BOARD', JSON.stringify({ A: bd, T: bd }));
     const r = W.clear('T');
     assert.ok(r.ok, JSON.stringify(r));
     assert.deepStrictEqual([r.count, r.msgs, r.lost], [3, 3, false]);
+    assert.deepStrictEqual(Object.keys(W.ok('adminList').board), ['A']);
     assert.strictEqual(real(), before, '真的團、真的留言不能動到');
     assert.deepStrictEqual(W.ids('T'), []);
     assert.strictEqual(W.line('T'), -1);

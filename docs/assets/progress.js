@@ -12,6 +12,7 @@
   const NOTE_MAX = 40;
 
   // ---------- 預計時間（還沒有確定日期時用）----------
+  const isDay = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(Date.parse(d + 'T00:00:00Z')) && ship.add(d, 0) === d;
   const etaText = (e) => Number(e.ym.slice(5)) + ' ' + e.part;
   const etaLate = (e, T) => T.slice(0, 7) > e.ym || (T.slice(0, 7) === e.ym && Number(T.slice(8)) > PARTS[e.part]);
   /** 今天、明天、還有幾天；過了就是空的 */
@@ -19,7 +20,7 @@
 
   // ---------- 一團公開的資料 ----------
   /**
-   * 不用登入就看得到的，只有這些欄位：不放筆數、批號、訂單、姓名。
+   * 不用登入就看得到的，只有這些欄位：不放筆數、批號、訂單、姓名。後端 Code.gs 的 boardOf_ 算法一樣，改一邊要改另一邊。
    * p＝{ code, name, cod }，os＝這一團的訂單，plan＝團主選的寄出日，set＝團主在後台選的進度
    * left＝還有人沒排到寄出（沒對帳的、說這次不方便的也算；一直沒匯款的不算，不然這一團永遠不會結束）
    */
@@ -32,14 +33,14 @@
       const m = ship.mark(o);
       const sent = o.shipStatus === '已出貨';
       if (!sent && (!o.batch || (m.ship && m.ans !== '可以'))) { left = true; return; }
-      if (!m.ship || !m.arrive) { if (!sent) left = true; return; } // 很久以前的批次沒有記日期：還沒寄的，照團主選的進度寫
+      if (!isDay(m.ship) || !isDay(m.arrive)) { if (!sent) left = true; return; } // 很久以前的批次沒有記日期：還沒寄的，照團主選的進度寫
       trips.set([m.ship, m.arrive, sent].join(), { ship: m.ship, arrive: m.arrive, sent });
     });
     const s = set || {};
     return {
       code: p.code, name: p.name, cod: !!p.cod,
       stage: STAGES[s.stage] === undefined ? 'order' : s.stage, eta: s.eta || null, note: s.note || '',
-      trips: Array.from(trips.values()).sort((a, b) => (a.ship + a.arrive).localeCompare(b.ship + b.arrive)),
+      trips: Array.from(trips.keys()).sort().map((k) => trips.get(k)),
       plan: left && plan && plan.ship >= T ? { ship: plan.ship, arrive: plan.arrive, askBy: plan.askBy || '' } : null,
       left, at: String(s.at || '').slice(0, 10),
     };
@@ -292,7 +293,7 @@
       const say = g.ls.map((l) => (g.ls.length > 1 ? lotText(l) + '：' : '') + words(l, T).filter(Boolean).join('，')).join('；');
       return h(o.go ? 'button' : 'div', Object.assign({ class: 'tl-g', 'aria-label': g.name + '。' + say }, o.go ? { type: 'button', onclick: () => o.go(g.code) } : { role: 'group' }),
         h('span', { class: 'tl-n' }, GB.thumb(g.code, g.name), h('b', null, g.name, none ? h('small', null, g.ls.map(tbaText).join('、')) : null), o.go ? h('i', { 'aria-hidden': 'true' }, '↓') : null),
-        none ? null : g.ls.map((l) => (tba(l) ? h('span', { class: 'tl-w', 'aria-hidden': 'true' }, tbaText(l)) : h('span', { class: 'tl-b', style: '--r:' + n++, 'aria-hidden': 'true' }, bars(l, T).map(bar)))));
+        none ? null : g.ls.map((l) => (tba(l) ? h('span', { class: 'tl-w', 'aria-hidden': 'true' }, (l.ship ? lotText(l) : '還沒寄的') + '：' + tbaText(l)) : h('span', { class: 'tl-b', style: '--r:' + n++, 'aria-hidden': 'true' }, bars(l, T).map(bar)))));
     };
     return whenSeen(h('div', { class: 'tl' },
       h('div', { class: 'tl-k', 'aria-hidden': 'true' }, Object.keys(BAR).map((k, i) => [i ? h('i', null, '→') : null, h('span', { class: 'tl-s ' + k }, icon(BAR[k][0]), h('b', null, BAR[k][1]))])),

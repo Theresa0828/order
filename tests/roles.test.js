@@ -36,14 +36,13 @@ win.top = win.self = win;
 win.document = { addEventListener() {}, querySelector: () => null, createElement: () => ({ style: {}, setAttribute() {}, appendChild() {} }), body: {}, documentElement: { style: {} } };
 Object.assign(win, { URLSearchParams, URL, console, setTimeout: (f) => setTimeout(f, 0), clearTimeout, Date, JSON, Math });
 vm.createContext(win);
-vm.runInContext(fs.readFileSync(path.join(__dirname, '../docs/assets/common.js'), 'utf8'), win);
-vm.runInContext(fs.readFileSync(path.join(__dirname, '../docs/assets/mock.js'), 'utf8'), win);
+['common.js', 'progress.js', 'mock.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(__dirname, '../docs/assets', f), 'utf8'), win)); // 順序和網頁一樣
 const mock = (email, action, payload) => win.MockAPI.handle(Object.assign({ action }, email ? { token: 'mock:' + email } : {}, payload || {}));
 
 const keys = (o) => Object.keys(o || {}).sort();
 const keysOf = (list) => Array.from(new Set([].concat(...list.map(keys)))).sort();
 // 消費者看得到的一筆訂單：只有自己的訂單內容，姓名、電話遮蔽，不給 Email、批次、序號、內部備註、退款、匯款原文
-const CONSUMER = ['amount', 'codItem', 'expected', 'formTime', 'haomaiNo', 'hmStore', 'meet', 'msgs', 'name', 'noteCustomer', 'orderId', 'packing', 'payLast5', 'payStatus', 'payUnits', 'phone', 'phoneBad', 'phoneOk',
+const CONSUMER = ['amount', 'codItem', 'expected', 'formTime', 'haomaiNo', 'hmStore', 'meet', 'msgs', 'name', 'noteCustomer', 'orderId', 'packing', 'payAsk', 'payLast5', 'payStatus', 'payUnits', 'phone', 'phoneBad', 'phoneOk',
   'productName', 'qty', 'ship', 'shipAgain', 'shipNo', 'shipStatus', 'storeBad', 'storeCode', 'storeHint', 'storeLocked', 'storeName', 'together', 'updatedAt', 'variant'].sort();
 // 出貨幫手看得到的一包：包貨、貼單要的；不給 Email、完整電話、金額、匯款資料
 const HELPER_ITEM = ['also', 'arrive', 'batch', 'cancelled', 'haomaiNo', 'hmStore', 'hold', 'labeled', 'last3', 'name', 'orderId', 'over', 'packed', 'product', 'productName', 'qty', 'refund', 'seq',
@@ -72,7 +71,7 @@ const fullPhone = /09\d{8}/;
   await test('消費者（Gmail 登入）：只拿到自己的訂單，欄位只有該給的，姓名電話遮蔽', () => {
     const res = call(email, 'myOrders');
     assert.ok(res.ok, JSON.stringify(res));
-    assert.deepStrictEqual(keys(res), ['email', 'isAdmin', 'ok', 'orders', 'otherPhoneGmail', 'otherPhoneOrders', 'settings']);
+    assert.deepStrictEqual(keys(res), ['board', 'email', 'isAdmin', 'ok', 'orders', 'otherPhoneGmail', 'otherPhoneOrders', 'settings']);
     assert.strictEqual(res.isAdmin, false);
     const mine = rows().filter((r) => gas.normEmail_(r[F.email]) === gas.normEmail_(email)).map((r) => r[F.orderId]).sort();
     assert.deepStrictEqual(res.orders.map((o) => o.orderId).sort(), mine, '只有自己的訂單');
@@ -87,7 +86,7 @@ const fullPhone = /09\d{8}/;
   await test('消費者（電話＋末五碼）：欄位和 Gmail 登入一樣，電話遮蔽', () => {
     const res = call(null, 'lookup', { phone: me[F.phone], last5: String(me[F.payLast5]) });
     assert.ok(res.ok, JSON.stringify(res));
-    assert.deepStrictEqual(keys(res), ['ok', 'orders', 'phone', 'settings']);
+    assert.deepStrictEqual(keys(res), ['board', 'ok', 'orders', 'phone', 'settings']);
     assert.deepStrictEqual(keysOf(res.orders), CONSUMER);
     assert.ok(!fullPhone.test(JSON.stringify(res)), '回傳裡沒有完整手機');
     assert.ok(res.orders.every((o) => gas.normPhone_(rows().find((r) => r[F.orderId] === o.orderId)[F.phone]) === gas.normPhone_(me[F.phone])), '只有這支電話的訂單');
@@ -102,7 +101,7 @@ const fullPhone = /09\d{8}/;
   });
 
   await test('消費者、出貨幫手：不能用團主的功能', () => {
-    [email, HELPER].forEach((who) => ['adminList', 'log', 'previewAs', 'messages', 'backupList', 'editOrder', 'exportHaomai', 'setWish', 'joinOrders'].forEach((a) => {
+    [email, HELPER].forEach((who) => ['adminList', 'log', 'previewAs', 'messages', 'backupList', 'editOrder', 'exportHaomai', 'setWish', 'joinOrders', 'setBoard'].forEach((a) => {
       const res = call(who, a, { orderId: me[F.orderId] });
       assert.strictEqual(res.ok, false, who + ' ' + a);
       assert.ok(['FORBIDDEN', 'HELPER'].includes(res.error), who + ' ' + a + ' ' + res.error);
@@ -139,7 +138,7 @@ const fullPhone = /09\d{8}/;
     const b = call(SYS, 'adminList');
     assert.ok(a.ok && b.ok);
     assert.deepStrictEqual(keys(a), keys(b));
-    assert.deepStrictEqual(keys(a), ['backup', 'batchInfo', 'fields', 'labels', 'lastSync', 'messages', 'ok', 'payStatus', 'plans', 'products', 'rows', 'settings', 'shipStatus', 'staff', 'user']);
+    assert.deepStrictEqual(keys(a), ['backup', 'batchInfo', 'board', 'fields', 'labels', 'lastSync', 'messages', 'ok', 'payStatus', 'plans', 'products', 'rows', 'settings', 'shipStatus', 'staff', 'user']);
     assert.deepStrictEqual(keysOf(a.staff), ['email', 'name', 'role']);
     assert.strictEqual(a.staff.find((x) => x.email === SYS).role, '系統管理者');
     assert.ok(!JSON.stringify(a.settings).match(/GOOGLE_CLIENT_ID|SECRET|TOKEN/i), '後台設定沒有金鑰');
@@ -153,12 +152,12 @@ const fullPhone = /09\d{8}/;
     const r = res.rows.find((x) => /@/.test(x[fi('email')]) && /^09\d{8}$/.test(String(x[fi('phone')])));
     const g = await mock(r[fi('email')], 'myOrders');
     assert.ok(g.ok, JSON.stringify(g));
-    assert.deepStrictEqual(keys(g), ['email', 'isAdmin', 'ok', 'orders', 'otherPhoneGmail', 'otherPhoneOrders', 'settings']);
+    assert.deepStrictEqual(keys(g), ['board', 'email', 'isAdmin', 'ok', 'orders', 'otherPhoneGmail', 'otherPhoneOrders', 'settings']);
     assert.deepStrictEqual(keysOf(g.orders), CONSUMER);
     assert.ok(!fullPhone.test(JSON.stringify(g.orders)), '預覽也不給完整手機');
     const l = await mock(null, 'lookup', { phone: String(r[fi('phone')]), last5: String(r[fi('payLast5')]).split('/')[0] });
     assert.ok(l.ok, JSON.stringify(l));
-    assert.deepStrictEqual(keys(l), ['ok', 'orders', 'phone', 'settings']);
+    assert.deepStrictEqual(keys(l), ['board', 'ok', 'orders', 'phone', 'settings']);
     assert.deepStrictEqual(keysOf(l.orders), CONSUMER);
   });
 

@@ -211,9 +211,11 @@ function doPost(e) {
 function route_(req) {
   PLANS_ = null;
   BATCHES_ = null;
+  BOARD_ = null;
   var action = String(req.action || '');
   if (action === 'lookup') return apiLookup_(req.phone, req.last5); // 沒有 Gmail 的消費者
   if (action === 'contact') return { ok: true, contact: publicSettings_().contact }; // 還沒登入的人要知道問題寄給誰；只給這一格，不給別的設定
+  if (action === 'board') return apiBoard_(); // 各團進度：不用登入，只有團名、步驟、日期、團主的一句話
   if (action === 'setStore' && !req.token) return apiSetStore_({ phone: req.phone, last5: req.last5 }, req);
   if (action === 'checkStore' && !req.token) return apiCheckStore_({ phone: req.phone, last5: req.last5 }, req);
   if (action === 'checkPhone' && !req.token) return apiCheckPhone_({ phone: req.phone, last5: req.last5 }, req);
@@ -254,6 +256,7 @@ function route_(req) {
     case 'importHaomai': return apiImportHaomai_(email, req.items);
     case 'makeBatch': return apiMakeBatch_(email, req.product, req.orderIds, req.batch, req.seqs);
     case 'setShipPlan': return apiSetShipPlan_(email, req);
+    case 'setBoard': return apiSetBoard_(email, req);
     case 'unbatch': return apiUnbatch_(email, req.orderIds, req);
     case 'dissolveBatch': return apiDissolveBatch_(email, req);
     case 'delayBatch': return apiDelayBatch_(email, req);
@@ -398,6 +401,7 @@ function apiMyOrders_(email) {
     orders: attachMsgs_(got.orders),
     otherPhoneOrders: got.otherPhoneOrders,
     otherPhoneGmail: got.otherPhoneGmail,
+    board: boardsSafe_(),
   };
 }
 
@@ -405,7 +409,7 @@ function apiMyOrders_(email) {
 function myOrdersData_(email) {
   var ne = normEmail_(email);
   var cache = CacheService.getScriptCache();
-  var key = 'q9_' + getDataVersion_() + '_' + keyedHash_(ne).slice(0, 32);
+  var key = 'q10_' + getDataVersion_() + '_' + keyedHash_(ne).slice(0, 32);
   var hit = cache.get(key);
   if (hit) return JSON.parse(hit);
   var t = readOrders_();
@@ -422,6 +426,7 @@ function myOrdersData_(email) {
   t.rows.forEach(function (r) { if (r[F.orderId] && !isCod_(r)) hasPay[normPhone_(r[F.phone])] = true; });
   var gmail = others.filter(function (r) { return !hasPay[normPhone_(r[F.phone])]; }).length;
   var got = { orders: mine.map(function (r) { return publicOrder_(r, t); }), otherPhoneOrders: others.length, otherPhoneGmail: gmail };
+  boardsSafe_(t); // 訂單表已經在手上，順便算好各團進度，等一下就不用再讀一次
   var str = JSON.stringify(got);
   if (str.length < 90000) cache.put(key, str, 600);
   return got;
@@ -443,7 +448,7 @@ function apiLookup_(phone, last5) {
   if (fails >= 5) throw userErr_('LIMIT', '這支電話試太多次了，請 1 小時後再試，或' + askAdmin_());
   if (gfails >= LOOKUP_FAIL_CAP) throw userErr_('LIMIT', '查詢的人太多，請 10 分鐘後再試，或改用 Gmail 登入');
 
-  var key = 'p9_' + getDataVersion_() + '_' + keyedHash_(p).slice(0, 32);
+  var key = 'p10_' + getDataVersion_() + '_' + keyedHash_(p).slice(0, 32);
   var hit = cache.get(key);
   var orders;
   if (hit) {
@@ -453,6 +458,7 @@ function apiLookup_(phone, last5) {
     orders = t.rows
       .filter(function (r) { return r[F.orderId] && normPhone_(r[F.phone]) === p; })
       .map(function (r) { return publicOrder_(r, t); });
+    boardsSafe_(t);
     var s = JSON.stringify(orders);
     if (s.length < 90000) cache.put(key, s, 600);
   }
@@ -462,7 +468,7 @@ function apiLookup_(phone, last5) {
     cache.put(gk, String(gfails + 1), WINDOW_MIN * 60 + 60);
     throw userErr_('NOT_FOUND', '電話或末五碼對不上，請確認是下單時填的（這支電話還能試 ' + (4 - fails) + ' 次）');
   }
-  return { ok: true, phone: maskPhone_(p), settings: publicSettings_(), orders: attachMsgs_(orders) };
+  return { ok: true, phone: maskPhone_(p), settings: publicSettings_(), orders: attachMsgs_(orders), board: boardsSafe_() };
 }
 
 /**
@@ -491,6 +497,7 @@ function apiPreviewAs_(orderId) {
     settings: publicSettings_(),
     emailOrders: attachMsgs_(ne ? live.filter(function (r) { return normEmail_(r[F.email]) === ne; }).map(function (r) { return publicOrder_(r, t); }) : []),
     phoneOrders: attachMsgs_(sameTel.map(function (r) { return publicOrder_(r, t); })),
+    board: boardsSafe_(t),
   };
 }
 
@@ -1208,6 +1215,125 @@ function cleanHaomaiNo_(v) {
 }
 
 // ============================================================
+// 各團進度：不用登入就看得到的那一頁。團主只選到哪一步、大概什麼時候寄，之後照訂單的批次自己往前走
+// ============================================================
+
+// 這三個和 progress.js 的 STAGE_TEXT、PARTS、NOTE_MAX 一樣（tests/board.test.js 會比對兩邊）
+var BOARD_STAGE = { order: '收單中', make: '製作中', ready: '貨到了，準備包貨' };
+var BOARD_PARTS = ['月初', '月中', '月底'];
+var BOARD_NOTE_MAX = 40;
+var BOARD_MS = 60 * 1000; // 分批、寄出之後，進度頁最慢多久跟上（團主改進度、改寄出日是馬上）
+
+/** 團主寫的進度：{ A: { on 放上進度頁, stage, eta: { ym, part } 或 null, note, paid 對帳完畢, at } }。誰改的在「修改紀錄」 */
+var BOARD_ = null; // 同一次請求只讀一次
+function boardSet_() {
+  if (!BOARD_) BOARD_ = JSON.parse(PropertiesService.getScriptProperties().getProperty('BOARD') || '{}');
+  return BOARD_;
+}
+
+/**
+ * 一團公開的資料。不用登入就看得到，所以只有這些欄位：不放筆數、批號、訂單、姓名。
+ * 算法和 progress.js 的 make 一樣，改一邊要改另一邊。
+ */
+function boardOf_(p, rows, plan, set, today) {
+  var live = rows.filter(function (r) {
+    return ['已取消', '已退款', '未匯款'].indexOf(r[F.payStatus]) < 0 && r[F.shipStatus] !== '缺貨' && !isMeet_(r);
+  });
+  var trips = {};
+  var left = !live.length; // 還有人沒排到寄出；還沒有人下單也算（收單中）
+  live.forEach(function (r) {
+    var m = readMark_(r);
+    var sent = r[F.shipStatus] === '已出貨';
+    if (!sent && (!String(r[F.batch]) || (m.ship && m.ans !== '可以'))) { left = true; return; }
+    if (!isDay_(m.ship) || !isDay_(m.arrive)) { if (!sent) left = true; return; } // 很久以前的批次沒有記日期
+    trips[m.ship + m.arrive + sent] = { ship: m.ship, arrive: m.arrive, sent: sent };
+  });
+  return {
+    code: p.code, name: p.name, cod: p.cod,
+    stage: has_(BOARD_STAGE, set.stage) ? set.stage : 'order', eta: set.eta || null, note: set.note || '',
+    trips: Object.keys(trips).sort().map(function (k) { return trips[k]; }),
+    plan: left && plan && plan.ship >= today ? { ship: plan.ship, arrive: plan.arrive, askBy: plan.askBy || '' } : null,
+    left: left, at: String(set.at || '').slice(0, 10),
+  };
+}
+
+/**
+ * 團主放上進度頁的每一團。「啟用」填「否」的也照放：停止收單後，出貨進度還是要看得到。
+ * 很多人會同時打開，所以算好的留著用；過了 1 分鐘只讓一個人重算，其他人先看剛剛那份。
+ * 團主改了進度或寄出日，快取的名字就跟著變，馬上看到新的。t＝手上已經讀好的訂單表（沒有就自己讀）
+ */
+function boards_(t) {
+  var today = today_();
+  var set = boardSet_();
+  var plans = plans_();
+  var cache = CacheService.getScriptCache();
+  var key = 'bd1_' + today + '_' + sha256_(JSON.stringify([set, plans])).slice(0, 24);
+  var hit = JSON.parse(cache.get(key) || 'null');
+  if (hit && (Date.now() - hit.t < BOARD_MS || cache.get(key + '_go'))) return hit.g;
+  if (hit) cache.put(key + '_go', '1', 30);
+  var seen = {};
+  var list = sourceLines_().filter(function (x) {
+    if (seen[x.code] || !has_(set, x.code) || !set[x.code].on || isTestName_(x.name)) return false;
+    return (seen[x.code] = true);
+  });
+  var rows = {};
+  if (list.length) (t || readOrders_()).rows.forEach(function (r) { if (r[F.orderId] && seen[r[F.product]]) (rows[r[F.product]] = rows[r[F.product]] || []).push(r); });
+  var out = list.map(function (x) { return boardOf_({ code: x.code, name: x.name || x.code, cod: x.cod }, rows[x.code] || [], plans[x.code], set[x.code], today); });
+  var str = JSON.stringify({ t: Date.now(), g: out });
+  if (str.length < 90000) cache.put(key, str, 600);
+  return out;
+}
+/** 進度頁。誰都看得到，所以試算表出問題時不說細節（可能有訂單編號），細節寫在執行紀錄 */
+function apiBoard_() {
+  try {
+    return { ok: true, groups: boards_() };
+  } catch (e) {
+    console.error(e && e.stack ? e.stack : e);
+    throw userErr_('BOARD', '暫時看不到各團進度，請等一下再試');
+  }
+}
+/** 查訂單時順便帶回去。進度算不出來也不可以擋住查訂單 */
+function boardsSafe_(t) {
+  try { return boards_(t); } catch (e) { console.error(e && e.stack ? e.stack : e); return []; }
+}
+
+/** 團主說這一團對帳完畢了，他還在「待對帳」：請他補匯款截圖 */
+function payAsk_(r) {
+  var set = boardSet_();
+  return r[F.payStatus] === '待對帳' && !isCod_(r) && has_(set, r[F.product]) && set[r[F.product]].paid === true;
+}
+
+/** 團主改一團的進度。req：{ product, on, stage, eta: { ym, part } 或 null, note, paid } */
+function apiSetBoard_(user, req) {
+  var code = String(req.product || '').trim().toUpperCase();
+  var stage = String(req.stage || '');
+  var eta = req.eta ? { ym: String(req.eta.ym), part: String(req.eta.part) } : null;
+  var note = String(req.note || '').replace(/\s+/g, ' ').trim();
+  var month = today_().slice(0, 7);
+  if (!has_(BOARD_STAGE, stage)) throw userErr_('BAD_REQUEST', '請選現在到哪一步');
+  if (eta && (!/^\d{4}-(0[1-9]|1[0-2])$/.test(eta.ym) || eta.ym < month || eta.ym > (Number(month.slice(0, 4)) + 1) + month.slice(4) || BOARD_PARTS.indexOf(eta.part) < 0)) {
+    throw userErr_('BAD_REQUEST', '請選這個月以後的時間');
+  }
+  if (Array.from(note).length > BOARD_NOTE_MAX) throw userErr_('BAD_REQUEST', '一句話最多 ' + BOARD_NOTE_MAX + ' 個字');
+  return withLock_(function () {
+    BOARD_ = null; // 等鎖的時候，別人可能剛改過另一團
+    var p = sourceLines_().filter(function (x) { return x.code === code; })[0];
+    if (!p || codeBad_(code) || isTestName_(p.name)) throw userErr_('BAD_REQUEST', '請先選一團');
+    var all = boardSet_();
+    var old = has_(all, code) ? all[code] : null;
+    var now = nowStr_();
+    all[code] = { on: req.on === true, stage: stage, eta: eta, note: note, paid: !p.cod && req.paid === true, at: now };
+    PropertiesService.getScriptProperties().setProperty('BOARD', JSON.stringify(all));
+    appendLog_([[now, user, '改各團進度', '', code + ' 進度', old ? boardText_(old) : '', boardText_(all[code])]]);
+    bumpDataVersion_(); // 「請補匯款截圖」要馬上出現在查詢頁
+    return { ok: true, board: all };
+  });
+}
+function boardText_(s) {
+  return [s.on ? '放在進度頁' : '沒放', BOARD_STAGE[s.stage], s.eta ? '預計 ' + Number(s.eta.ym.slice(5)) + ' ' + s.eta.part : '', s.paid ? '對帳完畢' : '', s.note].filter(String).join('・');
+}
+
+// ============================================================
 // 訂單問題：消費者在自己的訂單上留言，團主在後台回覆
 // ============================================================
 
@@ -1425,6 +1551,7 @@ function publicOrder_(r, t) {
     expected: r[F.expected], // 應匯金額（含包材、賣場折抵），讓消費者核對
     payLast5: String(r[F.payLast5]), // 消費者自己的後五碼，讓他確認有沒有填錯
     payStatus: r[F.payStatus],
+    payAsk: payAsk_(r), // 團主對帳完畢還查不到他的匯款：請他補截圖
     shipStatus: r[F.shipStatus],
     // 取貨門市：消費者自己填的；還沒填時給表單上猜到的，讓他確認
     storeCode: String(r[F.storeCode] || ''),
@@ -1492,6 +1619,7 @@ function apiAdminList_(email) {
     settings: publicSettings_(),
     messages: readMessages_(),
     plans: plans_(),
+    board: boardSet_(),
     batchInfo: batchInfo_(),
     backup: backupHealth_(),
   };
@@ -4007,14 +4135,14 @@ function bkAliveMsgs_(data, list) {
   return data.filter(function (r, i) { return i === 0 || !clearedLine_(list, r[1], r[0]); });
 }
 
-/** 「產品來源」每一列的代碼、名稱、有沒有啟用。別列填錯也讀得到，所以不用 readSources_ */
+/** 「產品來源」每一列的代碼、名稱、有沒有啟用、是不是取貨付款。別列填錯也讀得到，所以不用 readSources_ */
 function sourceLines_() {
   var v = sheet_(SHEETS.SOURCES).getDataRange().getValues();
   var head = v[0].map(function (h) { return String(h).trim(); });
-  var c = head.indexOf('產品代碼'), n = head.indexOf('產品名稱'), on = head.indexOf('啟用');
+  var c = head.indexOf('產品代碼'), n = head.indexOf('產品名稱'), on = head.indexOf('啟用'), pay = head.indexOf(SOURCE_PAY_HEAD);
   if (c < 0 || n < 0 || on < 0) throw userErr_('SETUP', '「產品來源」的標題列不完整');
   return v.slice(1).map(function (r, i) {
-    return { row: i + 2, code: String(r[c]).trim().toUpperCase(), name: String(r[n]).trim(), on: isOn_(r[on]) };
+    return { row: i + 2, code: String(r[c]).trim().toUpperCase(), name: String(r[n]).trim(), on: isOn_(r[on]), cod: pay >= 0 && payWayOf_(r[pay]) === PAY_COD };
   }).filter(function (x) { return x.code; });
 }
 
@@ -4121,6 +4249,7 @@ function apiClearTest_(user, req) {
     needSysadmin_(user);
     PLANS_ = null;
     BATCHES_ = null;
+    BOARD_ = null;
     var props = PropertiesService.getScriptProperties();
     var t = readOrders_();
     var g = pick(t); // 備份的時候可能有人改過，全部重新檢查一次
@@ -4142,6 +4271,8 @@ function apiClearTest_(user, req) {
 
     var plans = plans_();
     if (has_(plans, code)) { delete plans[code]; props.setProperty('SHIP_PLANS', JSON.stringify(plans)); }
+    var board = boardSet_();
+    if (has_(board, code)) { delete board[code]; props.setProperty('BOARD', JSON.stringify(board)); }
     var info = batchInfo_();
     var mine = Object.keys(info).filter(function (b) { return b.replace(/\d+$/, '') === code; });
     mine.forEach(function (b) { delete info[b]; });

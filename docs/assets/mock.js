@@ -306,7 +306,7 @@
   // ---------- 各團進度（計算都在 progress.js；沒有載入那一支的頁面和測試就沒有這個功能）----------
   function seedBoard(T) {
     const at = (n) => GB.ship.add(T, n) + ' 21:00:00';
-    const on = (stage, more) => Object.assign({ on: true, stage, eta: null, note: '', paid: false, at: at(-2), by: 'admin@demo.tw' }, more);
+    const on = (stage, more) => Object.assign({ on: true, stage, eta: null, note: '', paid: false, at: at(-2) }, more);
     const ym = (n) => GB.ship.add(T.slice(0, 7) + '-15', n * 30).slice(0, 7);
     return {
       A: on('ready', { paid: true }), B: on('ready', { paid: true }), C: on('ready', { note: '分三次寄，包裹到店全家會傳簡訊' }), D: on('make', { eta: { ym: ym(1), part: '月底' }, note: '工廠說會趕在過年前做好' }),
@@ -326,11 +326,11 @@
     const eta = req.eta || null;
     const note = String(req.note || '').replace(/\s+/g, ' ').trim();
     if (!Object.keys(GB.board.STAGE_TEXT).includes(req.stage)) return err('BAD_REQUEST', '請選現在到哪一步');
-    if (eta && (!/^\d{4}-\d{2}$/.test(eta.ym) || eta.ym < T || eta.ym > GB.board.monthAdd(T, 12) || !GB.board.PARTS.includes(eta.part))) return err('BAD_REQUEST', '請選這個月以後的時間');
+    if (eta && (!/^\d{4}-(0[1-9]|1[0-2])$/.test(eta.ym) || eta.ym < T || eta.ym > GB.board.monthAdd(T, 12) || !GB.board.PARTS.includes(eta.part))) return err('BAD_REQUEST', '請選這個月以後的時間');
     if (Array.from(note).length > GB.board.NOTE_MAX) return err('BAD_REQUEST', '一句話最多 ' + GB.board.NOTE_MAX + ' 個字');
     db.board = db.board || {};
     const old = db.board[p.code] || {};
-    const next = { on: req.on === true, stage: req.stage, eta: eta && { ym: eta.ym, part: eta.part }, note, paid: !p.cod && req.paid === true, at: now(), by: email };
+    const next = { on: req.on === true, stage: req.stage, eta: eta && { ym: eta.ym, part: eta.part }, note, paid: !p.cod && req.paid === true, at: now() };
     const say = (s) => [s.on ? '放在進度頁' : '沒放', GB.board.STAGE_TEXT[s.stage] || '', s.eta ? '預計 ' + GB.board.etaText(s.eta) : '', s.paid ? '對帳完畢' : '', s.note || ''].filter(Boolean).join('・');
     db.board[p.code] = next;
     db.log.push([now(), email, '改各團進度', '', p.code + ' 進度', old.stage ? say(old) : '', say(next)]);
