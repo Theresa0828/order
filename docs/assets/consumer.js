@@ -461,7 +461,7 @@
       GB.MOCK && !GB.PREVIEW_AS ? h('div', { class: 'row pc-try' }, tryPhones().map(([t, v]) => h('button', { class: 'btn sm', type: 'button', onclick: () => { pc.val = v; pc.res = null; input.value = v; draw(); } }, t))) : null);
   }
   // ---------- 社群通關碼 ----------
-  // 有些團的人要先加入 LINE 社群：社群公告上有通關碼，輸入對了才能填門市（後端也會擋）。通關碼不會傳到這裡
+  // 有些團的人要先加入 LINE 社群：社群的歡迎訊息和公告上有通關碼，輸入對了才能填門市（後端也會擋）。通關碼不會傳到這裡
   const jc = { val: '', skip: false, done: false, busy: false, asked: false }; // skip＝先處理其他訂單；done＝這次輸入對了（上面的進度留著這一格）
   const needCode = (orders) => (orders || []).filter((o) => o.codeNeed && alive(o));
   function codeCard(list) {
@@ -501,12 +501,12 @@
     return h('div', { class: 'jc' },
       h('div', { class: 'jc-step' },
         h('h3', null, h('span', { class: 'jc-n' }, '1'), '加入 LINE 社群'),
-        c.url ? h('a', { class: 'btn full jc-line', href: c.url, target: '_blank', rel: 'noopener noreferrer' }, '打開 LINE 社群 ›') : h('p', { class: 'fine' }, '社群連結還在準備中，請晚一點再回來'),
+        c.url ? h('a', { class: 'btn full jc-line', href: c.url, target: '_blank', rel: 'noopener noreferrer' }, '點此進入💧一滴成島💧社群') : h('p', { class: 'fine' }, '社群連結還在準備中，請晚一點再回來'),
         c.pw ? h('div', { class: 'jc-pw' }, h('span', { class: 'grow' }, '加入密碼 ', h('b', null, c.pw)), h('button', { class: 'btn', type: 'button', onclick: () => copy(c.pw, '複製好了，加入社群時貼上') }, '複製密碼')) : null,
         h('p', { class: 'fine' }, '已經在社群裡的人，直接做第 2 步')),
       h('form', { class: 'jc-step', onsubmit: submit },
         h('h3', null, h('span', { class: 'jc-n' }, '2'), h('label', { for: 'jc-in' }, '輸入通關碼')),
-        h('p', { class: 'jc-where' }, '通關碼在社群最上面的公告'),
+        h('p', { class: 'jc-where' }, '通關碼在社群歡迎訊息，或最上面的公告'),
         c.ready ? [input, say, btn] : h('p', { class: 'jc-wait' }, '⏳ 通關碼還在準備中。加入社群後，請晚一點再回來輸入')),
       GB.MOCK && !GB.PREVIEW_AS && c.ready ? h('div', { class: 'row pc-try' }, [['試試：打對', '示範通關碼'], ['試試：打錯', '不是這個']].map(([t, v]) => h('button', { class: 'btn sm', type: 'button', onclick: () => { jc.val = input.value = v; } }, t))) : null);
   }

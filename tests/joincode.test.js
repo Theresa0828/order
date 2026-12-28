@@ -387,9 +387,9 @@ const upd = async (B, id, fields) => (await B.api(B.admin, 'update', { changes: 
     assert.strictEqual(old[F.joinOk], '本人輸入｜x');
   });
 
-  await test('網頁：通關碼不會寫死在程式裡，說明只說「在社群最上面的公告」', () => {
+  await test('網頁：通關碼不會寫死在程式裡，說明只說「在社群歡迎訊息，或最上面的公告」', () => {
     const js = fs.readFileSync(path.join(__dirname, '../docs/assets/consumer.js'), 'utf8');
-    assert.ok(js.includes('通關碼在社群最上面的公告'));
+    assert.ok(js.includes('通關碼在社群歡迎訊息，或最上面的公告'));
     ['docs/assets/consumer.js', 'docs/assets/admin.js', 'docs/assets/common.js', 'apps-script/Code.gs', 'docs/assets/mock.js'].forEach((f) => {
       const urls = fs.readFileSync(path.join(__dirname, '..', f), 'utf8').match(/https:\/\/line\.me\/ti\/[A-Za-z0-9/_-]+/g) || [];
       assert.deepStrictEqual(urls.filter((u) => u !== 'https://line.me/ti/g2/DEMO'), [], f + ' 不可以有真的社群網址');

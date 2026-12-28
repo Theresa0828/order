@@ -522,7 +522,7 @@
       if (n >= CODE_CAP) return err('LIMIT', '輸錯太多次了，請 6 小時後再試，或留言給團主');
       if (said !== codeKey(db.gate.code)) {
         codeFails[who] = n + 1;
-        return err('CODE', '通關碼不對，請照社群最上面的公告再打一次' + (n + 1 < CODE_CAP ? '（還能試 ' + (CODE_CAP - n - 1) + ' 次）' : '。輸錯太多次了，請 6 小時後再試，或留言給團主'));
+        return err('CODE', '通關碼不對，請照社群歡迎訊息或最上面的公告，再打一次' + (n + 1 < CODE_CAP ? '（還能試 ' + (CODE_CAP - n - 1) + ' 次）' : '。輸錯太多次了，請 6 小時後再試，或留言給團主'));
       }
       const t = now();
       hits.forEach((r) => { r[F.joinOk] = '本人輸入｜' + t; db.log.push([t, who, '消費者輸入通關碼', r[F.orderId], LABELS.joinOk, '', r[F.joinOk]]); });
