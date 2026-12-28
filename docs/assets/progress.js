@@ -275,15 +275,21 @@
 
   const opened = new Set(); // 時間表上打開了哪幾團：重畫後還是開著
   let knows = false; // 打開過了：「＋」不用再跳幾下提醒
-  /** 收合時，品名下面那一句：現在到哪、最近的日子 */
-  function brief(ls, T, tbaText) {
-    if (ls.length > 1) { // 急的事收合時也要看得到
-      const hot = ls.some((l) => l.at === 4) ? '有的可取貨' : ls.some((l) => l.at === 3) ? '有的配送中' : '';
-      return ['分 ' + ls.length + ' 次寄', hot ? '，' + hot : h('span', { class: 'tl-more' }, '，點開看日期')];
-    }
-    const l = ls[0];
-    if (!l.ship || l.late) return tbaText(l);
-    return shortText(l) + '・' + (l.at === 4 ? '最晚 ' + ship.md(l.pickBy) : l.at === 3 ? '大約 ' + ship.md(l.arrive) + ' 到店' : ship.md(l.ship) + ' 寄出');
+  /** 一趟縮成一句：[現在怎樣, 最近的日子]。時間表收合時、訂單清單上用 */
+  function brief(l) {
+    if (l.say) return [l.say[0], ''];
+    if (l.at === 5) return ['取貨時間過了', ''];
+    if (l.at === 4) return ['可以取貨', '最晚 ' + ship.md(l.pickBy)];
+    if (l.at === 3) return ['配送中', l.arrive ? '大約 ' + ship.md(l.arrive) + ' 到店' : ''];
+    if (l.ship) return l.late ? ['會晚一點寄', ''] : [l.plan ? '準備包貨' : '正在包貨', ship.md(l.ship) + ' 寄出'];
+    if (l.later) return ['還沒寄', '寄出日再公告'];
+    return [l.stage === 'ready' ? '準備包貨' : STAGE_TEXT[l.stage], l.late ? '會晚一點寄' : l.eta ? '預計 ' + etaText(l.eta) + '寄' : '寄出日還沒定'];
+  }
+  /** 時間表收合時，品名下面那一句 */
+  function briefs(ls) {
+    if (ls.length === 1) return brief(ls[0]).filter(Boolean).join('・');
+    const hot = ls.some((l) => l.at === 4) ? '有的可取貨' : ls.some((l) => l.at === 3) ? '有的配送中' : ''; // 急的事收合時也要看得到
+    return ['分 ' + ls.length + ' 次寄', hot ? '，' + hot : h('span', { class: 'tl-more' }, '，點開看日期')];
   }
 
   /**
@@ -311,7 +317,7 @@
       }
       n = 0; // 一團一團打開：長條從第一條開始長
       const el = h('details', { class: 'tl-g', open: opened.has(g.code) },
-        h('summary', { class: 'tl-n' }, GB.thumb(g.code, g.name), h('b', null, g.name, h('small', null, brief(g.ls, T, tbaText)))),
+        h('summary', { class: 'tl-n' }, GB.thumb(g.code, g.name), h('b', null, g.name, h('small', null, briefs(g.ls)))),
         none ? null : key(),
         h('div', { role: 'group', 'aria-label': say }, none && g.ls.length === 1 ? h('span', { class: 'tl-w', 'aria-hidden': 'true' }, words(g.ls[0], T)[1]) : lines()),
         h('button', { class: 'tl-go', type: 'button', onclick: () => o.go(g.code) }, '看這一團的詳細進度 ↓'));
@@ -349,5 +355,5 @@
     return h('div', { class: 'ov' }, h('div', { class: 'ov-h' }, o.title ? h('h2', null, o.title) : null, cal ? h('div', { class: 'ov-t', role: 'group', 'aria-label': '換一種看法' }, tabs) : null), body);
   }
 
-  window.GB.board = { STEPS, STAGE_TEXT, PARTS: Object.keys(PARTS), NOTE_MAX, etaText, etaLate, monthAdd, make, legs, leftLeg, tripLeg, words, lotText, card, sort, overview };
+  window.GB.board = { STEPS, STAGE_TEXT, PARTS: Object.keys(PARTS), NOTE_MAX, etaText, etaLate, monthAdd, make, legs, leftLeg, tripLeg, words, lotText, brief, legView, card, sort, overview };
 })();
