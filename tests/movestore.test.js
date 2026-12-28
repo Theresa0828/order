@@ -13,7 +13,7 @@ async function test(name, fn) {
 }
 const plain = (x) => JSON.parse(JSON.stringify(x));
 
-const { consumerPage, goodOrder, open } = require('./fake-dom.js');
+const { consumerPage, goodOrder, open, settle } = require('./fake-dom.js');
 
 // ---------- 真的後端 ----------
 const E = createEnv();
@@ -138,7 +138,8 @@ const say = (ids, ask, more) => Object.assign({ orderId: ids[0], ids }, NEW, ask
   });
 
   // ---------- 客人頁 ----------
-  const S = open({ now: Date.now() }).GB.ship, T = S.today();
+  const { GB } = open({ now: Date.now() });
+  const S = GB.ship, T = S.today();
   const plan = (k, more) => { const d = S.add(T, k), x = S.arrive(d); return Object.assign({ date: d, arrive: x, pickBy: S.pickBy(x), askBy: '', open: true, ans: '' }, more); };
   const good = (more) => goodOrder(Object.assign({ updatedAt: T + ' 09:00:00', ship: plan(5) }, more));
   const gate = (p) => p.root.querySelector('.gate').textContent;
@@ -161,6 +162,42 @@ const say = (ids, ask, more) => Object.assign({ orderId: ids[0], ids }, NEW, ask
     assert.ok(!/要改門市/.test(gate(p)), gate(p));
     await p.press('這次不方便');
     assert.ok(!/要改門市/.test(gate(p)), gate(p));
+  });
+
+  // 換成新的日期之後，後端回 STATE（和真的一樣），重新載入拿到的是新日期
+  const newDate = (p, list) => { const old = p.win.MockAPI.handle; p.sent = []; p.win.MockAPI.handle = async (b) => { if (b.action === 'checkStore') return { ok: true, check: { state: 'ok', official: { code: '022131', name: '樹林新柑園店', addr: '假地址' } } };
+    if (b.action === 'setStore' || b.action === 'shipAnswer') { p.sent.push(b); return { ok: false, error: 'STATE', message: '團主改了寄出時間' }; } return Object.assign(await old(b), { orders: list }); }; };
+  const fill = async (p) => { const x = p.root.querySelectorAll('.st-two input'); x[0].value = '022131'; x[1].value = '樹林新柑園店'; p.root.querySelector('form').on.submit.forEach((f) => f({ preventDefault() {} })); await settle(); await p.press('對，寄到這間'); await settle(); };
+  const asksNew = (p) => { // 還是鎖著，而且問的是新的日期，從頭問
+    assert.strictEqual(p.cards(), 0, '還沒回答新的日期，不能看到訂單');
+    assert.ok(gate(p).includes(GB.ship.text(plan(9).arrive)) && /可以取貨.*這次不方便/.test(gate(p)), gate(p));
+  };
+
+  for (const [name, more, go] of [
+    ['按「修改」再改門市', { ans: 'yes' }, async (p) => { p.card('A-0001'); await p.press('修改', p.root.querySelectorAll('.store-now').filter((x) => x.textContent.includes('能不能去取貨'))[0]); await p.press('可以取貨，但要改門市'); await fill(p); }],
+    ['按「修改」再按可以', { ans: 'yes' }, async (p) => { await p.press('修改', p.root.querySelectorAll('.store-now').filter((x) => x.textContent.includes('能不能去取貨'))[0]); await p.press('✓ 可以取貨'); }],
+    ['第一次問就改門市', {}, async (p) => { await p.press('開始做'); await p.press('可以取貨，但要改門市'); await fill(p); }],
+    ['這次不方便', {}, async (p) => { await p.press('開始做'); await p.press('這次不方便'); await p.press('等下一次寄'); }],
+  ]) {
+    await test('客人頁：' + name + '，團主剛好改了日期 → 訂單還是鎖著，從頭問新的日期', async () => {
+      const p = await consumerPage([good({ ship: plan(5, more) })]);
+      newDate(p, [good({ ship: plan(9) })]);
+      await go(p); await settle();
+      assert.strictEqual(p.sent.length, 1);
+      if (!p.root.querySelector('.gate')) { assert.ok(p.lock(), '第一頁要鎖著'); await p.press('開始做'); }
+      asksNew(p);
+    });
+  }
+
+  await test('客人頁：裝同一包、之前回答過的另一筆，改門市時一起換；不同包的不動', async () => {
+    const pack = { together: 2 };
+    const p = await consumerPage([good(pack), good({ orderId: 'A-0002', productName: '測試吊飾', ship: plan(5, { ans: 'yes' }), ...pack }), good({ orderId: 'B-0001', productName: '另一團', ship: plan(5, { ans: 'yes' }) })]);
+    newDate(p, []);
+    await p.press('開始做');
+    await p.press('可以取貨，但要改門市');
+    assert.ok(/2 筆都寄到這間/.test(gate(p)) && !/另一團|想寄到不同門市/.test(gate(p)), gate(p)); // 同一包不能寄到不同門市
+    await fill(p);
+    assert.deepStrictEqual(plain(p.sent[0].ids), ['A-0001', 'A-0002']);
   });
 
   results.forEach(([m, name, e]) => { console.log(m + ' ' + name); if (e) console.log(e.stack || e); });

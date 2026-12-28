@@ -533,7 +533,7 @@
   const askTime = (o) => !!o.ship && o.ship.open && !o.ship.ans;
   const needTime = (orders) => { // 一次問一個日期，早寄的先問
     const list = (orders || []).filter((o) => !(o.codeNeed && jc.skip)).filter((o) => askTime(o) || (tc.again && o.ship && o.ship.open && shipKey(o) === tc.again)).sort((a, b) => shipKey(a).localeCompare(shipKey(b)));
-    const k = tc.again || (list[0] && shipKey(list[0]));
+    const k = list.some((o) => shipKey(o) === tc.again) ? tc.again : list[0] && shipKey(list[0]); // 他要改的那個日期已經不在了：照樣問還沒回答的，不能當成都好了
     return list.filter((o) => shipKey(o) === k);
   };
   const againTime = (o, no) => { endTime(); tc.again = shipKey(o); tc.no = no === true; tc.after = ''; toGate(o.orderId); };
@@ -551,11 +551,13 @@
     } catch (e) {
       btn.disabled = false;
       GB.toast(e.message, true);
-      if (e.code === 'STATE') load(true); // 團主剛改日期：換成最新的
+      if (e.code === 'STATE') { endTime(); load(true); } // 團主剛改日期：換成最新的，從頭再問
     }
   }
 
   const canMove = (list) => list.every((o) => !o.storeLocked); // 交給好賣+後就不能改門市
+  /** 改門市要一起換的：這次問的，加上裝同一包、已經回答過的（只換一筆的話，門市不一樣就不能裝同一包） */
+  const moveList = (list) => list.concat(last.orders.filter((x) => !list.includes(x) && x.ship && x.ship.open && !x.storeLocked && !x.codeNeed && list.some((o) => packOf(o).includes(x))));
   function timeCard(list) {
     const o = list[0];
     const p = o.ship;
@@ -659,7 +661,7 @@
       return true;
     } catch (err) {
       GB.toast(err.message, true);
-      if (move && err.code === 'STATE') { tc.store = ''; load(true); } // 團主剛改日期：換成最新的
+      if (move && err.code === 'STATE') { endTime(); load(true); } // 團主剛改日期：換成最新的，從頭再問
       return false;
     }
   }
@@ -989,7 +991,10 @@
     if (need.length) return { at: 'store', orders: need, title: '填取貨門市', body: () => storeForm(need[0], progress(need[0]), true) };
     const time = needTime(orders);
     const at = Array.from(new Set(time.map((o) => storeLabel(o.storeCode, o.storeName).replace(/（.*$/, '')))).join('、');
-    if (time.length && tc.store === shipKey(time[0]) && canMove(time)) return { at: 'time', orders: time, title: '改成哪一間全家？', sub: '現在寄到 ' + at, many: true, body: () => storeForm(time[0], progress(time[0]), true, time) };
+    if (time.length && tc.store === shipKey(time[0]) && canMove(time)) {
+      const os = moveList(time);
+      return { at: 'time', orders: os, title: '改成哪一間全家？', sub: '現在寄到 ' + at, many: os.some((o) => !packOf(os[0]).includes(o)), body: () => storeForm(os[0], progress(os[0]), true, os) };
+    }
     if (time.length) return { at: 'time', orders: time, title: tc.no ? '這次不方便取貨' : '這幾天能去取貨嗎？', sub: '包裹會寄到 ' + at, body: () => timeCard(time) };
     return null;
   }
