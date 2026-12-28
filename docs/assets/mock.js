@@ -644,9 +644,12 @@
     const why = storeLocked(r);
     if (why) return err('STATE', why);
     if (codeNeed(db, r)) return err('CODE', '請先輸入 LINE 社群的通關碼，才能填取貨門市。請重新整理這一頁');
-    const targets = [r].concat(req.applyAll === true ? db.rows.filter((x) => x !== r && isMine(x) && (!x[F.storeCode] || (wrong && x[F.storeCode] + ' ' + x[F.storeName] === wrong)) && !storeLocked(x) && !codeNeed(db, x)) : []);
+    const ask = req.ship || req.arrive ? req : null; // 可以取貨，但要改門市
+    if (ask && !shipAsked(r, ask, db)) return err('STATE', SHIP_OLD);
+    const targets = [r].concat(ask ? db.rows.filter((x) => x !== r && (ask.ids || []).includes(x[F.orderId]) && isMine(x) && shipAsked(x, ask, db) && !storeLocked(x) && !codeNeed(db, x)) : req.applyAll === true ? db.rows.filter((x) => x !== r && isMine(x) && (!x[F.storeCode] || (wrong && x[F.storeCode] + ' ' + x[F.storeName] === wrong)) && !storeLocked(x) && !codeNeed(db, x)) : []);
     let n = 0;
     targets.forEach((x) => {
+      if (ask) setAns(db, x, ask, '可以', '', who);
       if (String(x[F.storeCode]) === code && String(x[F.storeName]) === name) return;
       x[F.storeCheck] = storeMark(chk, name);
       db.log.push([now(), who, '消費者填門市', x[F.orderId], '取貨門市', [x[F.storeCode], x[F.storeName]].filter(String).join(' '), code + ' ' + name]);
@@ -654,7 +657,7 @@
       x[F.version]++; x[F.updatedAt] = now(); x[F.updatedBy] = who; n++;
     });
     save(db);
-    return { ok: true, count: n, orders: targets.map((x) => publicOrder(x, db)) };
+    return { ok: true, count: ask ? targets.length : n, orders: targets.map((x) => publicOrder(x, db)) };
   }
   function exportProblem(r) {
     if (r[F.payStatus] !== '下單成功') return '還沒對帳成功';
@@ -711,16 +714,18 @@
     save(db);
     return { ok: true, plans: db.plans, rows: [] };
   }
+  const SHIP_OLD = '團主改了寄出時間，或已經開始包貨，請重新整理看最新的';
+  const shipAsked = (r, d, db) => { const t = shipTime(r, db); return shipOpen(r, t) && t.ship === d.ship && t.arrive === d.arrive; };
+  function setAns(db, r, d, ans, after, who) {
+    db.log.push([now(), who, '消費者確認取貨時間', r[F.orderId], LABELS.shipAsk, shipMark(r).ans, ans + '（' + d.ship + ' 寄・' + d.arrive + ' 到店）' + (after ? '，' + after + ' 以後可以' : '')]);
+    r[F.shipAsk] = [d.ship, d.arrive, ans, now(), after].join('｜');
+  }
   function shipAnswer(db, req, isMine, who) {
     if (req.ok !== true && req.ok !== false) return err('BAD_REQUEST', '請選可以或不方便');
-    const hits = db.rows.filter((r) => { const t = isMine(r) ? shipTime(r, db) : null; return shipOpen(r, t) && t.ship === req.ship && t.arrive === req.arrive; });
-    if (!hits.length) return err('STATE', '團主改了寄出時間，或已經開始包貨，請重新整理看最新的');
-    const ans = req.ok ? '可以' : '不行';
+    const hits = db.rows.filter((r) => isMine(r) && shipAsked(r, req, db));
+    if (!hits.length) return err('STATE', SHIP_OLD);
     const after = req.ok ? '' : String(req.after || '');
-    hits.forEach((r) => {
-      db.log.push([now(), who, '消費者確認取貨時間', r[F.orderId], LABELS.shipAsk, shipMark(r).ans, ans + '（' + req.ship + ' 寄・' + req.arrive + ' 到店）' + (after ? '，' + after + ' 以後可以' : '')]);
-      r[F.shipAsk] = [req.ship, req.arrive, ans, now(), after].join('｜');
-    });
+    hits.forEach((r) => setAns(db, r, req, req.ok ? '可以' : '不行', after, who));
     save(db);
     return { ok: true, count: hits.length, orders: hits.map((r) => publicOrder(r, db)) };
   }

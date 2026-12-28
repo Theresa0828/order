@@ -512,6 +512,7 @@ function apiPreviewAs_(orderId) {
  * 只能填自己的訂單；團主匯出給好賣+之後就鎖住（要改請留言給團主）。
  * 要輸入社群通關碼的（codeNeed_），沒輸入不能填；一起填的其他訂單也一樣，沒輸入的那筆會跳過。
  * applyAll：同一個人其他「還沒填門市、還沒匯出」的訂單也一起填（每筆還是分開寄）。
+ * ship、arrive、ids：他在「這幾天能去取貨嗎？」按「可以取貨，但要改門市」。只改 ids（畫面上列的那幾筆），門市換好就算回答可以。
  * 只寫入店號、店名、填寫時間三格，其他欄位一律不動；每次都記在修改紀錄。
  */
 function apiSetStore_(who, req) {
@@ -533,8 +534,10 @@ function apiSetStore_(who, req) {
   if (chk.state === 'bad') throw userErr_('STORE', storeBadText_(chk));
   if (chk.state === 'ok') name = chk.official.name;
   var mark = storeMark_(chk);
+  var ask = req.ship || req.arrive ? { ship: req.ship, arrive: req.arrive, ids: Array.isArray(req.ids) ? req.ids.map(String) : [] } : null;
 
   return withLock_(function () {
+    if (ask) PLANS_ = null; // 等鎖的時候，團主可能剛改過日期
     var t = readOrders_();
     var i = t.byId[id];
     if (i === undefined) throw userErr_('NOT_FOUND', '找不到這筆訂單');
@@ -546,11 +549,16 @@ function apiSetStore_(who, req) {
     var why = storeLocked_(row);
     if (why) throw userErr_('STATE', why);
     if (codeNeed_(t, row)) throw userErr_('CODE', '請先輸入 LINE 社群的通關碼，才能填取貨門市。請重新整理這一頁');
+    if (ask && !shipAsked_(row, ask)) throw userErr_('STATE', SHIP_OLD_TEXT);
 
     // 要一起填的：這筆＋（勾選時）自己其他還能改的：還沒填的、和這筆填錯成一樣的
     var targets = [i];
     var wrong = storeCheckOf_(row).state === 'bad' ? row[F.storeCode] + ' ' + row[F.storeName] : '';
-    if (req.applyAll === true) {
+    if (ask) {
+      t.rows.forEach(function (r, k) {
+        if (k !== i && ask.ids.indexOf(String(r[F.orderId])) >= 0 && isMine(r) && shipAsked_(r, ask) && !storeLocked_(r) && !codeNeed_(t, r)) targets.push(k);
+      });
+    } else if (req.applyAll === true) {
       t.rows.forEach(function (r, k) {
         if (k !== i && r[F.orderId] && isMine(r) && (!r[F.storeCode] || (wrong && r[F.storeCode] + ' ' + r[F.storeName] === wrong)) && !storeLocked_(r) && !codeNeed_(t, r)) targets.push(k);
       });
@@ -562,6 +570,7 @@ function apiSetStore_(who, req) {
     targets.forEach(function (k) {
       var r = t.rows[k];
       var old = [r[F.storeCode], r[F.storeName]].filter(String).join(' ');
+      if (ask) { logs.push(setAns_(r, ask, '可以', '', now, label)); touched[k] = 1; }
       if (String(r[F.storeCode]) === code && String(r[F.storeName]) === name) {
         if (mark && String(r[F.storeCheck]) !== mark) { r[F.storeCheck] = mark; touched[k] = 1; }
         return;
@@ -583,7 +592,7 @@ function apiSetStore_(who, req) {
       cache.put(rk, String(tries + 1), 3600);
     }
     var orders = targets.map(function (k) { return publicOrder_(t.rows[k], t); });
-    return { ok: true, orders: attachMsgs_(orders), count: logs.length };
+    return { ok: true, orders: attachMsgs_(orders), count: ask ? targets.length : logs.length };
   });
 }
 
@@ -916,6 +925,19 @@ function apiSetShipPlan_(user, req) {
   });
 }
 
+var SHIP_OLD_TEXT = '團主改了寄出時間，或已經開始包貨，請重新整理看最新的';
+/** 這筆現在是不是正在問這個日期（d＝畫面上看到的 { ship, arrive }） */
+function shipAsked_(r, d) {
+  var s = shipTime_(r);
+  return shipOpen_(r, s) && s.ship === d.ship && s.arrive === d.arrive;
+}
+/** 記下他的回答（只改手上這一列，要自己寫進試算表），回傳「修改紀錄」的那一行 */
+function setAns_(r, d, ans, after, now, label) {
+  var log = [now, label, '消費者確認取貨時間', r[F.orderId], FIELD_LABEL.shipAsk, readMark_(r).ans, ans + '（' + d.ship + ' 寄・' + d.arrive + ' 到店）' + (after ? '，' + after + ' 以後可以' : '')];
+  r[F.shipAsk] = shipMark_(d.ship, d.arrive, ans, now, after);
+  return log;
+}
+
 /**
  * 消費者回答這段時間能不能取貨。同一天寄的、他自己的訂單一起回答。
  * ok=true 可以；ok=false 這次不方便（after＝幾號以後可以，可不填），等團主選下一個寄出日再問。
@@ -943,16 +965,12 @@ function apiShipAnswer_(who, req) {
     var hits = [];
     t.rows.forEach(function (r, k) {
       if (!r[F.orderId] || !(phone ? normPhone_(r[F.phone]) === phone : normEmail_(r[F.email]) === normEmail_(who.email))) return;
-      var s = shipTime_(r);
-      if (shipOpen_(r, s) && s.ship === req.ship && s.arrive === req.arrive) hits.push(k);
+      if (shipAsked_(r, req)) hits.push(k);
     });
-    if (!hits.length) throw userErr_('STATE', '團主改了寄出時間，或已經開始包貨，請重新整理看最新的');
-    appendLog_(hits.map(function (k) {
-      return [now, label, '消費者確認取貨時間', t.rows[k][F.orderId], FIELD_LABEL.shipAsk, readMark_(t.rows[k]).ans, ans + '（' + req.ship + ' 寄・' + req.arrive + ' 到店）' + (after ? '，' + after + ' 以後可以' : '')];
-    }));
+    if (!hits.length) throw userErr_('STATE', SHIP_OLD_TEXT);
+    appendLog_(hits.map(function (k) { return setAns_(t.rows[k], req, ans, after, now, label); }));
     // 只寫這一格，不動版本：團主正在改同一筆時不會被打斷
     hits.forEach(function (k) {
-      t.rows[k][F.shipAsk] = shipMark_(req.ship, req.arrive, ans, now, after);
       t.sh.getRange(k + 2, F.shipAsk + 1, 1, 1).setValues([[safeCell_(t.rows[k][F.shipAsk])]]);
     });
     bumpDataVersion_();

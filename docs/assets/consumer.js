@@ -102,7 +102,7 @@
 
   // 有新版本時（common.js 的 checkNew）：用電話查的、填到一半的，不要自動更新
   GB.page.unsaved = () => (byPhone ? '要再打一次手機和末五碼。' : pc.val || storeDraft.code || storeDraft.name || jc.val || draftImg.size || Array.from(drafts.values()).some(Boolean) ? '打到一半的內容會不見。' : '');
-  GB.page.hold = () => mapOpened || storeEditing.size > 0 || tc.no || !!tc.again;
+  GB.page.hold = () => mapOpened || storeEditing.size > 0 || tc.no || !!tc.store || !!tc.again;
 
   // 團主預覽（consumer.html?as=訂單編號）：看這位消費者用 Gmail 登入／用電話查時看到的畫面
   let pv = null;
@@ -527,7 +527,8 @@
 
   // ---------- 確認取貨時間 ----------
   // 團主選好寄出日，就問他那幾天能不能去取。同一天寄的一起問；團主改日期會再問一次
-  const tc = { again: '', no: false, after: '' }; // again＝他自己按「改」的那個日期；no＝正在填「這次不方便」
+  const tc = { again: '', no: false, store: '', after: '' }; // again＝他自己按「改」的那個日期；no＝正在填「這次不方便」；store＝哪個日期按了「可以取貨，但要改門市」
+  const endTime = () => { tc.again = ''; tc.no = false; tc.store = ''; };
   const shipKey = (o) => (o.ship ? o.ship.date + '|' + o.ship.arrive : '');
   const askTime = (o) => !!o.ship && o.ship.open && !o.ship.ans;
   const needTime = (orders) => { // 一次問一個日期，早寄的先問
@@ -535,7 +536,7 @@
     const k = tc.again || (list[0] && shipKey(list[0]));
     return list.filter((o) => shipKey(o) === k);
   };
-  const againTime = (o, no) => { tc.again = shipKey(o); tc.no = no === true; tc.after = ''; toGate(o.orderId); };
+  const againTime = (o, no) => { endTime(); tc.again = shipKey(o); tc.no = no === true; tc.after = ''; toGate(o.orderId); };
 
   async function answerTime(o, ok, btn) {
     if (GB.PREVIEW_AS) { GB.toast('這是預覽畫面，不能代替消費者確認', true); return; }
@@ -543,7 +544,7 @@
     try {
       const res = await storeApi('shipAnswer', { ship: o.ship.date, arrive: o.ship.arrive, ok, after: ok ? '' : tc.after });
       putOrders(res.orders);
-      tc.again = ''; tc.no = false; tc.after = '';
+      endTime(); tc.after = '';
       render();
       window.scrollTo(0, 0);
       GB.toast(ok ? '收到！' + GB.ship.text(o.ship.date) + '寄出，到店會傳簡訊' : o.packing ? '知道了，會請團主先不要寄' : '知道了，這次先不寄，下次寄出前再問你');
@@ -554,6 +555,7 @@
     }
   }
 
+  const canMove = (list) => list.every((o) => !o.storeLocked); // 交給好賣+後就不能改門市
   function timeCard(list) {
     const o = list[0];
     const p = o.ship;
@@ -567,6 +569,7 @@
       h('p', { class: 'tc-say' }, '這 7 天找一天去取就可以，沒取會退回。'),
       onePack && o.codItem > 0 ? h('p', { class: 'tc-say b' }, '💰 取貨時要付 ' + money(o.codItem + hmShip())) : null,
       h('button', { class: 'btn go big full', type: 'button', onclick: (e) => answerTime(o, true, e.currentTarget) }, '✓ 可以取貨'),
+      canMove(list) ? h('button', { class: 'btn big full tc-mv', type: 'button', onclick: () => { tc.store = shipKey(o); storeDraft.code = storeDraft.name = ''; render(); window.scrollTo(0, 0); } }, h('span', null, '可以取貨，但要改門市'), h('small', null, '例如請親友代領')) : null,
       h('button', { class: 'btn big full', type: 'button', onclick: () => { tc.no = true; render(); } }, '這次不方便'),
       h('p', { class: 'fine' }, GB.ship.text(p.date) + '寄出，' + (GB.ship.holidays(p.date, p.arrive).length ? '遇到假日可能差一兩天，' : '') + '實際到店以簡訊為準。' + (p.askBy ? (p.askBy > GB.ship.today() ? '請在 ' + GB.ship.text(p.askBy) + '前回覆。' : '請今天回覆。') : '')),
     ];
@@ -578,7 +581,7 @@
         h('label', { class: 'tc-after' }, '幾號以後可以取貨？（不確定可以不填）', input),
         h('button', { class: 'btn go big full', type: 'button', onclick: (e) => { if (tc.after && tc.after < min) { GB.toast('請選明天以後的日子', true); return; } answerTime(o, false, e.currentTarget); } }, '等下一次寄'),
         h('button', { class: 'btn big full', type: 'button', onclick: () => { tc.no = false; render(); } }, '‹ 回上一步'),
-        o.storeLocked || o.packing ? null : h('p', { class: 'fine' }, '只是人在外地？可以先按「可以取貨」，再到訂單裡把門市改成那邊的全家。'),
+        canMove(list) ? h('p', { class: 'fine' }, '只是人在外地，或想請親友代領？按「回上一步」，選「可以取貨，但要改門市」。') : null,
       ];
     };
     box.append(...(tc.no ? no() : main()).filter(Boolean));
@@ -631,7 +634,7 @@
   const storeApi = (action, body) => (byPhone ? GB.api(action, Object.assign({ phone: byPhone.phone, last5: byPhone.last5 }, body), true) : GB.api(action, body));
 
   // 最後確認：43 印章（蓋上「寄到這間」）＋74 螢光筆（劃出不能改的那句）。s.addr 有值＝已經和全家門市資料對過
-  async function confirmStore(o, s, others) {
+  async function confirmStore(o, s, others, move) {
     if (GB.PREVIEW_AS) { GB.toast('這是預覽畫面，不能代替消費者填門市', true); return false; }
     const ok = await GB.ask(h('div', { class: 'st-confirm' },
       h('p', { class: 'st-ask' }, s.addr ? '看一下地址，是這間嗎？' : '現在沒辦法自動檢查，請跟門市地圖對一下'),
@@ -644,22 +647,26 @@
       h('div', { class: 'st-lock2' }, GB.icon('lock', 'play'), h('span', { class: 'hl play' }, '交給好賣+後就不能改'))), '對，寄到這間', false, false, '再改一下');
     if (!ok) return false;
     try {
-      const res = await storeApi('setStore', { orderId: o.orderId, storeCode: s.code, storeName: s.name, applyAll: others.length > 0 });
+      const more = move ? { ship: o.ship.date, arrive: o.ship.arrive, ids: move.map((x) => x.orderId) } : { applyAll: others.length > 0 };
+      const res = await storeApi('setStore', Object.assign({ orderId: o.orderId, storeCode: s.code, storeName: s.name }, more));
       res.orders.forEach((no) => { const i = last.orders.findIndex((x) => x.orderId === no.orderId); if (i >= 0) last.orders[i] = no; });
       storeEditing.delete(o.orderId);
       storeDraft.code = storeDraft.name = '';
+      if (move) endTime();
       render();
       window.scrollTo(0, 0);
-      GB.toast(res.orders.length > 1 ? res.orders.length + ' 筆都寄到這間了' : '門市填好了，謝謝！');
+      GB.toast(move ? '收到！改寄到全家' + s.name.replace(/^全家(便利商店)?/, '') + '，' + GB.ship.text(o.ship.date) + '寄出' : res.orders.length > 1 ? res.orders.length + ' 筆都寄到這間了' : '門市填好了，謝謝！');
       return true;
     } catch (err) {
       GB.toast(err.message, true);
+      if (move && err.code === 'STATE') { tc.store = ''; load(true); } // 團主剛改日期：換成最新的
       return false;
     }
   }
 
+  // move＝在「這幾天能去取貨嗎？」選了「可以取貨，但要改門市」的那幾筆：換好門市就算回答可以
   // 填門市表單。top＝最上面那一塊：一次填完所有還沒填的（每筆還是分開寄）；否則是卡片裡「修改」單筆
-  function storeForm(o, pr, top) {
+  function storeForm(o, pr, top, move) {
     const code = h('input', { type: 'text', inputmode: 'numeric', maxlength: 6, autocomplete: 'off', placeholder: '打店號', 'aria-label': '全家店號（6 碼），請自己打', value: o.storeCode || '' });
     const name = h('input', { type: 'text', maxlength: 20, autocomplete: 'off', placeholder: '打店名', 'aria-label': '全家店名，請自己打', value: o.storeName || '' });
     if (top) { // 去看訊息、重新整理畫面時，打到一半的字還在
@@ -667,10 +674,10 @@
       const keep = () => { storeDraft.code = code.value; storeDraft.name = name.value; };
       code.addEventListener('input', keep); name.addEventListener('input', keep);
     }
-    const others = needStore(last.orders).filter((x) => x.orderId !== o.orderId).concat(top ? [] : sameWrong(o));
+    const others = move ? move.slice(1) : needStore(last.orders).filter((x) => x.orderId !== o.orderId).concat(top ? [] : sameWrong(o));
     const all = !top && others.length ? h('input', { type: 'checkbox', checked: true }) : null;
-    const btn = h('button', { class: 'btn go big full', type: 'submit' }, top && others.length ? (others.length + 1) + ' 筆都寄到這間' : '確認門市');
-    const hint = top ? (needStore(last.orders).map((x) => x.storeHint).find((x) => x && (x.code || x.name)) || null) : o.storeHint;
+    const btn = h('button', { class: 'btn go big full', type: 'submit' }, top && others.length ? (others.length + 1) + ' 筆都寄到這間' : move ? '改寄到這間' : '確認門市');
+    const hint = move ? null : top ? (needStore(last.orders).map((x) => x.storeHint).find((x) => x && (x.code || x.name)) || null) : o.storeHint;
     const useHint = () => { if (hint.code) code.value = hint.code; if (hint.name) name.value = hint.name; if (top) { storeDraft.code = code.value; storeDraft.name = name.value; } (hint.code ? name : code).focus(); };
     const submit = async (e) => {
       e.preventDefault();
@@ -698,7 +705,7 @@
       code.value = s.code;
       name.value = s.name;
       btn.disabled = true;
-      await confirmStore(o, s, top || (all && all.checked) ? others : []);
+      await confirmStore(o, s, top || (all && all.checked) ? others : [], move);
       btn.disabled = false;
     };
     const form = h('form', { class: 'store-form wait-type' + (top ? ' top' : ''), onsubmit: submit },
@@ -716,10 +723,12 @@
         h('label', null, h('span', null, '店號（6 碼）'), code),
         h('label', null, h('span', null, '店名'), name)),
       all ? h('label', { class: 'st-all' }, all, h('span', null, '我另外 ' + others.length + ' 筆還沒填好門市的訂單也寄到這間（每筆還是分開寄）')) : null,
+      move ? h('p', { class: 'st-tell' }, '📱 到店簡訊會傳到你的手機，', h('br'), '請別人代領，記得轉告他') : null,
       top ? null : h('p', { class: 'st-lock' }, GB.icon('lock'), ' ', h('span', { class: 'hl' + GB.once('hl-' + o.orderId) }, '交給好賣+後就不能改門市'), '，請填確定會去取貨的店'),
       btn,
-      o.storeCode ? h('button', { class: 'btn ghost', type: 'button', onclick: () => { storeEditing.delete(o.orderId); render(); } }, '先不改') : null);
-    form.storeFilled = () => !o.storeCode && !!(code.value.trim() && name.value.trim());
+      move ? h('button', { class: 'btn big full', type: 'button', onclick: () => { tc.store = ''; storeDraft.code = storeDraft.name = ''; render(); window.scrollTo(0, 0); } }, '‹ 回上一步')
+        : o.storeCode ? h('button', { class: 'btn ghost', type: 'button', onclick: () => { storeEditing.delete(o.orderId); render(); } }, '先不改') : null);
+    form.storeFilled = () => (!!move || !o.storeCode) && !!(code.value.trim() && name.value.trim());
     return form;
   }
 
@@ -979,7 +988,9 @@
     const need = needStore(orders);
     if (need.length) return { at: 'store', orders: need, title: '填取貨門市', body: () => storeForm(need[0], progress(need[0]), true) };
     const time = needTime(orders);
-    if (time.length) return { at: 'time', orders: time, title: tc.no ? '這次不方便取貨' : '這幾天能去取貨嗎？', sub: '包裹會寄到 ' + Array.from(new Set(time.map((o) => storeLabel(o.storeCode, o.storeName).replace(/（.*$/, '')))).join('、'), body: () => timeCard(time) };
+    const at = Array.from(new Set(time.map((o) => storeLabel(o.storeCode, o.storeName).replace(/（.*$/, '')))).join('、');
+    if (time.length && tc.store === shipKey(time[0]) && canMove(time)) return { at: 'time', orders: time, title: '改成哪一間全家？', sub: '現在寄到 ' + at, many: true, body: () => storeForm(time[0], progress(time[0]), true, time) };
+    if (time.length) return { at: 'time', orders: time, title: tc.no ? '這次不方便取貨' : '這幾天能去取貨嗎？', sub: '包裹會寄到 ' + at, body: () => timeCard(time) };
     return null;
   }
 
@@ -1000,11 +1011,11 @@
         itemLine('要寄的訂單', g.orders),
         g.sub ? h('p', { class: 'gate-sub' }, g.sub) : null,
         body,
-        g.at === 'store' && g.orders.length > 1 ? h('p', { class: 'fine' }, '想寄到不同門市？先填一間，進去後可以分開改') : null),
+        (g.at === 'store' || g.many) && g.orders.length > 1 ? h('p', { class: 'fine' }, '想寄到不同門市？先填一間，進去後可以分開改') : null),
       h('div', { class: 'gate-foot' },
         last.preview ? h('button', { class: 'btn', type: 'button', onclick: () => { pvSkip = true; goHome(); } }, '跳過，看他的訂單 ›')
           : g.at === 'code' && last.orders.some((o) => !o.codeNeed) ? h('button', { class: 'btn', type: 'button', onclick: () => { jc.skip = true; render(); window.scrollTo(0, 0); } }, '先看其他訂單')
-          : pc.again || tc.again ? h('button', { class: 'btn', type: 'button', onclick: () => { pc.again = false; tc.again = ''; tc.no = false; goHome(); } }, '先看訂單') : null,
+          : pc.again || tc.again ? h('button', { class: 'btn', type: 'button', onclick: () => { pc.again = false; endTime(); goHome(); } }, '先看訂單') : null,
         last.preview ? null : h('button', { class: 'btn ghost', type: 'button', onclick: () => openChat(g.orders[0].orderId, true) }, '填不了？問團主')));
   }
 
@@ -1353,7 +1364,7 @@
     const nb = newBar(res.orders);
     if (nb) view.appendChild(nb);
 
-    if (B && see !== 'do') { pc.again = false; tc.again = ''; tc.no = false; } // 沒做完就回來：下次照順序重新開始
+    if (B && see !== 'do') { pc.again = false; endTime(); } // 沒做完就回來：下次照順序重新開始
     const g = locked(res.orders);
     if (see === 'do' && !g) { // 都做完了：回第一頁
       see = 'home';

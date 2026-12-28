@@ -1684,7 +1684,7 @@
   function planText(code, d, rows, moved) {
     return '📦【' + pname(code) + '】' + (moved ? '寄出時間改了，請再確認一次！' : '準備寄出，請確認能不能取貨！') + '\n\n'
       + GB.ship.text(d.ship) + '寄出\n' + GB.ship.text(d.arrive) + '左右到你的全家\n' + GB.ship.text(GB.ship.pickBy(d.arrive)) + '前要取貨，沒取會退回\n' + (codGroup(code) ? '💰 取貨時才付錢，要付多少，訂單查詢頁有寫\n' : '') + '\n'
-      + '👉 請' + (d.askBy > GB.ship.today() ? '在 ' + GB.ship.text(d.askBy) + '前' : '今天') + '到訂單查詢頁，按「可以取貨」或「這次不方便」。\n還沒核對手機、填門市的，會先請你弄好，照畫面做就可以。\n沒確認的這次不會寄，等下一次。\n' + new URL(CONSUMER_URL, location.href).href
+      + '👉 請' + (d.askBy > GB.ship.today() ? '在 ' + GB.ship.text(d.askBy) + '前' : '今天') + '到訂單查詢頁，按「可以取貨」或「這次不方便」。\n想請親友代領，也可以在那裡改門市。\n還沒核對手機、填門市的，會先請你弄好，照畫面做就可以。\n沒確認的這次不會寄，等下一次。\n' + new URL(CONSUMER_URL, location.href).href
       + (rows && rows.length ? '\n\n還沒確認的人（名字第一個字＋手機末 3 碼）：\n' + whoList(rows) : '');
   }
   const copyPlan = (code, d, rows, moved) => copyText(planText(code, d, rows, moved));

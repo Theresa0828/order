@@ -760,6 +760,9 @@ button.chip .n { margin-left: 6px; font-size: 12px; opacity: .8; }
 .tc-week.play span { animation: tc-in .3s ease calc(var(--i) * 60ms) both; }
 @keyframes tc-in { from { opacity: 0; transform: translateY(8px); } }
 .tc-say { font-size: 16px; text-align: center; }
+.tc-mv { flex-direction: column; gap: 0; line-height: 1.35; }
+.tc-mv small { font-size: 15px; font-weight: 700; color: var(--muted); }
+.st-tell { margin: 0; font-size: 16px; font-weight: 700; line-height: 1.5; }
 .tc-after { display: grid; gap: 6px; font-weight: 800; }
 .tc-after input, .pl-day input { width: 100%; min-height: 50px; padding: 8px 12px; box-sizing: border-box; font: inherit; font-size: 18px; color: var(--ink); background: #fff; border: 2.5px solid var(--ink); border-radius: 12px; }
 
