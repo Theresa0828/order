@@ -661,7 +661,7 @@
   // 打開網頁、或切回這個分頁時，看線上是不是出了新版。沒在忙就重新整理；在忙就在最下面放一條提示，讓他自己按。
   // VER＝這支程式的版本，和五個 html 的 ?v= 一起換（tests/refresh.test.js 會檢查）。寫在程式裡，不看網址上的 ?v=：
   // GitHub 的暫存不分 ?v=，剛上線時可能是新的網頁配到舊的程式，那樣還是要再更新一次
-  const VER = '20261228a';
+  const VER = '20261228c';
   const TRY_KEY = 'gb_ver_try_' + location.pathname; // 這一頁為了哪一版、什麼時候自動重新整理過（每一頁的暫存各自不同）
   const AGAIN = 10 * 60e3; // 同一版 10 分鐘內只自動重來一次（GitHub 的網頁最多暫存 10 分鐘）
   const KEEP_KEY = 'gb_keep_' + PAGE;
@@ -924,5 +924,24 @@
       h('span', null, lab.over ? lab.until + ' 到期。' + (helper ? '先不要寄，等團主重印再重新貼' : '到全家機台重印，再請出貨幫手重新貼') : lab.until + ' 前要到全家櫃檯交寄，過期要重印'));
   }
 
-  window.GB = { page, kept, labelBar, askSent, CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, thumb, toast, money, ask, tell, storeCheck, normPhone, normEmail, wish, phoneBad, phoneOk, ship, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, inApp, handleInAppBrowser, loginScene, renderSignIn, getToken, forget, saving: () => writing > 0, signOut, askAdmin, adminMail, mailTo, api, mockBanner, decodeJwt };
+  // 社群通關碼：誰還要輸入。規則和 Code.gs 的 codeEarly_、codeNeed_ 一樣（tests/joincode.test.js 會比對）；g＝{ on, product, since }
+  const gate = (() => {
+    const isTime = (t) => { const m = String(t).match(/^(\d{4}-\d\d-\d\d) ([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/); const d = m && new Date(m[1] + 'T00:00:00Z'); return !!m && !isNaN(d) && d.toISOString().slice(0, 10) === m[1]; };
+    // 開始以前就下單的。也看匯入時間：之後改表單，表單時間會變晚
+    const early = (o, g) => [o.formTime, o.importedAt].some((t) => isTime(t) && String(t) < g.since);
+    const typed = (o) => /^本人輸入/.test(String(o.joinOk || ''));
+    /** 還要輸入的訂單編號（Set）。同一個人（Email 或手機一樣）在這一團以前買過、或別筆輸入過，都不用 */
+    function need(rows, g) {
+      if (!g || !g.on) return new Set();
+      const same = rows.filter((o) => o.orderId && o.product === g.product);
+      const pass = new Set();
+      same.forEach((o) => { if (typed(o) || early(o, g)) [normEmail(o.email), normPhone(o.phone)].filter(Boolean).forEach((k) => pass.add(k)); });
+      return new Set(same.filter((o) => !String(o.joinOk || '') && !early(o, g) && !pass.has(normEmail(o.email)) && !pass.has(normPhone(o.phone))).map((o) => o.orderId));
+    }
+    /** 後台顯示用：'typed' 本人輸入｜'pass' 團主放行｜'need' 還沒輸入｜'free' 以前買過，不用｜'' 不是這一團 */
+    const state = (o, g, set) => (!g || !g.on || o.product !== g.product ? '' : typed(o) ? 'typed' : String(o.joinOk || '') ? 'pass' : set.has(o.orderId) ? 'need' : 'free');
+    return { early, need, state, at: (o) => String(o.joinOk || '').split('｜')[1] || '' };
+  })();
+
+  window.GB = { gate, page, kept, labelBar, askSent, CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, thumb, toast, money, ask, tell, storeCheck, normPhone, normEmail, wish, phoneBad, phoneOk, ship, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, inApp, handleInAppBrowser, loginScene, renderSignIn, getToken, forget, saving: () => writing > 0, signOut, askAdmin, adminMail, mailTo, api, mockBanner, decodeJwt };
 })();

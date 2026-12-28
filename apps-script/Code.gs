@@ -112,10 +112,11 @@ var ORDER_FIELDS = [
   ['noCut', '沒先扣21'],          // 「是」＝匯款時沒先扣商品金額（21）。合成一包或面交時，這 21 就不用再收（見 payUnits_）
   ['wishSeen', '特別要求已看'],   // 團主看過備註後選的：決定｜時間｜當時相關留言幾則｜當時備註（見 wishSeen_）；之後改備註或又留言就失效
   ['payWay', '收款方式'],         // 空白＝先匯款；「取貨付款」＝不用匯款，取貨時付全額。訂單進來時就寫死，之後改「產品來源」不影響已經進來的
+  ['joinOk', '社群通關碼'],       // 「本人輸入｜時間」或「團主放行｜時間」；空白＝還沒輸入，或不用輸入（見 codeNeed_）。通關碼本身不寫在這裡
 ];
 var ADDED_FIELDS = { haomaiNo: 1, haomaiAt: 1, storeCode: 1, storeName: 1, storeAt: 1, exportedAt: 1, hmStore: 1, shipNo: 1,
   batch: 1, seq: 1, packedAt: 1, labeledAt: 1, storeCheck: 1, origin: 1, edited: 1, phoneCheck: 1, shipAsk: 1, refund: 1, join: 1,
-  deliver: 1, noCut: 1, wishSeen: 1, payWay: 1 };
+  deliver: 1, noCut: 1, wishSeen: 1, payWay: 1, joinOk: 1 };
 var BATCH_MAX = 50; // 一批最多幾包（好賣+一次取得寄件編號、出貨幫手一次包得完）
 // 好賣+匯單：商品金額＋運費＝消費者取貨時付的錢（設定可改）
 var HM_ITEM_DEFAULT = 21;
@@ -166,7 +167,7 @@ var OPTIONAL_MAP = { payTime: 1, social: 1, notify: 1, store: 1, buyerNote: 1 };
 // 後台可以修改的欄位
 var EDITABLE = {
   payStatus: 1, shipStatus: 1, noteCustomer: 1, noteInternal: 1, email: 1, changed: 1, haomaiNo: 1,
-  storeCode: 1, storeName: 1, shipNo: 1, storeCheck: 1, phoneCheck: 1, shipAsk: 1, refund: 1,
+  storeCode: 1, storeName: 1, shipNo: 1, storeCheck: 1, phoneCheck: 1, shipAsk: 1, refund: 1, joinOk: 1,
 };
 
 // 「改單」可以改的欄位（訂單內容）。一定要寫原因，每個欄位的舊值、新值都記在「修改紀錄」
@@ -212,6 +213,7 @@ function route_(req) {
   PLANS_ = null;
   BATCHES_ = null;
   BOARD_ = null;
+  GATE_ = null;
   var action = String(req.action || '');
   if (action === 'lookup') return apiLookup_(req.phone, req.last5); // 沒有 Gmail 的消費者
   if (action === 'contact') return { ok: true, contact: publicSettings_().contact }; // 還沒登入的人要知道問題寄給誰；只給這一格，不給別的設定
@@ -219,6 +221,7 @@ function route_(req) {
   if (action === 'setStore' && !req.token) return apiSetStore_({ phone: req.phone, last5: req.last5 }, req);
   if (action === 'checkStore' && !req.token) return apiCheckStore_({ phone: req.phone, last5: req.last5 }, req);
   if (action === 'checkPhone' && !req.token) return apiCheckPhone_({ phone: req.phone, last5: req.last5 }, req);
+  if (action === 'joinCode' && !req.token) return apiJoinCode_({ phone: req.phone, last5: req.last5 }, req);
   if (action === 'shipAnswer' && !req.token) return apiShipAnswer_({ phone: req.phone, last5: req.last5 }, req);
   if (action === 'ask' && !req.token) return apiAsk_({ phone: req.phone, last5: req.last5 }, req.orderId, req.text, req.image);
   if (action === 'getImage' && !req.token) return apiGetImage_({ phone: req.phone, last5: req.last5 }, req.id);
@@ -229,6 +232,7 @@ function route_(req) {
   if (action === 'checkStore') return apiCheckStore_({ email: email }, req);
   if (action === 'setPhone') return apiSetPhone_(email, req);
   if (action === 'checkPhone') return apiCheckPhone_({ email: email }, req);
+  if (action === 'joinCode') return apiJoinCode_({ email: email }, req);
   if (action === 'shipAnswer') return apiShipAnswer_({ email: email }, req);
   if (action === 'ask') return apiAsk_({ email: email }, req.orderId, req.text, req.image);
   if (action === 'getImage') return apiGetImage_(isAdmin_(email) ? null : { email: email }, req.id); // 團主每張都能看，其他人只能看自己訂單的
@@ -393,7 +397,7 @@ function roleText_(email) {
 
 function apiMyOrders_(email) {
   var got = myOrdersData_(email);
-  return {
+  return withCommunity_({
     ok: true,
     email: email,
     isAdmin: isAdmin_(email),
@@ -402,14 +406,14 @@ function apiMyOrders_(email) {
     otherPhoneOrders: got.otherPhoneOrders,
     otherPhoneGmail: got.otherPhoneGmail,
     board: boardsSafe_(),
-  };
+  }, got.orders);
 }
 
 /** 這個 Email 的訂單（不含留言）。快取 10 分鐘，訂單一有變動就換新的快取。 */
 function myOrdersData_(email) {
   var ne = normEmail_(email);
   var cache = CacheService.getScriptCache();
-  var key = 'q10_' + getDataVersion_() + '_' + keyedHash_(ne).slice(0, 32);
+  var key = 'q11_' + getDataVersion_() + '_' + gateSig_() + '_' + keyedHash_(ne).slice(0, 32);
   var hit = cache.get(key);
   if (hit) return JSON.parse(hit);
   var t = readOrders_();
@@ -448,7 +452,7 @@ function apiLookup_(phone, last5) {
   if (fails >= 5) throw userErr_('LIMIT', '這支電話試太多次了，請 1 小時後再試，或' + askAdmin_());
   if (gfails >= LOOKUP_FAIL_CAP) throw userErr_('LIMIT', '查詢的人太多，請 10 分鐘後再試，或改用 Gmail 登入');
 
-  var key = 'p10_' + getDataVersion_() + '_' + keyedHash_(p).slice(0, 32);
+  var key = 'p11_' + getDataVersion_() + '_' + gateSig_() + '_' + keyedHash_(p).slice(0, 32);
   var hit = cache.get(key);
   var orders;
   if (hit) {
@@ -468,7 +472,7 @@ function apiLookup_(phone, last5) {
     cache.put(gk, String(gfails + 1), WINDOW_MIN * 60 + 60);
     throw userErr_('NOT_FOUND', '電話或末五碼對不上，請確認是下單時填的（這支電話還能試 ' + (4 - fails) + ' 次）');
   }
-  return { ok: true, phone: maskPhone_(p), settings: publicSettings_(), orders: attachMsgs_(orders), board: boardsSafe_() };
+  return withCommunity_({ ok: true, phone: maskPhone_(p), settings: publicSettings_(), orders: attachMsgs_(orders), board: boardsSafe_() }, orders);
 }
 
 /**
@@ -488,22 +492,25 @@ function apiPreviewAs_(orderId) {
   // 電話查詢要末五碼：全部都是取貨付款的人沒有末五碼，用不了，不要讓團主以為他可以
   var sameTel = /^09\d{8}$/.test(p) ? live.filter(function (r) { return normPhone_(r[F.phone]) === p; }) : [];
   if (sameTel.every(isCod_)) sameTel = [];
-  return {
+  var emailOrders = ne ? live.filter(function (r) { return normEmail_(r[F.email]) === ne; }).map(function (r) { return publicOrder_(r, t); }) : [];
+  var phoneOrders = sameTel.map(function (r) { return publicOrder_(r, t); });
+  return withCommunity_({
     ok: true,
     preview: true,
     name: maskName_(row[F.name]),
     email: String(row[F.email] || '').trim(),
     phone: sameTel.length ? maskPhone_(p) : '',
     settings: publicSettings_(),
-    emailOrders: attachMsgs_(ne ? live.filter(function (r) { return normEmail_(r[F.email]) === ne; }).map(function (r) { return publicOrder_(r, t); }) : []),
-    phoneOrders: attachMsgs_(sameTel.map(function (r) { return publicOrder_(r, t); })),
+    emailOrders: attachMsgs_(emailOrders),
+    phoneOrders: attachMsgs_(phoneOrders),
     board: boardsSafe_(t),
-  };
+  }, emailOrders.concat(phoneOrders));
 }
 
 /**
  * 消費者填取貨門市（全家 6 碼店號＋店名）。
  * 只能填自己的訂單；團主匯出給好賣+之後就鎖住（要改請留言給團主）。
+ * 要輸入社群通關碼的（codeNeed_），沒輸入不能填；一起填的其他訂單也一樣，沒輸入的那筆會跳過。
  * applyAll：同一個人其他「還沒填門市、還沒匯出」的訂單也一起填（每筆還是分開寄）。
  * 只寫入店號、店名、填寫時間三格，其他欄位一律不動；每次都記在修改紀錄。
  */
@@ -538,13 +545,14 @@ function apiSetStore_(who, req) {
     if (!isMine(row)) throw userErr_('FORBIDDEN', '這筆不是你的訂單');
     var why = storeLocked_(row);
     if (why) throw userErr_('STATE', why);
+    if (codeNeed_(t, row)) throw userErr_('CODE', '請先輸入 LINE 社群的通關碼，才能填取貨門市。請重新整理這一頁');
 
     // 要一起填的：這筆＋（勾選時）自己其他還能改的：還沒填的、和這筆填錯成一樣的
     var targets = [i];
     var wrong = storeCheckOf_(row).state === 'bad' ? row[F.storeCode] + ' ' + row[F.storeName] : '';
     if (req.applyAll === true) {
       t.rows.forEach(function (r, k) {
-        if (k !== i && r[F.orderId] && isMine(r) && (!r[F.storeCode] || (wrong && r[F.storeCode] + ' ' + r[F.storeName] === wrong)) && !storeLocked_(r)) targets.push(k);
+        if (k !== i && r[F.orderId] && isMine(r) && (!r[F.storeCode] || (wrong && r[F.storeCode] + ' ' + r[F.storeName] === wrong)) && !storeLocked_(r) && !codeNeed_(t, r)) targets.push(k);
       });
     }
     var now = nowStr_();
@@ -1342,6 +1350,170 @@ function boardText_(s) {
 }
 
 // ============================================================
+// 社群通關碼：某一團、某個時間以後下單的人，要先輸入只放在 LINE 社群（歡迎訊息、公告）的通關碼，才能填取貨門市。
+// 之後的通知都發在社群，用這個確認買到的人都進來了。系統查不到誰在社群裡，所以只能靠他輸入。
+//   - 五格都在「設定」工作表（總表，不在 GitHub），由系統管理者自己填；沒填＝沒有這個功能
+//   - 通關碼只在這裡比對：不回傳給任何網頁（團主也一樣），輸入的內容不寫進紀錄
+// ============================================================
+
+var GATE_ROWS = [
+  ['通關碼：哪一團', '', '填產品代碼（1 個英文字母）。這 5 格都空白＝不用通關碼'],
+  ['通關碼：什麼時候開始', '', '這個時間以後下單的人才要輸入，要有日期和時間，例如 2027-01-05 20:30。之前就買過這一團的人，再買也不用輸入'],
+  ['通關碼', '', '只貼在社群的歡迎訊息和最上面的公告，不要放在別的地方。至少 4 個字；只用數字很容易被猜到，至少要 6 個'],
+  ['社群邀請網址', '', 'https://line.me/ 開頭。要輸入通關碼的人登入後才看得到'],
+  ['社群加入密碼', '', '加入社群時要打的密碼。要輸入通關碼的人登入後才看得到'],
+];
+var CODE_KEY = GATE_ROWS[2][0];
+var CODE_TRY_CAP = 10;           // 同一個人最多輸錯幾次
+var CODE_LOCK_SEC = 6 * 3600;    // 最後一次輸錯後多久才能再試（快取最長就是 6 小時）
+var CODE_WAIT_TEXT = '還沒輸入社群通關碼';
+var NO_STORE_TEXT = '還沒填全家門市';
+
+/** 通關碼比對用：全形、大小寫、空白、引號不同都算一樣；連「通關碼：」一起貼上也可以 */
+function codeKey_(v) {
+  return toHalf_(String(v === null || v === undefined ? '' : v).slice(0, 200)).toLowerCase()
+    .replace(/[\s\u200B-\u200D\u2060\uFEFF\uFE0F"'“”‘’「」『』]/g, '').replace(/^通關碼(是|:)?/, '');
+}
+
+function isTime_(t) { return /^\d{4}-\d\d-\d\d ([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(String(t)) && isDay_(String(t).slice(0, 10)); }
+
+/** 設定表的這五格：照試算表上看到的字（通關碼不會被當成日期）；時間統一成 2027-01-05 20:30:00 */
+function gateCell_(k, raw, shown) {
+  shown = String(shown).trim();
+  if (k !== GATE_ROWS[1][0]) return shown;
+  var t = parseFormTime_(toHalf_(shown));
+  if (isTime_(t)) return t;
+  t = raw instanceof Date ? fmtTime_(raw) : ''; // 試算表自己改成日期、只顯示日期的：裡面有時間就用；剛好 0 點＝他沒填時間，要提醒
+  return isTime_(t) && t.slice(11) !== '00:00:00' ? t : shown;
+}
+
+/**
+ * 現在的通關碼設定。on＝有在擋人（哪一團、什麼時候開始都看得懂）；bad＝還沒填好的（給團主看，不含通關碼）；weak＝通關碼太好猜。
+ * 只填一半、看不出是哪一團或什麼時候：不擋人（不然會擋到之前買過的人），但後台和通知信會提醒
+ */
+var GATE_ = null; // 同一次請求只讀一次
+function gate_() {
+  if (GATE_) return GATE_;
+  var s = readSettings_();
+  var v = GATE_ROWS.map(function (r) { return s[r[0]] || ''; });
+  var product = toHalf_(v[0]).trim().toUpperCase();
+  var g = { on: false, product: product, since: v[1], code: codeKey_(v[2]), url: /^https:\/\/line\.me\//.test(v[3]) ? safeUrl_(v[3]) : '', pw: v[4], bad: [], weak: false };
+  if (v.some(String)) {
+    var miss = function (i, why) { g.bad.push('「' + GATE_ROWS[i][0] + '」' + (v[i] ? why : '還沒填')); };
+    if (!CODE_RE.test(product)) miss(0, '要剛好是 1 個英文字母');
+    if (!isTime_(g.since)) miss(1, '看不懂，要像 2027-01-05 20:30 這樣，有日期也有時間');
+    g.on = !g.bad.length;
+    if (!g.code) miss(2, '看不懂，請換一個');
+    if (!g.url) miss(3, '要是 https://line.me/ 開頭的網址');
+    if (!g.pw) miss(4, '');
+    g.weak = !!g.code && (g.code.length < 4 || (/^\d+$/.test(g.code) && g.code.length < 6));
+  }
+  return (GATE_ = g);
+}
+/** 設定一改，客人的查詢快取就換新的 */
+function gateSig_() { var g = gate_(); return g.on ? g.product + g.since.replace(/\D/g, '') : '0'; }
+
+/** 開始時間以前就下單的。也看匯入時間：之後他改表單，表單時間會變晚，不能因此變成要輸入。時間看不懂的不算 */
+function codeEarly_(r, g) {
+  return [r[F.formTime], r[F.importedAt]].some(function (t) { return isTime_(t) && String(t) < g.since; });
+}
+
+/**
+ * 這筆還要不要輸入通關碼。規則和 common.js 的 GB.gate 一樣（tests/joincode.test.js 會比對）。
+ * 不用的：沒開的團、開始以前下單的、輸入過或團主放行的，還有同一個人（Email 或手機一樣）在這一團以前買過、或別筆輸入過的
+ */
+function codeNeed_(t, r) {
+  var g = gate_();
+  if (!g.on || r[F.product] !== g.product || String(r[F.joinOk]) || codeEarly_(r, g)) return false;
+  var ne = normEmail_(r[F.email]), p = normPhone_(r[F.phone]);
+  return !t.rows.some(function (x) {
+    return x[F.orderId] && x[F.product] === g.product && (/^本人輸入/.test(String(x[F.joinOk])) || codeEarly_(x, g)) &&
+      ((ne && normEmail_(x[F.email]) === ne) || (p && normPhone_(x[F.phone]) === p));
+  });
+}
+
+/** 邀請網址和加入密碼：只給還要輸入通關碼的人，其他人連這一格都沒有。ready＝通關碼填好了，可以輸入 */
+function withCommunity_(res, orders) {
+  if (orders.some(function (o) { return o.codeNeed; })) res.community = { url: gate_().url, pw: gate_().pw, ready: !!gate_().code };
+  return res;
+}
+
+/**
+ * 消費者輸入通關碼。對了就記在他這一團還沒輸入的每一筆，之後不用再輸入。
+ * 次數在鎖裡面算：同時送很多次也一樣算，不能靠搶快多猜幾次。
+ */
+function apiJoinCode_(who, req) {
+  var phone = '';
+  if (who.email === undefined) {
+    apiLookup_(who.phone, who.last5); // 電話＋末五碼要對，錯了一樣算失敗次數
+    phone = normPhone_(who.phone);
+  }
+  var said = codeKey_(req.code);
+  if (!said) throw userErr_('BAD_REQUEST', '請輸入通關碼');
+  return withLock_(function () {
+    var g = gate_();
+    var t = readOrders_();
+    var mine = [], hits = [];
+    t.rows.forEach(function (r, k) {
+      if (!g.on || !r[F.orderId] || r[F.product] !== g.product) return;
+      if (phone ? normPhone_(r[F.phone]) !== phone : normEmail_(r[F.email]) !== normEmail_(who.email)) return;
+      mine.push(r);
+      if (!storeLocked_(r) && codeNeed_(t, r)) hits.push(k);
+    });
+    if (hits.length) {
+      if (!g.code) throw userErr_('STATE', '通關碼還在準備中，請晚一點再回來');
+      var cache = CacheService.getScriptCache();
+      var rk = 'jcd_' + keyedHash_(phone || normEmail_(who.email)).slice(0, 24);
+      var fails = Number(cache.get(rk) || 0);
+      if (fails >= CODE_TRY_CAP) throw userErr_('LIMIT', '輸錯太多次了，請 6 小時後再試，或留言給團主');
+      if (said !== g.code) {
+        cache.put(rk, String(fails + 1), CODE_LOCK_SEC);
+        throw userErr_('CODE', '通關碼不對，請照社群歡迎訊息或最上面的公告，再打一次' + (fails + 1 < CODE_TRY_CAP ? '（還能試 ' + (CODE_TRY_CAP - fails - 1) + ' 次）' : '。輸錯太多次了，請 6 小時後再試，或留言給團主'));
+      }
+      var now = nowStr_();
+      var label = phone ? '消費者（電話 ' + maskPhone_(phone) + '）' : '消費者（' + normEmail_(who.email) + '）';
+      appendLog_(hits.map(function (k) { return [now, label, '消費者輸入通關碼', t.rows[k][F.orderId], FIELD_LABEL.joinOk, '', '本人輸入｜' + now]; }));
+      // 只寫這一格，不動版本：團主正在改同一筆時不會被打斷
+      hits.forEach(function (k) {
+        t.rows[k][F.joinOk] = '本人輸入｜' + now;
+        t.sh.getRange(k + 2, F.joinOk + 1, 1, 1).setValues([[safeCell_(t.rows[k][F.joinOk])]]);
+      });
+      bumpDataVersion_();
+    }
+    return { ok: true, count: hits.length, orders: attachMsgs_(mine.map(function (r) { return publicOrder_(r, t); })) };
+  });
+}
+
+/** 給後台的設定狀態：不含通關碼、邀請網址、加入密碼。代碼填錯（沒有這一團，也沒有這一團的訂單）＝一個人都沒擋到，算沒有開啟 */
+function gateInfo_(products, orderRows) {
+  var g = gate_();
+  var bad = g.bad.slice();
+  var ghost = g.on && products.length > 0 && !products.some(function (p) { return p.code === g.product; }) &&
+    !orderRows().some(function (r) { return r[F.orderId] && r[F.product] === g.product; });
+  if (ghost) bad.unshift('「' + GATE_ROWS[0][0] + '」填的 ' + g.product + '，在「產品來源」找不到');
+  return { on: g.on && !ghost, product: g.product, since: g.since, bad: bad, weak: g.weak };
+}
+
+/** 舊的「設定」工作表沒有這五列：補上空白的在最下面，由系統管理者自己填 */
+function addGateRows_() {
+  var s = readSettings_();
+  if (!GATE_ROWS.some(function (r) { return s[r[0]] === undefined; })) return;
+  withLock_(function () {
+    var sh = sheet_(SHEETS.SETTINGS);
+    var have = {};
+    sh.getDataRange().getValues().forEach(function (r) { have[String(r[0]).trim()] = 1; });
+    var add = GATE_ROWS.filter(function (r) { return !have[r[0]]; });
+    if (add.length) {
+      var at = sh.getLastRow() + 1;
+      ensureRows_(sh, at + add.length - 1);
+      sh.getRange(at, 2, add.length, 1).setNumberFormat('@'); // 純文字：填 0123 不會變成 123，填 12-25 不會變成日期
+      sh.getRange(at, 1, add.length, 3).setValues(add.map(safeRow_));
+    }
+    CacheService.getScriptCache().remove('settings');
+  });
+}
+
+// ============================================================
 // 訂單問題：消費者在自己的訂單上留言，團主在後台回覆
 // ============================================================
 
@@ -1566,6 +1738,7 @@ function publicOrder_(r, t) {
     storeName: String(r[F.storeName] || ''),
     storeHint: hint && (hint.code || hint.name) ? hint : null,
     storeLocked: !!storeLocked_(r),
+    codeNeed: !storeLocked_(r) && codeNeed_(t, r), // 要先輸入社群通關碼，才能填門市
     storeBad: sc.state === 'bad' && !storeLocked_(r) ? { official: sc.official, byName: sc.byName } : null, // 店號和店名對不起來，請他改
     phoneBad: phoneAskText_(r), // 電話哪裡不對（例：少 1 碼），請他更正；空字串＝沒問題
     phoneOk: phoneOk_(r), // 本人核對過手機了
@@ -1630,6 +1803,7 @@ function apiAdminList_(email) {
     board: boardSet_(),
     batchInfo: batchInfo_(),
     backup: backupHealth_(),
+    gate: gateInfo_(products, function () { return t.rows; }),
   };
 }
 
@@ -1652,7 +1826,9 @@ function apiUpdate_(user, changes) {
 
   return withLock_(function () {
     // 改 20 筆以內：只讀那幾列，按鈕回應快；更多筆（批次）才讀整張表
-    var t = clean.length <= 20 ? readOrdersFor_(clean.map(function (c) { return c.orderId; }), true) : readOrders_();
+    // 要往出貨改、又有開社群通關碼的：要看他別筆有沒有買過，也讀整張表
+    var toHm = gate_().on && clean.some(function (c) { return c.fields.shipStatus === '已匯入好賣+' || c.fields.shipStatus === '已出貨'; });
+    var t = clean.length <= 20 && !toHm ? readOrdersFor_(clean.map(function (c) { return c.orderId; }), true) : readOrders_();
     // 合成一包、已經分批的：狀態和編號要整包一起改，只改其中一筆就擋下來（不然一筆寄了、一筆沒寄）
     var ask = {};
     var split = {};
@@ -1703,6 +1879,12 @@ function apiUpdate_(user, changes) {
         results.push({ orderId: c.orderId, ok: false, reason: 'PHONE_WAIT' });
         return;
       }
+      // 社群通關碼也一樣：沒輸入、也沒放行的不能直接改
+      if (!meet && (c.fields.shipStatus === '已匯入好賣+' || c.fields.shipStatus === '已出貨') &&
+          (row[F.shipStatus] === '未匯入' || (row[F.shipStatus] === '缺貨' && !String(row[F.exportedAt]))) && codeNeed_(t, row)) {
+        results.push({ orderId: c.orderId, ok: false, reason: 'CODE_WAIT' });
+        return;
+      }
       // 取貨時間也一樣：沒說可以的不能直接改（這個功能上線前就排好的批次沒有日期，不擋）
       var mk = readMark_(row);
       if (!meet && (c.fields.shipStatus === '已匯入好賣+' || c.fields.shipStatus === '已出貨') && mk.ans !== '可以' && !(String(row[F.batch]) && !mk.ship) &&
@@ -1720,6 +1902,7 @@ function apiUpdate_(user, changes) {
         var nv = c.fields[k];
         if (k === 'storeCheck' && nv) nv = ['✓人工', row[F.storeCode], row[F.storeName]].join('｜');
         if (k === 'phoneCheck' && nv) nv = phoneOk_(row) ? String(row[F[k]]) : phoneMark_(normPhone_(row[F.phone]), now) + '｜團主';
+        if (k === 'joinOk') nv = /^本人輸入/.test(String(row[F.joinOk])) ? String(row[F.joinOk]) : !nv ? '' : String(row[F.joinOk]) || '團主放行｜' + now; // 只能放行、取消放行；本人輸入過的不動
         if (k === 'shipAsk') nv = !st ? '' : nv ? shipMark_(st.ship, st.arrive, '可以', now, '團主') : shipMark_(st.ship, st.arrive);
         var old = String(row[F[k]]);
         if (old !== nv) {
@@ -1813,6 +1996,9 @@ function sanitizeField_(k, v) {
       return v;
     case 'shipAsk': // 一樣：團主問過本人按「放行」，或按復原清掉
       if (v !== '' && v !== '人工') throw userErr_('BAD_REQUEST', '取貨時間只能按「放行」');
+      return v;
+    case 'joinOk': // 社群通關碼：團主按「放行」，或取消放行
+      if (v !== '' && v !== '人工') throw userErr_('BAD_REQUEST', '社群通關碼只能按「放行」');
       return v;
     case 'refund':
       v = toHalf_(v).replace(/[,$\s元]/g, '');
@@ -2232,7 +2418,7 @@ function apiRejectHaomai_(user, req) {
  */
 function dataProblem_(r) {
   if (String(r[F.noteInternal] || '').search(HM_BACK_RE) >= 0) return '好賣+退過這筆，改好後要先按「改好了」';
-  if (!/^\d{6}$/.test(String(r[F.storeCode]))) return '還沒填全家門市';
+  if (!/^\d{6}$/.test(String(r[F.storeCode]))) return NO_STORE_TEXT;
   var state = storeCheckOf_(r).state;
   if (state === 'bad') return '店號和店名對不起來，要先改好門市';
   if (!state) return '門市還沒檢查完';
@@ -2373,7 +2559,7 @@ function samePack_(rows, early) {
   }
   return isCod_(a) && rows.length > 1 && itemDue_(rows) + Number(publicSettings_().hmShip) > HM_RULE.sumMax ? '加起來' + codBad_(rows) : '';
 }
-/** 整包檢查：合包的資料要一樣，每一筆都要過 fn（空字串＝可以） */
+/** 整包檢查：合包的資料要一樣，每一筆都要過 fn，要輸入通關碼的都輸入了（空字串＝可以） */
 function parcelProblem_(t, r, fn) {
   var rows = parcelOf_(t, r).map(function (i) { return t.rows[i]; });
   if (r[F.join]) {
@@ -2382,6 +2568,7 @@ function parcelProblem_(t, r, fn) {
   }
   for (var i = 0; i < rows.length; i++) {
     var why = fn(rows[i]);
+    if ((!why || why === NO_STORE_TEXT) && codeNeed_(t, rows[i])) why = CODE_WAIT_TEXT;
     if (why) return rows[i] === r ? why : '合成一包的 ' + rows[i][F.orderId] + ' ' + why;
   }
   return codBad_(rows);
@@ -3973,9 +4160,15 @@ function readSettings_() {
   var cache = CacheService.getScriptCache();
   var hit = cache.get('settings');
   if (hit) return JSON.parse(hit);
-  var v = sheet_(SHEETS.SETTINGS).getDataRange().getValues().slice(1);
+  var range = sheet_(SHEETS.SETTINGS).getDataRange();
+  var v = range.getValues(), shown = range.getDisplayValues();
+  var gate = {};
+  GATE_ROWS.forEach(function (r) { gate[r[0]] = 1; });
   var s = {};
-  v.forEach(function (r) { var k = String(r[0]).trim(); if (k) s[k] = String(r[1] === null ? '' : r[1]).trim(); });
+  for (var i = 1; i < v.length; i++) {
+    var k = String(v[i][0]).trim();
+    if (k) s[k] = has_(gate, k) ? gateCell_(k, v[i][1], shown[i][1]) : String(v[i][1] === null ? '' : v[i][1]).trim();
+  }
   cache.put('settings', JSON.stringify(s), 120);
   return s;
 }
@@ -4329,7 +4522,7 @@ var BK_FORM = '表單 ';   // 各團表單回應：「表單 A」
 var BK_KIND = { auto: '每日自動', hand: '手動', before: '還原前', clear: '清除測試團前' };
 // 比對時不算的欄位：門市檢查是系統自己補的（不會加版本），其他是流水資訊
 var BK_SKIP = { storeCheck: 1, importedAt: 1, updatedAt: 1, updatedBy: 1, version: 1,
-  phoneCheck: 1, shipAsk: 1 }; // 消費者自己確認的：寫入時不動版本，不然會被當成有人直接改試算表
+  phoneCheck: 1, shipAsk: 1, joinOk: 1 }; // 消費者自己確認的：寫入時不動版本，不然會被當成有人直接改試算表
 var BK_HIDE = { edited: 1, amountCheck: 1, sourceRow: 1 }; // 會還原，但不列給人看
 
 function bkSheets_() { return [SHEETS.ORDERS, SHEETS.LOG, SHEETS.MSG, SHEETS.SETTINGS, SHEETS.ADMINS, SHEETS.SOURCES]; }
@@ -4789,8 +4982,9 @@ function bkRestoreLines_(user, bk, isMsg, why) {
   });
 }
 
-/** 還原時，消費者後來確認過的（手機、取貨時間）以現在的為準，不用他再確認一次 */
+/** 還原時，消費者後來確認過的（手機、通關碼、取貨時間）以現在的為準，不用他再確認一次 */
 function bkKeepConfirm_(row, cur) {
+  if (String(cur[F.joinOk])) row[F.joinOk] = cur[F.joinOk];
   if (!phoneOk_(row)) row[F.phoneCheck] = cur[F.phoneCheck];
   if (String(cur[F.shipAsk]) && String(cur[F.batch]) === String(row[F.batch])) row[F.shipAsk] = cur[F.shipAsk];
 }
@@ -4935,6 +5129,7 @@ function apiBackupRead_(user, req) {
   var last = sh.getLastRow(), cols = sh.getLastColumn();
   var n = Math.min(BK_ROWS, last - from + 1);
   var rows = n > 0 && cols > 0 ? sh.getRange(from, 1, n, cols).getValues().map(function (r) { return r.map(function (v) { return v instanceof Date ? fmtTime_(v) : v; }); }) : [];
+  if (name === SHEETS.SETTINGS) rows.forEach(function (r) { if (String(r[0]).trim() === CODE_KEY) r[1] = ''; }); // 通關碼不傳到網頁：用電腦裡的備份重建時，要自己再填一次
   return { ok: true, t: bk.rec.t, sheets: names, sheet: name, rows: rows, next: from + n <= last ? from + n : 0 };
 }
 function apiBackupSaved_() {
@@ -5140,7 +5335,23 @@ function watch_() {
     if (h.alert) ntLostMail_(h.alert); // 上次沒寄成功就補寄；一直沒處理，3 天後再提醒
     else ntClear_('lost');
     ntBulk_();
+    ntGate_();
   } catch (e) { console.error('檢查時發生錯誤：' + e); }
+}
+
+/** 社群通關碼填了一半：客人會卡住，或是根本沒擋到人，都要有人知道 */
+function ntGate_() {
+  addGateRows_();
+  GATE_ = null;
+  var sources = [];
+  if (gate_().on) try { sources = readSources_(); } catch (e) { /* 「產品來源」有問題，另外會通知 */ }
+  var g = gateInfo_(sources, function () { return readOrders_().rows; });
+  if (!g.bad.length) { ntClear_('gate'); return; }
+  var t = g.on ? readOrders_() : null;
+  var n = t ? t.rows.filter(function (r) { return r[F.orderId] && !storeLocked_(r) && codeNeed_(t, r); }).length : 0;
+  ntProblem_('gate', 2, '社群通關碼還沒設定好', g.bad.concat(['',
+    !g.on ? '現在沒有開啟：買到的人不用進社群，就能填取貨門市。' : gate_().code ? n + ' 筆訂單還沒輸入通關碼，他們可能進不了社群。' : n + ' 筆訂單現在不能輸入通關碼，也填不了取貨門市。', '',
+    '怎麼處理：打開「團購管理總表」的「設定」，把上面寫的填好。不用這個功能的話，通關碼那 5 格都清空。']));
 }
 
 /** 同一個人 1 小時內把很多筆改成取消、退款，或把已對好帳的退回去：可能是按錯。馬上復原的不算 */
@@ -5276,6 +5487,7 @@ function setup() {
     if (s && s.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(s);
   });
 
+  addGateRows_();
   readOrders_(); // 檢查「訂單」欄位正確
   Logger.log('setup 完成。總表：' + ss.getUrl() + '　管理員：' + owner);
 }

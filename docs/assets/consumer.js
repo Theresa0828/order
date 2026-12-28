@@ -94,13 +94,14 @@
       mockSuggestions: [
         { label: '有好幾筆訂單的人', email: 'demo.buyer@gmail.com' },
         { label: '都弄好、可以取貨的人', email: 'ready.buyer@gmail.com' },
+        { label: '要輸入社群通關碼的人', email: 'pack31@example.com' },
         { label: '查不到訂單的人', email: 'nobody@gmail.com' },
       ],
     });
   }
 
   // 有新版本時（common.js 的 checkNew）：用電話查的、填到一半的，不要自動更新
-  GB.page.unsaved = () => (byPhone ? '要再打一次手機和末五碼。' : pc.val || storeDraft.code || storeDraft.name || draftImg.size || Array.from(drafts.values()).some(Boolean) ? '打到一半的內容會不見。' : '');
+  GB.page.unsaved = () => (byPhone ? '要再打一次手機和末五碼。' : pc.val || storeDraft.code || storeDraft.name || jc.val || draftImg.size || Array.from(drafts.values()).some(Boolean) ? '打到一半的內容會不見。' : '');
   GB.page.hold = () => mapOpened || storeEditing.size > 0 || tc.no || !!tc.again;
 
   // 團主預覽（consumer.html?as=訂單編號）：看這位消費者用 Gmail 登入／用電話查時看到的畫面
@@ -109,7 +110,7 @@
   let pvSkip = false; // 團主預覽時，跳過「先填手機和門市」直接看訂單
   function previewRes() {
     const orders = pvMode === 'phone' ? pv.phoneOrders : pv.emailOrders;
-    return { preview: true, email: pvMode === 'phone' ? '' : pv.email, phone: pvMode === 'phone' ? pv.phone : '', settings: pv.settings, orders, board: pv.board };
+    return { preview: true, email: pvMode === 'phone' ? '' : pv.email, phone: pvMode === 'phone' ? pv.phone : '', settings: pv.settings, community: pv.community, orders, board: pv.board };
   }
   async function loadPreview(quiet) {
     if (quiet !== true) clear(view).appendChild(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), '讀取中'));
@@ -175,6 +176,7 @@
       const wait = p === '待對帳';
       return { at: wait ? 0 : o.packing ? 3 : 2, bad: !wait, todo: true, store, pill: ['電話要改', 'red'], tab: wait ? 'pay' : 'ok', msg: ['bad', '⚠ 電話' + o.phoneBad, '請在下面改成正確的手機，不然團主沒辦法寄出'] };
     }
+    if (o.codeNeed) return { at: p === '待對帳' ? 0 : o.packing ? 3 : 2, todo: true, store, pill: ['請輸入通關碼', 'o'], tab: p === '待對帳' ? 'pay' : 'ok', msg: ['act', '👉 請輸入社群通關碼', '輸入後，才能填取貨門市'] };
     if (o.storeBad && s !== '缺貨' && s !== '已出貨') {
       const wait = p === '待對帳';
       return { at: wait ? 0 : o.packing ? 3 : 2, bad: !wait, todo: true, store, pill: ['門市要改', 'red'], tab: wait ? 'pay' : 'ok', msg: ['bad', '⚠ 店號和店名對不起來', '請在下面選出正確的門市，不然團主沒辦法寄出'] };
@@ -282,7 +284,7 @@
   const storeLabel = (code, name) => '全家' + String(name || '').replace(/^全家(便利商店)?/, '') + '（' + code + '）';
 
   // 還沒填門市、還能填的訂單（最上面的填門市區塊一次填這些）
-  const needStore = (orders) => (orders || []).filter((x) => !x.storeCode && !x.storeLocked && x.payStatus !== '已取消' && x.payStatus !== '已退款');
+  const needStore = (orders) => (orders || []).filter((x) => !x.storeCode && !x.storeLocked && !x.codeNeed && x.payStatus !== '已取消' && x.payStatus !== '已退款');
   /** 訂單裡缺的東西。客人沒弄好就看不到訂單（見 locked），所以只有團主預覽按「跳過」時會看到 */
   const needRow = (text, btn, quiet) => h('div', { class: 'store-now' }, h('b', { class: 'grow' }, text), h('button', { class: 'btn sm' + (quiet ? '' : ' go'), type: 'button', onclick: toGate }, btn + ' ›'));
   function storeBox(o, pr) {
@@ -469,13 +471,64 @@
       h('p', { class: 'fine pc-for' }, groups.size > 1 ? '你的訂單填了 ' + groups.size + ' 支手機，先核對這支：' : '核對的訂單：', names.join('、')),
       GB.MOCK && !GB.PREVIEW_AS ? h('div', { class: 'row pc-try' }, tryPhones().map(([t, v]) => h('button', { class: 'btn sm', type: 'button', onclick: () => { pc.val = v; pc.res = null; input.value = v; draw(); } }, t))) : null);
   }
+  // ---------- 社群通關碼 ----------
+  // 有些團的人要先加入 LINE 社群：社群的歡迎訊息和公告上有通關碼，輸入對了才能填門市（後端也會擋）。通關碼不會傳到這裡
+  const jc = { val: '', skip: false, done: false, busy: false, asked: false }; // skip＝先處理其他訂單；done＝這次輸入對了（上面的進度留著這一格）
+  const needCode = (orders) => (orders || []).filter((o) => o.codeNeed && alive(o));
+  function codeCard(list) {
+    // 頁面開著時才變成要輸入的（例：他改了手機）：手上沒有邀請網址，重新拿一次，不要說成「準備中」
+    if (last.community) jc.asked = false;
+    else if (!last.preview && !jc.asked) {
+      jc.asked = true;
+      setTimeout(() => load(true), 0);
+      return h('div', { class: 'loading' }, h('span', { class: 'spinner' }), '讀取中');
+    }
+    const c = last.community || {};
+    const input = h('input', { class: 'jc-in', id: 'jc-in', type: 'text', maxlength: 60, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: '打通關碼', 'aria-describedby': 'jc-say', value: jc.val });
+    const say = h('p', { class: 'jc-say', id: 'jc-say', role: 'alert' });
+    const btn = h('button', { class: 'btn go big full', type: 'submit' }, '送出通關碼');
+    input.addEventListener('input', () => { jc.val = input.value; say.textContent = ''; });
+    const submit = async (e) => {
+      e.preventDefault();
+      if (jc.busy) return;
+      if (!input.value.trim()) { say.textContent = '請打通關碼'; input.focus(); return; }
+      if (GB.PREVIEW_AS) { GB.toast('這是預覽畫面，不能代替消費者輸入', true); return; }
+      jc.busy = btn.disabled = input.disabled = true;
+      btn.textContent = '比對中…';
+      try {
+        const res = await storeApi('joinCode', { code: input.value });
+        putOrders(res.orders);
+        jc.val = ''; jc.done = true; jc.busy = false;
+        render();
+        window.scrollTo(0, 0);
+        GB.toast(needStore(last.orders).length ? '通關碼正確，接著填取貨門市' : '通關碼正確，謝謝！');
+      } catch (err) {
+        jc.busy = btn.disabled = input.disabled = false;
+        btn.textContent = '送出通關碼';
+        say.textContent = err.message;
+        input.focus();
+      }
+    };
+    return h('div', { class: 'jc' },
+      h('div', { class: 'jc-step' },
+        h('h3', null, h('span', { class: 'jc-n' }, '1'), '加入 LINE 社群'),
+        c.url ? h('a', { class: 'btn full jc-line', href: c.url, target: '_blank', rel: 'noopener noreferrer' }, '點此進入💧一滴成島💧社群') : h('p', { class: 'fine' }, '社群連結還在準備中，請晚一點再回來'),
+        c.pw ? h('div', { class: 'jc-pw' }, h('span', { class: 'grow' }, '加入密碼 ', h('b', null, c.pw)), h('button', { class: 'btn', type: 'button', onclick: () => copy(c.pw, '複製好了，加入社群時貼上') }, '複製密碼')) : null,
+        h('p', { class: 'fine' }, '已經在社群裡的人，直接做第 2 步')),
+      h('form', { class: 'jc-step', onsubmit: submit },
+        h('h3', null, h('span', { class: 'jc-n' }, '2'), h('label', { for: 'jc-in' }, '輸入通關碼')),
+        h('p', { class: 'jc-where' }, '通關碼在社群歡迎訊息，或最上面的公告'),
+        c.ready ? [input, say, btn] : h('p', { class: 'jc-wait' }, '⏳ 通關碼還在準備中。加入社群後，請晚一點再回來輸入')),
+      GB.MOCK && !GB.PREVIEW_AS && c.ready ? h('div', { class: 'row pc-try' }, [['試試：打對', '示範通關碼'], ['試試：打錯', '不是這個']].map(([t, v]) => h('button', { class: 'btn sm', type: 'button', onclick: () => { jc.val = input.value = v; } }, t))) : null);
+  }
+
   // ---------- 確認取貨時間 ----------
   // 團主選好寄出日，就問他那幾天能不能去取。同一天寄的一起問；團主改日期會再問一次
   const tc = { again: '', no: false, after: '' }; // again＝他自己按「改」的那個日期；no＝正在填「這次不方便」
   const shipKey = (o) => (o.ship ? o.ship.date + '|' + o.ship.arrive : '');
   const askTime = (o) => !!o.ship && o.ship.open && !o.ship.ans;
   const needTime = (orders) => { // 一次問一個日期，早寄的先問
-    const list = (orders || []).filter((o) => askTime(o) || (tc.again && o.ship && o.ship.open && shipKey(o) === tc.again)).sort((a, b) => shipKey(a).localeCompare(shipKey(b)));
+    const list = (orders || []).filter((o) => !(o.codeNeed && jc.skip)).filter((o) => askTime(o) || (tc.again && o.ship && o.ship.open && shipKey(o) === tc.again)).sort((a, b) => shipKey(a).localeCompare(shipKey(b)));
     const k = tc.again || (list[0] && shipKey(list[0]));
     return list.filter((o) => shipKey(o) === k);
   };
@@ -541,7 +594,7 @@
   }
 
   // 和這筆填錯成一樣的其他訂單：改一次，一起改
-  const sameWrong = (o) => (o.storeBad ? last.orders.filter((x) => x.orderId !== o.orderId && x.storeBad && !x.storeLocked && x.storeCode === o.storeCode && x.storeName === o.storeName) : []);
+  const sameWrong = (o) => (o.storeBad ? last.orders.filter((x) => x.orderId !== o.orderId && x.storeBad && !x.storeLocked && !x.codeNeed && x.storeCode === o.storeCode && x.storeName === o.storeName) : []);
 
   const bare = (n) => toHalf(n).replace(/\s+/g, '').replace(/臺/g, '台').replace(/^(全家便利商店|全家)/, '').replace(/(門市|店)$/, '');
   const nameIs = (a, b) => bare(a) === bare(b);
@@ -909,19 +962,21 @@
     return box;
   }
 
-  // ---------- 進來先做：手機 → 門市 →（團主選好寄出日的話）取貨時間 ----------
+  // ---------- 進來先做：手機 →（有些團）社群通關碼 → 門市 →（團主選好寄出日的話）取貨時間 ----------
   // 一頁只放一件事；都好了才看得到訂單。回傳現在要做的那一件（null＝都好了）
   function gateOf(orders) {
     const bad = viaPhone() ? [] : orders.filter((o) => o.phoneBad && alive(o) && (pc.again || !askedLeader(o)));
-    if (bad.length) return { at: 0, orders: bad, title: '改一下手機號碼', sub: '包裹到店會傳簡訊，錯一碼就收不到', body: () => phoneBox(bad[0]) };
+    if (bad.length) return { at: 'tel', orders: bad, title: '改一下手機號碼', sub: '包裹到店會傳簡訊，錯一碼就收不到', body: () => phoneBox(bad[0]) };
     const tel = needPhone(orders);
-    if (tel.length) return { at: 0, orders: tel, body: () => phoneCard(tel) };
-    const wrong = orders.filter((o) => o.storeBad && alive(o) && o.shipStatus !== '缺貨');
-    if (wrong.length) return { at: 1, orders: [wrong[0]], title: '門市要再確認一次', sub: '店號和店名不是同一間', body: () => storeBox(wrong[0], progress(wrong[0])) };
+    if (tel.length) return { at: 'tel', orders: tel, body: () => phoneCard(tel) };
+    const code = jc.skip ? [] : needCode(orders);
+    if (code.length) return { at: 'code', orders: code, title: '先加入 LINE 社群', sub: '到貨、出貨的通知都在社群裡。輸入社群的通關碼，就能填取貨門市', body: () => codeCard(code) };
+    const wrong = orders.filter((o) => o.storeBad && alive(o) && !o.codeNeed && o.shipStatus !== '缺貨');
+    if (wrong.length) return { at: 'store', orders: [wrong[0]], title: '門市要再確認一次', sub: '店號和店名不是同一間', body: () => storeBox(wrong[0], progress(wrong[0])) };
     const need = needStore(orders);
-    if (need.length) return { at: 1, orders: need, title: '填取貨門市', body: () => storeForm(need[0], progress(need[0]), true) };
+    if (need.length) return { at: 'store', orders: need, title: '填取貨門市', body: () => storeForm(need[0], progress(need[0]), true) };
     const time = needTime(orders);
-    if (time.length) return { at: 2, orders: time, title: tc.no ? '這次不方便取貨' : '這幾天能去取貨嗎？', sub: '包裹會寄到 ' + Array.from(new Set(time.map((o) => storeLabel(o.storeCode, o.storeName).replace(/（.*$/, '')))).join('、'), body: () => timeCard(time) };
+    if (time.length) return { at: 'time', orders: time, title: tc.no ? '這次不方便取貨' : '這幾天能去取貨嗎？', sub: '包裹會寄到 ' + Array.from(new Set(time.map((o) => storeLabel(o.storeCode, o.storeName).replace(/（.*$/, '')))).join('、'), body: () => timeCard(time) };
     return null;
   }
 
@@ -929,21 +984,24 @@
   const locked = (orders) => (pvSkip && last.preview ? null : gateOf(orders));
 
   function gateView(g) {
-    const step = (label, i) => h('div', { class: 'st' + (i < g.at ? ' done' : i === g.at ? ' now' : ''), 'aria-current': i === g.at ? 'step' : null },
-      h('div', { class: 'dot' }, i < g.at ? '✓' : String(i + 1)), label);
+    const steps = [['tel', '手機'], (jc.done || needCode(last.orders).length) && !jc.skip ? ['code', '通關碼'] : null, ['store', '門市'], needTime(last.orders).length ? ['time', '取貨時間'] : null, ['see', B && see === 'do' ? '完成' : '看訂單']].filter(Boolean);
+    const at = steps.findIndex((s) => s[0] === g.at);
+    const step = ([, label], i) => h('div', { class: 'st' + (i < at ? ' done' : i === at ? ' now' : ''), 'aria-current': i === at ? 'step' : null },
+      h('div', { class: 'dot' }, i < at ? '✓' : String(i + 1)), label);
     const names = Array.from(new Set(g.orders.map((o) => o.productName))).join('、');
     const body = g.body();
     const isCard = body.classList.contains('card'); // 核對手機自己就是一張卡
     return h('div', { class: 'gate' },
-      h('div', { class: 'track', role: 'group', 'aria-label': B && see === 'do' ? '照順序做完' : '都完成就能看訂單' }, (needTime(last.orders).length ? ['手機', '門市', '取貨時間'] : ['手機', '門市']).concat(B && see === 'do' ? '完成' : '看訂單').map(step)),
+      h('div', { class: 'track', role: 'group', 'aria-label': B && see === 'do' ? '照順序做完' : '都完成就能看訂單' }, steps.map(step)),
       isCard ? body : h('section', { class: 'card' },
         g.title ? h('h2', null, g.title) : null,
         g.sub ? h('p', { class: 'gate-sub' }, g.sub) : null,
         body,
         h('p', { class: 'fine gate-for' }, '要寄的訂單：' + names),
-        g.at === 1 && g.orders.length > 1 ? h('p', { class: 'fine' }, '想寄到不同門市？先填一間，進去後可以分開改') : null),
+        g.at === 'store' && g.orders.length > 1 ? h('p', { class: 'fine' }, '想寄到不同門市？先填一間，進去後可以分開改') : null),
       h('div', { class: 'gate-foot' },
         last.preview ? h('button', { class: 'btn', type: 'button', onclick: () => { pvSkip = true; goHome(); } }, '跳過，看他的訂單 ›')
+          : g.at === 'code' && last.orders.some((o) => !o.codeNeed) ? h('button', { class: 'btn', type: 'button', onclick: () => { jc.skip = true; render(); window.scrollTo(0, 0); } }, '先看其他訂單')
           : pc.again || tc.again ? h('button', { class: 'btn', type: 'button', onclick: () => { pc.again = false; tc.again = ''; tc.no = false; goHome(); } }, '先看訂單') : null,
         last.preview ? null : h('button', { class: 'btn ghost', type: 'button', onclick: () => openChat(g.orders[0].orderId, true) }, '填不了？問團主')));
   }
@@ -1219,10 +1277,11 @@
         !pr.closed && !pr.gate && needPhone([o]).length ? needRow('📱 還沒核對手機', '去核對', !!pr.btn) : null,
         pr.asked ? h('button', { class: 'btn full store-pre', type: 'button', onclick: () => { pc.again = true; toGate(o.orderId); } }, '📱 團主改好了，再核對一次') : null,
         show ? whereView(o, l, !fine) : null,
-        o.meet ? null : pr.store ? storeBox(o, pr) : (o.storeCode ? h('div', { class: 'store-now' },
+        o.codeNeed && !pr.closed ? (pr.gate ? null : needRow('💬 還沒輸入社群通關碼', '去輸入', true))
+          : o.meet ? null : pr.store ? storeBox(o, pr) : (o.storeCode ? h('div', { class: 'store-now' },
           h('div', { class: 'grow' }, h('div', { class: 'fine' }, '📍 取貨門市'), h('b', null, storeLabel(o.storeCode, o.storeName)),
             o.storeLocked && !pr.closed ? h('div', { class: 'fine' }, '🔒 已交給好賣+寄送，不能再改。有問題請在下方「訂單問題聯絡」留言') : null)) : null),
-        pr.closed || (pr.gate && !(o.ship && o.ship.ans)) ? null : timeRow(o, show),
+        pr.closed || o.codeNeed || (pr.gate && !(o.ship && o.ship.ans)) ? null : timeRow(o, show),
         o.noteCustomer ? h('div', { class: 'note' }, '團主：' + o.noteCustomer) : null,
         h('div', { class: 'line' }, h('span', null, itemText(o) || o.productName), h('b', null, money(o.amount))),
         isCod(o) && !pr.closed && o.meet !== 'done' ? codLine(o) : null,

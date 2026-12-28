@@ -53,6 +53,11 @@
   const noCheck = (o) => !!o.storeCode && !GB.storeCheck(o).state; // 門市還沒檢查完（正在查，或全家地圖連不上）
   // 手機還沒核對：交給好賣+後就不能改收件手機，所以沒核對不能分批、不能匯出（後端還是舊版就不擋）
   const TEL_WAIT = '手機還沒核對';
+  // 社群通關碼：有些團的人要先輸入，才能填門市（規則在 common.js 的 GB.gate；舊版後端沒有 S.gate＝沒有這個功能）
+  const CODE_WAIT = '還沒輸入通關碼';
+  let GS = null; // 還要輸入的訂單編號，資料一變就重算
+  const codeState = (o) => GB.gate.state(o, S.gate, GS || (GS = GB.gate.need(S.rows, S.gate)));
+  const codeWait = (o) => codeState(o) === 'need' && !closed(o) && !isMeet(o) && (o.shipStatus === '未匯入' || o.shipStatus === '缺貨');
   const telWait = (o) => S.fields.indexOf('phoneCheck') >= 0 && o.shipStatus === '未匯入' && !isMeet(o) && !phoneBad(o) && !GB.phoneOk(o);
   // 取貨時間：團主選寄出日 → 消費者確認那幾天能取貨 → 才能分批（後端還是舊版就沒有這一段）
   const timeOf = (o) => (S.plans ? GB.ship.time(o, S.plans) : null);
@@ -117,6 +122,7 @@
   function heldOne(o) {
     if (isMeet(o)) return '';
     if (hmBack(o)) return '好賣+退件';
+    if (codeWait(o)) return CODE_WAIT;
     if (!o.storeCode) return '還沒填門市';
     if (storeBad(o)) return '門市填錯';
     if (phoneBad(o)) return '電話' + phoneBad(o);
@@ -144,8 +150,8 @@
     if (o.payStatus === '待對帳') return ['待對帳', 'b'];
     if (isMeet(o) && o.shipStatus !== '缺貨') return o.shipStatus === '已出貨' ? ['已面交', 'green'] : ['等面交', 'o'];
     if (o.batch && o.shipStatus !== '已出貨' && o.shipStatus !== '缺貨') return [seqLabel(o) + (o.shipStatus === '未匯入' ? ' 包貨中' : ' 待寄出'), 'o'];
-    if (o.shipStatus === '未匯入' && o.storeCode && held(o)) return [held(o), held(o) === TEL_WAIT || onlyWish(o) ? 'o' : noCheck(o) && !phoneBad(o) ? 'b' : 'red'];
-    if (o.shipStatus === '未匯入') return o.storeCode ? { yes: ['待分批', 'b'], no: ['等下次寄出', 'gray'], wait: ['等他確認時間', 'o'], none: ['等選寄出日', 'b'] }[timeState(o)] : ['等填門市', 'o'];
+    if (o.shipStatus === '未匯入' && o.storeCode && held(o)) return [held(o), held(o) === TEL_WAIT || held(o) === CODE_WAIT || onlyWish(o) ? 'o' : noCheck(o) && !phoneBad(o) ? 'b' : 'red'];
+    if (o.shipStatus === '未匯入') return o.storeCode ? { yes: ['待分批', 'b'], no: ['等下次寄出', 'gray'], wait: ['等他確認時間', 'o'], none: ['等選寄出日', 'b'] }[timeState(o)] : [codeWait(o) ? '等通關碼' : '等填門市', 'o'];
     return ({ '已匯入好賣+': ['已匯入好賣+', 'o'], 已出貨: ['已出貨', 'green'], 缺貨: ['缺貨', 'red'] })[o.shipStatus] || [o.shipStatus, 'gray'];
   }
 
@@ -166,7 +172,7 @@
     Object.keys(S.q).forEach((k) => { S.q[k] = ''; });
     if (S.view === 'backup' || S.view === 'clear') S.view = 'home'; // 這兩頁的清單要重新打開才會再拿
     reindex();
-    WX = null; PID = new Map(); SAME = new Map(); MSG = new Map(); msgWait.clear(); msgQueue.clear();
+    WX = GS = null; S.gate = null; PID = new Map(); SAME = new Map(); MSG = new Map(); msgWait.clear(); msgQueue.clear();
     body = h('div'); doneBox = null; filterBar = null; dateUI = null; IB = null; ibTabs = null;
     clearTimeout(LOG.timer);
     Object.assign(LOG, { key: null, entries: [], next: 0, busy: false, err: '' });
@@ -250,7 +256,7 @@
       return;
     }
     S.fields = res.fields; S.products = res.products.filter((p) => p.enabled !== false); S.allProducts = res.products;
-    S.pay = res.payStatus; S.ship = res.shipStatus; S.user = res.user; S.staff = res.staff || []; S.lastSync = res.lastSync; S.settings = res.settings || {}; GB.pile.hmItem = hmItem(); S.plans = res.plans || null; S.info = res.batchInfo || {};
+    S.pay = res.payStatus; S.ship = res.shipStatus; S.user = res.user; S.staff = res.staff || []; S.lastSync = res.lastSync; S.settings = res.settings || {}; GB.pile.hmItem = hmItem(); S.plans = res.plans || null; S.info = res.batchInfo || {}; S.gate = res.gate || null;
     S.board = (GB.board && res.board) || null; // 舊版後端沒有各團進度
     S.rows = res.rows.map(toObj);
     BK.health = res.backup || null; // 舊版後端沒有備份功能
@@ -318,7 +324,7 @@
       try { res = await GB.api('update', { changes: payload }); } catch (e) { err = e; }
       if (!err && res.results.some((r) => !r.ok)) {
         const why = (k) => res.results.some((r) => r.reason === k);
-        err = { message: why('NOT_PAID') ? '要先對帳成功，才能匯入好賣+／出貨' : why('PHONE_WAIT') ? '手機還沒核對，不能出貨' : why('TIME_WAIT') ? '他還沒確認取貨時間，不能出貨' : why('MEET') ? '這筆是面交，不用交給好賣+' : why('NO_PLAN') ? '還沒選寄出日' : why('SEALED') ? '這包已經貼單或寄出了，不能再改退款' : why('COD') ? '取貨付款的訂單不用對帳，只能改成下單成功、已取消或已退款' : why('MONEY') ? '取貨金額不對，不能出貨，請先按「改單」填應收金額' : why('JOINED') ? '這筆和別筆合成一包，不能只改一筆。要分開就先移出這批，再拆開' : '有人剛改過這筆' };
+        err = { message: why('NOT_PAID') ? '要先對帳成功，才能匯入好賣+／出貨' : why('PHONE_WAIT') ? '手機還沒核對，不能出貨' : why('CODE_WAIT') ? '他還沒輸入社群通關碼，不能出貨。確定他在社群裡，請先按「放行」' : why('TIME_WAIT') ? '他還沒確認取貨時間，不能出貨' : why('MEET') ? '這筆是面交，不用交給好賣+' : why('NO_PLAN') ? '還沒選寄出日' : why('SEALED') ? '這包已經貼單或寄出了，不能再改退款' : why('COD') ? '取貨付款的訂單不用對帳，只能改成下單成功、已取消或已退款' : why('MONEY') ? '取貨金額不對，不能出貨，請先按「改單」填應收金額' : why('JOINED') ? '這筆和別筆合成一包，不能只改一筆。要分開就先移出這批，再拆開' : '有人剛改過這筆' };
       }
       if (err) {
         queue.length = 0;
@@ -449,6 +455,15 @@
     render();
     toast((o.name || o.orderId) + ' 的手機放行了', false, { label: '復原', fn: async () => { if (await put('')) { render(); toast('已復原'); } } });
   }
+  // 社群通關碼：一次放行一筆（他別筆還是要輸入）。on＝false 是取消放行；本人輸入過的不能取消
+  async function okCode(o, on) {
+    if (on && !(await GB.ask((o.name || o.orderId) + ' 不用輸入通關碼，就能填門市。\n\n確定他已經在 LINE 社群裡嗎？不在社群會看不到到貨、出貨的通知。', '放行這一筆'))) return false;
+    const put = (v) => save([{ orderId: o.orderId, version: get(o.orderId).version, fields: { joinOk: v } }]);
+    if (!(await put(on ? '人工' : ''))) return false;
+    render();
+    toast((o.name || o.orderId) + (on ? ' 放行了，可以填門市' : ' 取消放行了，要輸入通關碼'), false, { label: '復原', fn: async () => { if (await put(on ? '' : '人工')) { render(); toast('已復原'); } } });
+    return true;
+  }
   // 取貨時間也一樣：團主問過本人就可以放行。同一個人、同一天寄的一起放行
   async function okTime(o) {
     const t = timeOf(o);
@@ -490,7 +505,7 @@
 
   function render() {
     if (out) return; // 停在登入頁
-    WX = null;
+    WX = GS = null;
     clear(root);
     const all = mine();
     const count = (fn) => all.filter((o) => !closed(o) && fn(o)).length;
@@ -631,6 +646,8 @@
     if (sync.length) hot.push({ hot: true, rank: 1, tag: '暫停更新', text: sync.map((r) => r.productName).join('、') + ' 的表單有問題', verb: '看怎麼處理', go: () => go('todo') });
     if (stuck.length) hot.push({ hot: true, rank: 1, tag: '卡住了', text: tally(stuck, todoWhy).map(([k, n]) => k + '\u00A0' + n + '\u00A0筆').join('、'), verb: '處理這 ' + stuck.length + ' 筆', go: () => go('todo') });
     if (bk) hot.push({ hot: true, rank: 1, tag: '備份', text: bk[0], verb: '看備份', go: () => openBackup() });
+    const gateBad = S.gate && S.gate.bad.length;
+    if (gateBad) hot.push({ hot: true, rank: 1, tag: '通關碼', text: S.gate.on && live.some(codeWait) ? '還沒設定好，客人會卡住' : '還沒設定好', verb: '看要填什麼', go: () => go('store') });
     if (hot.length) blocks.push({ k: 'todo', n: '!', name: '要處理', items: hot }); // 沒有就不用出現
 
     const pay = live.filter(STAGE.pay);
@@ -643,7 +660,7 @@
 
     const st = live.filter(STAGE.store);
     const wrong = st.filter((o) => storeBad(o) || phoneBad(o)).length;
-    blocks.push({ k: 'store', n: '2', name: '門市', go: () => go('store'), items: st.length ? [say(wrong ? wrong + ' 筆填錯了，請他們改' : st.length + ' 筆等客人填，可以貼提醒', () => go('store'))] : [] });
+    blocks.push({ k: 'store', n: '2', name: '門市', go: () => go('store'), items: st.length ? [say(wrong ? wrong + ' 筆填錯了，請他們改' : live.some(codeWait) ? live.filter(codeWait).length + ' 筆還沒輸入社群通關碼' : st.length + ' 筆等客人填，可以貼提醒', () => go('store'))] : [] });
 
     const bt = dueOf(true);
     const open = live.filter(S.plans ? toShip : STAGE.batch);
@@ -769,7 +786,7 @@
   function renderBody() {
     if (!body) return;
     if (S.view === 'backup' || S.view === 'clear') { render(); return; }
-    WX = null;
+    WX = GS = null;
     clear(body);
     // 重新算上方數字
     const all = mine();
@@ -1240,12 +1257,13 @@
 
   // ---------- ② 門市：下單成功、還沒填門市的人 ----------
   function viewStore() {
-    const rows = pick((o) => STAGE.store(o) && !o.storeCode);
+    const rows = pick((o) => STAGE.store(o) && !o.storeCode && !codeWait(o)); // 要先輸入通關碼的，另外列在上面
     const bad = pick((o) => storeBad(o) && !inShip(o));
     const tel = pick((o) => !!phoneBad(o) && !inShip(o));
     const wait = SC.busy ? [] : pick((o) => STAGE.store(o) && noCheck(o));
     body.appendChild(h('p', { class: 'fine pad', id: 'scState' }));
     showStoreState();
+    const locked = gateBox();
     if (tel.length) {
       body.appendChild(h('div', { class: 'card soft-o' },
         h('b', null, '⚠ ' + tel.length + ' 筆電話不對'),
@@ -1291,8 +1309,48 @@
         h('div', { class: 'fine' }, '消費者到查詢頁自己填全家門市（店號＋店名），填好會自動移到 ③ 分批。'),
         h('button', { class: 'btn full', style: 'margin-top:8px', onclick: () => copyReminder(rows) }, '📋 複製提醒文字（' + rows.length + ' 筆），貼到群組')));
     }
-    if (rows.length || !(bad.length + tel.length + wait.length)) list(rows, { key: 'name' }, S.q.store ? '找不到「' + S.q.store + '」' : '下單成功的人都填好門市了！');
+    if (rows.length || !(bad.length + tel.length + wait.length + locked)) list(rows, { key: 'name' }, S.q.store ? '找不到「' + S.q.store + '」' : '下單成功的人都填好門市了！');
     more('還沒對帳、但已經先填好門市', pick((o) => STAGE.pay(o) && !!o.storeCode && !storeBad(o)), { key: 'name', dim: true, showStore: true });
+  }
+
+  /** 社群通關碼：設定沒填好的提醒、誰還沒輸入。回傳還沒輸入的有幾筆 */
+  function gateBox() {
+    const g = S.gate;
+    if (!g) return 0;
+    if (g.bad.length || g.weak) {
+      body.appendChild(h('div', { class: 'card soft-o', id: 'gateBad' },
+        h('b', null, g.bad.length ? '⚠ 社群通關碼還沒設定好' : '⚠ 社群通關碼太好猜'),
+        g.bad.length ? h('ul', { class: 'gt-ul' }, g.bad.map((x) => h('li', null, x))) : null,
+        h('div', { class: 'fine' }, !g.bad.length ? '建議換長一點、有字有數字的，再把社群的歡迎訊息和公告一起改掉。已經輸入過的人不用再輸入。'
+          : (g.on ? '買到的人會卡在這一步，填不了門市。' : '現在沒有開啟，買到的人不用進社群就能填門市。') + '請系統管理者打開「團購管理總表」的「設定」填好，2 分鐘後生效。不用這個功能，就把通關碼那 5 格都清空。')));
+    }
+    if (!g.on || !mine().some((o) => o.product === g.product)) return 0;
+    const all = mine().filter((o) => o.product === g.product && !closed(o));
+    const n = (k) => all.filter((o) => codeState(o) === k).length;
+    const wait = pick(codeWait);
+    const other = n('need') - all.filter(codeWait).length; // 面交、已經交給好賣+的：不用填門市，也就不用輸入
+    if (all.length) body.appendChild(h('p', { class: 'fine pad', id: 'gateTally' }, '🔑 ' + gateName() + ' 共 ' + all.length + ' 筆：輸入過 ' + n('typed') + '・放行 ' + n('pass') + '・以前買過不用 ' + n('free') + '・還沒輸入 ' + all.filter(codeWait).length + (other ? '・不用填門市 ' + other : '')));
+    if (wait.length) {
+      const mails = Array.from(new Set(wait.map((o) => String(o.email || '').trim()).filter(Boolean)));
+      const none = wait.filter((o) => !String(o.email || '').trim()).length;
+      body.appendChild(h('div', { class: 'card soft-o', id: 'gateWait' },
+        h('b', null, '🔑 ' + wait.length + ' 筆還沒輸入社群通關碼，不能填門市'),
+        h('div', { class: 'fine' }, '他們可能還沒進社群，要寄信才看得到。Email 要貼在「密件副本」，不然大家會看到彼此的信箱。' + (none ? '有 ' + none + ' 筆沒有 Email，要另外聯絡。' : '')),
+        h('div', { class: 'gt-two' },
+          h('button', { class: 'btn', type: 'button', disabled: !mails.length, onclick: () => copyText(mails.join(', '), '複製好 ' + mails.length + ' 個 Email，貼到「密件副本」') }, '📋 複製 Email（' + mails.length + ' 個）'),
+          h('button', { class: 'btn', type: 'button', onclick: () => copyText(codeMail(), '複製好了，貼到信裡') }, '📋 複製提醒文字'))));
+      more('看這 ' + wait.length + ' 筆', wait, (o) => ({ key: 'name', showStore: !!o.storeCode, flags: [h('span', { class: 'pill o' }, (o.batch ? seqLabel(o) + ' ' : '') + '還沒輸入通關碼')], actions: [['他在社群了，放行', 'sm', () => okCode(o, true)]] }));
+    }
+    more('放行的', pick((o) => codeState(o) === 'pass'), (o) => ({ key: 'name', dim: true, showStore: true, actions: o.shipStatus === '未匯入' ? [['取消放行', 'sm', () => okCode(o, false)]] : [] }));
+    return wait.length;
+  }
+  // 團名看訂單上的：這一團的「啟用」改成「否」時，pname 只會給代碼
+  const gateName = () => (S.rows.find((o) => o.product === S.gate.product && o.productName) || {}).productName || pname(S.gate.product);
+  /** 寄給還沒進社群的人：不放邀請連結和加入密碼，登入查詢頁才看得到 */
+  function codeMail() {
+    const name = gateName();
+    return '【一滴成島】你買的「' + name + '」還不能寄出，要請你填取貨門市\n\n你好，你有買到「' + name + '」，謝謝你！\n請照下面做，做完才能寄出：\n\n1. 打開訂單查詢頁，用填表單的 Google 帳號登入：\n' + new URL(CONSUMER_URL, location.href).href
+      + '\n2. 照畫面加入 LINE 社群。連結和加入密碼，登入後就看得到\n3. 通關碼在社群歡迎訊息，或最上面的公告。看到後回到查詢頁輸入\n4. 填你要取貨的全家門市\n\n之後的到貨、出貨通知都會發在社群，請不要退出。\n做到一半卡住了，在查詢頁按「填不了？問團主」留言給我們。';
   }
 
   // 群組裡只公布「名字第一個字＋手機末 3 碼」（例：陳 678），依末 3 碼排，好找又不露全名
@@ -1630,8 +1688,8 @@
       + (rows && rows.length ? '\n\n還沒確認的人（名字第一個字＋手機末 3 碼）：\n' + whoList(rows) : '');
   }
   const copyPlan = (code, d, rows, moved) => copyText(planText(code, d, rows, moved));
-  async function copyText(text) {
-    try { await navigator.clipboard.writeText(text); toast('已複製，貼到群組就好'); } catch (e) { GB.tell(text); }
+  async function copyText(text, done) {
+    try { await navigator.clipboard.writeText(text); toast(done || '已複製，貼到群組就好'); } catch (e) { GB.tell(text); }
   }
 
   // 提醒框：原因一樣的寫在一起，人太多只列前 5 個（下面的名單都看得到）
@@ -2086,7 +2144,7 @@
         o.labeledAt ? h('span', { class: 'pill st st-label' }, '貼好') : null,
         out.includes(o) ? h('span', { class: 'pill red' }, '先不寄') : null].filter(Boolean),
       actions: (S.fields.indexOf('refund') >= 0 && !closed(o) && !o.labeledAt && o.shipStatus !== '已出貨' && (refundOf(o) || backOf(o) > 0 || GB.pile.over(o)) ? [[refundOf(o) ? '改退款' : '放退款', 'sm', () => askRefund(o)]] : []).concat(o.shipStatus === '未匯入' || o.shipStatus === '缺貨'
-        ? [phoneBad(o) ? fixPhone(o) : null, held(o) === TEL_WAIT ? ['問過本人，放行', 'sm', () => okPhone(o)] : timeHeld(o) ? ['問過本人，可以取貨', 'sm', () => okTime(o)] : null, storeBad(o) || (noCheck(o) && !SC.busy) ? ['門市沒問題', 'sm', () => okStore(o)] : null,
+        ? [phoneBad(o) ? fixPhone(o) : null, codeWait(o) ? ['他在社群了，放行', 'sm', () => okCode(o, true)] : held(o) === TEL_WAIT ? ['問過本人，放行', 'sm', () => okPhone(o)] : timeHeld(o) ? ['問過本人，可以取貨', 'sm', () => okTime(o)] : null, storeBad(o) || (noCheck(o) && !SC.busy) ? ['門市沒問題', 'sm', () => okStore(o)] : null,
           ['不能取貨，移出', 'sm', () => moveOut(o, b, true)], ['移出這批', 'sm', () => moveOut(o, b)]].filter(Boolean)
         : !inHm(o) || closed(o) ? []
           : !o.shipNo ? [['不能取貨，移出', 'sm', () => moveOut(o, b, true)], ['移出這批', 'sm', () => moveOut(o, b)]]
@@ -2914,6 +2972,9 @@
       cod(o) ? null : ['後五碼', o.payLast5 || '沒填'], o.haomaiNo ? ['好賣+訂單編號', o.haomaiNo] : null, o.hmStore ? ['好賣+取件門市', o.hmStore] : null, o.payAmount !== '' ? ['他填匯款', money(o.payAmount) + (String(o.amountCheck).indexOf('不符') === 0 ? '　' + o.amountCheck : '')] : null,
       o.payRaw ? ['原文', o.payRaw] : null, o.payTime ? ['匯款時間', o.payTime] : null,
       ['姓名', o.name], ['電話', (o.phone || '沒填') + (GB.phoneOk(o) ? (/｜團主$/.test(o.phoneCheck) ? '　✓ 團主放行' : '　✓ 本人核對過 ' + GB.phoneOk(o).slice(5, 16)) : telWait(o) && !closed(o) ? '　⚠ 還沒核對，不能出貨' : '')], o.social ? ['脆／LINE', o.social + (o.notify ? '（' + o.notify + ' 通知）' : '')] : null,
+      codeState(o) ? ['社群通關碼', codeState(o) === 'typed' ? '✓ 本人輸入過 ' + GB.gate.at(o).slice(5, 16) : codeState(o) === 'free' ? '不用輸入（以前買過，或別筆輸入過）'
+        : codeState(o) === 'pass' ? ['✓ 團主放行　', o.shipStatus === '未匯入' && !closed(o) ? h('button', { class: 'btn sm', type: 'button', onclick: async () => { if (await okCode(o, false)) close(); } }, '取消放行') : null]
+          : codeWait(o) ? ['⚠ 還沒輸入，不能填門市　', h('button', { class: 'btn sm', type: 'button', onclick: async () => { if (await okCode(o, true)) close(); } }, '放行')] : '還沒輸入（這筆不用填門市）'] : null,
       ['取貨門市', (storeLabel(o) || '還沒填') + ({ ok: '　✓ 對過了', manual: '　✓ 你按過沒問題', bad: '　⚠ 店號和店名對不起來' }[GB.storeCheck(o).state] || '')],
       S.plans && ok(o) && timeOf(o) ? ['取貨時間', GB.ship.text(timeOf(o).ship) + '寄、' + GB.ship.text(timeOf(o).arrive) + '到店　' + ({ 可以: timeOf(o).extra === '團主' ? '✓ 團主放行' : timeOf(o).extra === '延後' ? '✓ 改晚幾天寄，他沒說不方便' : '✓ 他說可以', 不行: '✗ 他說不方便' + (timeOf(o).extra ? '，' + GB.ship.text(timeOf(o).extra) + '以後可以' : '') }[timeOf(o).ans] || '⚠ 還沒確認')] : null,
       GB.storeCheck(o).state === 'ok' && GB.storeCheck(o).official ? ['門市地址', GB.storeCheck(o).official.addr] : null, o.batch ? ['出貨批次', seqLabel(o) + (o.packedAt ? '・包好了' : '') + (o.labeledAt ? '・貼好了' : '')] : null, o.join ? ['合成一包', ['和 ' + otherIds(o) + ' 裝同一包　', o.batch ? '（要拆開，先移出這批）' : h('button', { class: 'btn sm', type: 'button', onclick: async (e) => { e.currentTarget.disabled = true; if (await setJoin([[o.orderId]], false)) close(); else e.target.disabled = false; } }, '拆開，分開寄')]] : null, hasWish() ? ['取貨方式', wayRow(o, () => close())] : null, o.store ? ['表單上寫的門市', o.store] : null, o.buyerNote ? ['他的備註', o.buyerNote] : null,
@@ -3339,6 +3400,7 @@
     const p = String(v || '').split('｜');
     if (p.length < 2) return v;
     if (label === '取貨時間確認') return GB.ship.md(p[0]) + ' 寄・' + GB.ship.md(p[1]) + ' 到店，' + (p[2] === '可以' ? '可以取貨' : p[2] === '不行' ? '不方便' : '等他確認') + (p[4] === '團主' ? '（團主放行）' : p[4] === '延後' ? '（團主改晚幾天寄）' : p[4] ? '，' + GB.ship.md(p[4]) + ' 以後可以' : '');
+    if (label === '社群通關碼') return p[0];
     return label === '手機核對' ? (p[2] === '團主' ? '團主放行' : '本人核對過') : v;
   }
   function logCard(g, inOrder) {
