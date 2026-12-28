@@ -1594,5 +1594,6 @@ button.mo-d { cursor: pointer; color: var(--ink); background: #fff; border-color
 .bs-sw small { display: block; font-size: 14px; color: #5B554F; }
 
 @media (max-width: 350px) {
+  .gate .track .st { font-size: 13px; } /* 有五步時，「取貨時間」要在同一行 */
   .tp-p b { font-size: 32px; } .tp-l, .tp-t { font-size: 13px; } .tp-l { gap: 1px; } .tp-t { padding: 1px 4px; } .leg .leg-big { font-size: 21px; } .tps { grid-template-columns: 1fr 10px 1fr 10px 1fr; } .rt-st b, .rt-st.now b { font-size: 13px; } .tl-h b { font-size: 13px; } .tl-b .pick .ic { display: none; } .tl-n { font-size: 17px; } .tl-k { gap: 3px; } .tl-k .tl-s { padding: 0 2px; }
 }
