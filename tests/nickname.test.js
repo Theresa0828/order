@@ -50,6 +50,8 @@ const links = (p) => p.all('a').filter((a) => String(a.attrs.href || '').include
     const card = p.all('.nk .nk-card')[0];
     assert.strictEqual(card.attrs['aria-label'], '請用 Threads ID 當社群暱稱');
     assert.strictEqual(card.attrs.role, 'alertdialog');
+    const how = p.all('#' + card.attrs['aria-describedby'])[0];
+    assert.ok(how.textContent.includes('沒有脆的人，用姓氏＋手機末 3 碼，例：沈123'), how.textContent);
   });
 
   await test('按「確認」才打開社群，網址就是團主填的那個；打開後提示會收掉', async () => {

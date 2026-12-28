@@ -498,7 +498,8 @@
           h('b', { class: 'nk-id' }, h('span', { class: 'nk-word', 'data-t': 'Threads ID' }, 'Threads ID'), ring),
           h('span', null, '當社群暱稱')),
         h('div', { class: 'nk-demo', 'aria-hidden': 'true' }, h('small', null, '社群暱稱'), h('span', { class: 'nk-type' }, 'abc_123')),
-        h('p', { class: 'nk-how', id: 'nk-how' }, 'Threads ID 就是你脆個人頁上的英文帳號'),
+        h('div', { class: 'nk-how', id: 'nk-how' },
+          [['Threads ID 就是', '你脆個人頁上的英文帳號'], ['沒有脆的人，', '用姓氏＋手機末 3 碼，', '例：沈123']].map((p) => h('p', null, p.map((t) => h('span', null, t))))), // 一段一段換行，不要拆開詞
         h('div', { class: 'nk-btns' },
           pw ? h('div', { class: 'jc-pw', 'aria-live': 'polite' }, h('span', { class: 'grow' }, '加入密碼 ', h('b', null, pw)), copied) : null,
           go, back)));
