@@ -3,7 +3,7 @@
   'use strict';
   if (window.APP_CONFIG && window.APP_CONFIG.API_URL) return;
 
-  const KEY = 'gb_mock_v34';
+  const KEY = 'gb_mock_v35';
   const STAFF = [{ email: 'sys@demo.tw', name: '小系', role: '系統管理者' }, { email: 'admin@demo.tw', name: '小主', role: '團主' }, { email: 'helper@demo.tw', name: '小幫', role: '出貨幫手' }];
   const ADMINS = ['sys@demo.tw', 'admin@demo.tw']; // 系統管理者和團主一樣，另外多一個「清除測試團」
   const HELPERS = ['helper@demo.tw']; // 出貨幫手：只能用出貨幫手頁
@@ -11,9 +11,9 @@
   const FIELDS = ['orderId', 'product', 'productName', 'sourceRow', 'formTime', 'rawEmail', 'email', 'name', 'phone', 'variant', 'qty', 'amount',
     'payLast5', 'payAmount', 'payTime', 'expected', 'payRaw', 'social', 'notify', 'store', 'buyerNote', 'payStatus', 'shipStatus', 'noteCustomer', 'noteInternal',
     'amountCheck', 'changed', 'sourceMissing', 'importedAt', 'updatedAt', 'updatedBy', 'version', 'haomaiNo', 'haomaiAt',
-    'storeCode', 'storeName', 'storeAt', 'exportedAt', 'hmStore', 'shipNo', 'batch', 'seq', 'packedAt', 'labeledAt', 'storeCheck', 'origin', 'edited', 'phoneCheck', 'shipAsk', 'refund', 'join', 'deliver', 'noCut', 'wishSeen', 'payWay'];
+    'storeCode', 'storeName', 'storeAt', 'exportedAt', 'hmStore', 'shipNo', 'batch', 'seq', 'packedAt', 'labeledAt', 'storeCheck', 'origin', 'edited', 'phoneCheck', 'shipAsk', 'refund', 'join', 'deliver', 'noCut', 'wishSeen', 'payWay', 'joinOk'];
   const LABELS = {
-    payWay: '收款方式',
+    joinOk: '社群通關碼', payWay: '收款方式',
     deliver: '取貨方式', noCut: '沒先扣21', wishSeen: '特別要求已看', join: '合成一包', refund: '隨包裹退款', shipAsk: '取貨時間確認', payStatus: '對帳狀態', shipStatus: '好賣+出貨狀態', batch: '出貨批次', seq: '批次序號', packedAt: '包好時間', labeledAt: '貼單時間', storeCheck: '門市檢查', haomaiNo: '好賣+訂單編號', storeCode: '全家店號', storeName: '全家店名', shipNo: '寄件編號', hmStore: '好賣+取件門市', noteCustomer: '給消費者備註', noteInternal: '內部備註', email: '查詢Email', changed: '內容已變動',
   };
   const EDIT_LABELS = { name: '姓名', phone: '電話', social: '社群帳號', notify: '通知方式', variant: '款式', qty: '數量', amount: '應付金額', expected: '應匯金額', payLast5: '匯款末五碼', payAmount: '匯款金額', payTime: '匯款時間', buyerNote: '消費者備註' };
@@ -249,6 +249,17 @@
     set('F-0010', Object.assign(who('金額空', 24), { qty: '', amount: '', expected: '', payRaw: '數量填「看照片」', phoneCheck: '0900001024｜' + now() })); // 數量看不懂：要團主改單
     set('F-0011', { rawEmail: 'fish.lin@yahoo.com.tw', email: 'fish.lin@yahoo.com.tw' }); // 不是 Gmail：要團主幫他改查詢 Gmail，或代填門市
     set('F-0012', { payStatus: '已取消' });
+    // F 團的社群通關碼（假的，設定在下面的 gate）：12/20 20:30 以後下單的要先輸入。三種人：只買第二波、兩波都買、只買第一波（F-0002、F-0003 那位）
+    const late = (n, o) => { const r = fakeRow(PRODUCTS.find((p) => p.code === 'F'), n - 1); Object.assign(r, { [F.formTime]: '2026-12-20 20:3' + (n % 10) + ':10', [F.importedAt]: '2026-12-20 21:00:00', [F.qty]: 1, [F.amount]: 450, [F.expected]: 455, [F.buyerNote]: '' }); Object.keys(o).forEach((k) => { r[F[k]] = o[k]; }); rows.push(r); return r; };
+    const seedF = seed;
+    const wave2 = who('只二波', 31);
+    late(15, wave2); late(16, wave2); // 只買第二波，兩筆：輸入一次兩筆都好
+    late(17, who('兩波買', 32)); // 第一波也買過：不用輸入
+    set('F-0013', who('兩波買', 32));
+    late(18, who('也二波', 33));
+    late(19, Object.assign(who('放行過', 34), { joinOk: '團主放行｜2026-12-20 22:00:00' }));
+    late(20, Object.assign(who('輸入過', 35), { joinOk: '本人輸入｜2026-12-20 21:30:00' }));
+    seed = seedF;
     // 改過單、補單各一筆，更動紀錄裡看得到
     const ed = rows.find((r) => r[F.orderId] === 'A-0025');
     const was = { name: ed[F.name], qty: 1, amount: 450, expected: 434 };
@@ -259,6 +270,7 @@
     rows.push(extra);
     const why = ['客人私訊要多買 1 組，已補匯 450', '表單關了，客人私訊補單'];
     return {
+      gate: { product: 'F', since: '2026-12-20 20:30:00', code: '示範通關碼', url: 'https://line.me/ti/g2/DEMO', pw: 'demo1234' }, // 真的那五格在「設定」工作表，不在這裡
       rows, plans, binfo: { C2: { noAt: now() } }, // C2 今天剛拿到寄件編號
       log: [[now(), '自動更新', '同步新增', '', '', '', '預覽資料 ' + rows.length + ' 筆'],
         ...[['數量', was.qty, 2], ['應付金額', was.amount, 900], ['應匯金額', was.expected, 884], ['匯款金額', 434, 884]].map(([k, x, y]) => ['2026-12-16 18:30:12', 'sys@demo.tw', '手動改單', 'A-0025', k, String(x), String(y), why[0]]),
@@ -285,7 +297,7 @@
         ['2026-12-13 19:10:05', 'D-0003', '狀態', 'admin@demo.tw', '處理完'],
         [now(), 'T-0002', '消費者', '消費者（buyer001t@gmail.com）', '測試留言'],
       ],
-      nextRow: { A: 42, B: 42, C: 42, D: 42, E: 42, F: 16, U: 3 },
+      nextRow: { A: 42, B: 42, C: 42, D: 42, E: 42, F: 22, U: 3 },
     };
   }
 
@@ -303,7 +315,7 @@
       storeCode: String(r[F.storeCode] || ''), storeName: String(r[F.storeName] || ''),
       storeHint: r[F.storeCode] ? null : (() => { const x = storeHint(r[F.store]); return x.code || x.name ? x : null; })(),
       storeBad: storeState(r).state === 'bad' && !storeLocked(r) ? { official: storeState(r).official, byName: storeState(r).byName } : null,
-      storeLocked: !!storeLocked(r), phoneBad: phoneAsk(r), phoneOk: !!phoneChecked(r), ship: publicShip(r, db), shipAgain: r[F.payStatus] === '下單成功' && !isMeet(r) && r[F.shipStatus] === '未匯入' && !!shipMark(r).ship && !shipTime(r, db), hmStore: String(r[F.hmStore] || ''), shipNo: String(r[F.shipNo] || ''), packing: !!String(r[F.batch] || ''),
+      storeLocked: !!storeLocked(r), codeNeed: !storeLocked(r) && codeNeed(db, r), phoneBad: phoneAsk(r), phoneOk: !!phoneChecked(r), ship: publicShip(r, db), shipAgain: r[F.payStatus] === '下單成功' && !isMeet(r) && r[F.shipStatus] === '未匯入' && !!shipMark(r).ship && !shipTime(r, db), hmStore: String(r[F.hmStore] || ''), shipNo: String(r[F.shipNo] || ''), packing: !!String(r[F.batch] || ''),
       together: packRows(db, r).length, meet: !isMeet(r) ? '' : r[F.shipStatus] === '已出貨' ? 'done' : 'wait', payUnits: GB.pile.units(packRows(db, r).map(objOf)), codItem: isCod(r) ? GB.pile.due(packRows(db, r).map(objOf)) : null, noteCustomer: r[F.noteCustomer], haomaiNo: r[F.haomaiNo] || '', name: maskName(r[F.name]), phone: maskPhone(r[F.phone]), updatedAt: r[F.updatedAt],
       msgs: (db.msgs || []).filter((m) => m[1] === r[F.orderId] && (m[2] === '消費者' || m[2] === '團主')).map((m) => Object.assign({ t: m[0], me: m[2] === '消費者', x: m[4] }, m[5] ? { img: m[5] } : {})),
     };
@@ -473,6 +485,46 @@
     if (s === '已匯入好賣+' || s === '已出貨') return '團主已經交給好賣+寄送，要改門市請在「訂單問題聯絡」留言給團主';
     return '';
   }
+  // ---------- 社群通關碼（和 Code.gs 的 gate_、codeNeed_、apiJoinCode_ 一樣的規則）----------
+  const NO_STORE = '還沒填全家門市';
+  const CODE_CAP = 10;
+  const codeFails = {};
+  const codeKey = (v) => toHalf(String(v == null ? '' : v).slice(0, 200)).toLowerCase().replace(/[\s\u200B-\u200D\u2060\uFEFF\uFE0F"'“”‘’「」『』]/g, '').replace(/^通關碼(是|:)?/, '');
+  function gateOf(db) {
+    const c = db.gate || {};
+    const bad = [];
+    const any = [c.product, c.since, c.code, c.url, c.pw].some(Boolean);
+    if (any && !/^[A-Z]$/.test(c.product || '')) bad.push('「通關碼：哪一團」還沒填');
+    if (any && !/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(c.since || '')) bad.push('「通關碼：什麼時候開始」還沒填');
+    const on = any && !bad.length;
+    if (any && !codeKey(c.code)) bad.push('「通關碼」還沒填');
+    if (any && !/^https:\/\/line\.me\//.test(c.url || '')) bad.push('「社群邀請網址」' + (c.url ? '要是 https://line.me/ 開頭的網址' : '還沒填'));
+    if (any && !c.pw) bad.push('「社群加入密碼」還沒填');
+    const k = codeKey(c.code);
+    return { on, product: c.product || '', since: c.since || '', bad, weak: !!k && (k.length < 4 || (/^\d+$/.test(k) && k.length < 6)) };
+  }
+  const codeNeed = (db, r) => { const g = gateOf(db); return g.on && r[F.product] === g.product && GB.gate.need(db.rows.map(objOf), g).has(r[F.orderId]); };
+  const withCommunity = (db, res, orders) => (orders.some((o) => o.codeNeed) ? Object.assign(res, { community: { url: /^https:\/\/line\.me\//.test(db.gate.url || '') ? db.gate.url : '', pw: db.gate.pw || '', ready: !!codeKey(db.gate.code) } }) : res);
+  function joinCode(db, req, isMine, who) {
+    const said = codeKey(req.code);
+    if (!said) return err('BAD_REQUEST', '請輸入通關碼');
+    const g = gateOf(db);
+    const mine = db.rows.filter((r) => g.on && r[F.product] === g.product && isMine(r));
+    const hits = mine.filter((r) => !storeLocked(r) && codeNeed(db, r));
+    if (hits.length) {
+      if (!codeKey(db.gate.code)) return err('STATE', '通關碼還在準備中，請晚一點再回來');
+      const n = codeFails[who] || 0;
+      if (n >= CODE_CAP) return err('LIMIT', '輸錯太多次了，請 6 小時後再試，或留言給團主');
+      if (said !== codeKey(db.gate.code)) {
+        codeFails[who] = n + 1;
+        return err('CODE', '通關碼不對，請照社群最上面的公告再打一次' + (n + 1 < CODE_CAP ? '（還能試 ' + (CODE_CAP - n - 1) + ' 次）' : '。輸錯太多次了，請 6 小時後再試，或留言給團主'));
+      }
+      const t = now();
+      hits.forEach((r) => { r[F.joinOk] = '本人輸入｜' + t; db.log.push([t, who, '消費者輸入通關碼', r[F.orderId], LABELS.joinOk, '', r[F.joinOk]]); });
+      save(db);
+    }
+    return { ok: true, count: hits.length, orders: mine.map((r) => publicOrder(r, db)) };
+  }
   function storeHint(raw) {
     const s = toHalf(raw);
     const m = s.match(/(^|\D)(\d{6})(\D|$)/);
@@ -534,7 +586,8 @@
     const wrong = storeState(r).state === 'bad' ? r[F.storeCode] + ' ' + r[F.storeName] : '';
     const why = storeLocked(r);
     if (why) return err('STATE', why);
-    const targets = [r].concat(req.applyAll === true ? db.rows.filter((x) => x !== r && isMine(x) && (!x[F.storeCode] || (wrong && x[F.storeCode] + ' ' + x[F.storeName] === wrong)) && !storeLocked(x)) : []);
+    if (codeNeed(db, r)) return err('CODE', '請先輸入 LINE 社群的通關碼，才能填取貨門市。請重新整理這一頁');
+    const targets = [r].concat(req.applyAll === true ? db.rows.filter((x) => x !== r && isMine(x) && (!x[F.storeCode] || (wrong && x[F.storeCode] + ' ' + x[F.storeName] === wrong)) && !storeLocked(x) && !codeNeed(db, x)) : []);
     let n = 0;
     targets.forEach((x) => {
       if (String(x[F.storeCode]) === code && String(x[F.storeName]) === name) return;
@@ -559,7 +612,7 @@
   }
   function dataProblem(r) {
     if (/【好賣\+退件/.test(r[F.noteInternal])) return '好賣+退過這筆，改好後要先按「改好了」';
-    if (!/^\d{6}$/.test(String(r[F.storeCode]))) return '還沒填全家門市';
+    if (!/^\d{6}$/.test(String(r[F.storeCode]))) return NO_STORE;
     const state = storeState(r).state;
     if (state === 'bad') return '店號和店名對不起來，要先改好門市';
     if (!state) return '門市還沒檢查完';
@@ -714,7 +767,7 @@
       const bad = rs.length !== joinIds(r).length ? '另一筆不在一起了' : samePack(rs);
       if (bad) return '合成一包，但 ' + bad + '，改好或先拆開';
     }
-    for (const x of rs) { const why = fn(x); if (why) return x === r ? why : '合成一包的 ' + x[F.orderId] + ' ' + why; }
+    for (const x of rs) { let why = fn(x); if ((!why || why === NO_STORE) && codeNeed(db, x)) why = '還沒輸入社群通關碼'; if (why) return x === r ? why : '合成一包的 ' + x[F.orderId] + ' ' + why; }
     return codBad(rs);
   }
   function joinOrders(db, req, email) {
@@ -1025,7 +1078,7 @@
   }
 
   // ---------- 備份（和 Code.gs 一樣的規則，簡化版；「假裝出事」只有試用版有）----------
-  const BK_SKIP = { storeCheck: 1, importedAt: 1, updatedAt: 1, updatedBy: 1, version: 1, phoneCheck: 1, shipAsk: 1 };
+  const BK_SKIP = { storeCheck: 1, importedAt: 1, updatedAt: 1, updatedBy: 1, version: 1, phoneCheck: 1, shipAsk: 1, joinOk: 1 };
   const BK_HIDE = { edited: 1, amountCheck: 1, sourceRow: 1 };
   const copy = (x) => JSON.parse(JSON.stringify(x));
   const ago = (hours) => new Date(Date.now() + (8 - hours) * 3600000).toISOString().slice(0, 19).replace('T', ' ');
@@ -1127,7 +1180,7 @@
       if (String(y.c ? y.c[F.version] : '') !== want.get(id)) { skipped.push({ id, why: '剛剛又有人改過' }); return; }
       if (k === 'changed' && y.c[F.shipNo] && !y.b[F.shipNo]) { skipped.push({ id, why: '已經有寄件編號，不能退回' }); return; }
       const row = copy(y.b);
-      if (y.c) { row[F.phoneCheck] = y.c[F.phoneCheck] || row[F.phoneCheck]; if (y.c[F.shipAsk] && y.c[F.batch] === row[F.batch]) row[F.shipAsk] = y.c[F.shipAsk]; }
+      if (y.c) { row[F.joinOk] = y.c[F.joinOk] || row[F.joinOk] || ''; row[F.phoneCheck] = y.c[F.phoneCheck] || row[F.phoneCheck]; if (y.c[F.shipAsk] && y.c[F.batch] === row[F.batch]) row[F.shipAsk] = y.c[F.shipAsk]; }
       if (row[F.batch] && ((db.binfo || {})[row[F.batch]] || {}).gone) { moved.push({ id, seat: row[F.batch] + '-' + row[F.seq] }); leaveBatch(row); }
       if (y.c) y.d.filter((f) => !BK_HIDE[f]).forEach((f) => log(id, LABEL_ALL[f] || f, String(y.c[F[f]]), String(row[F[f]])));
       else log(id, '', '（不見了）', '整筆補回');
@@ -1274,7 +1327,8 @@
         fails[p] = (fails[p] || 0) + 1;
         return err('NOT_FOUND', '電話或末五碼對不上，請確認是下單時填的（這支電話還能試 ' + (5 - fails[p]) + ' 次）');
       }
-      return { ok: true, phone: maskPhone(p), settings: settings0, orders: mine.map((r) => publicOrder(r, db)) };
+      const orders = mine.map((r) => publicOrder(r, db));
+      return withCommunity(db, { ok: true, phone: maskPhone(p), settings: settings0, orders }, orders);
     }
     if (req.action === 'ask' && !req.token) {
       const p = String(req.phone || '').replace(/\D/g, '');
@@ -1297,6 +1351,13 @@
       const mine = db.rows.filter((r) => GB.normPhone(r[F.phone]) === GB.normPhone(req.phone));
       if (!mine.some((r) => String(r[F.payLast5]).split('/').includes(String(req.last5 || '')))) return err('NOT_FOUND', '電話或末五碼對不上');
       return checkPhone(db, req, '');
+    }
+    if (req.action === 'joinCode' && !req.token) {
+      const db = load();
+      const p = GB.normPhone(req.phone);
+      const isMine = (r) => GB.normPhone(r[F.phone]) === p;
+      if (!db.rows.some((r) => isMine(r) && String(r[F.payLast5]).split('/').includes(String(req.last5 || '')))) return err('NOT_FOUND', '電話或末五碼對不上');
+      return joinCode(db, req, isMine, '消費者（電話 ' + maskPhone(p) + '）');
     }
     if (req.action === 'checkStore') return checkStore(req);
     if (req.action === 'shipAnswer' && !req.token) {
@@ -1330,6 +1391,7 @@
     if (req.action === 'getImage') {
       return getImg(db, req.id, (id) => isAdmin || db.rows.some((r) => r[F.orderId] === id && normEmail(r[F.email]) === normEmail(email)));
     }
+    if (req.action === 'joinCode') return joinCode(db, req, (r) => normEmail(r[F.email]) === normEmail(email), '消費者（' + email + '）');
     if (req.action === 'setPhone') return setPhone(db, req, email);
     if (req.action === 'checkPhone') return checkPhone(db, req, email);
     if (req.action === 'shipAnswer') return shipAnswer(db, req, (r) => normEmail(r[F.email]) === normEmail(email), '消費者（' + email + '）');
@@ -1339,7 +1401,8 @@
       const phones = new Set(mineRows.map((r) => String(r[F.phone])).filter(Boolean));
       const otherPhoneOrders = db.rows.filter((r) => phones.has(String(r[F.phone])) && normEmail(r[F.email]) !== ne && r[F.payStatus] !== '已取消' && r[F.payStatus] !== '已退款');
       const hasPay = new Set(db.rows.filter((r) => !isCod(r)).map((r) => String(r[F.phone]))); // 全部是取貨付款的手機沒有末五碼，只能用另一個 Gmail 登入
-      return { ok: true, email, isAdmin, settings, orders: mineRows.map((r) => publicOrder(r, db)), otherPhoneOrders: otherPhoneOrders.length, otherPhoneGmail: otherPhoneOrders.filter((r) => !hasPay.has(String(r[F.phone]))).length };
+      const orders = mineRows.map((r) => publicOrder(r, db));
+      return withCommunity(db, { ok: true, email, isAdmin, settings, orders, otherPhoneOrders: otherPhoneOrders.length, otherPhoneGmail: otherPhoneOrders.filter((r) => !hasPay.has(String(r[F.phone]))).length }, orders);
     }
     if (['shipList', 'shipMark', 'shipBatch'].includes(req.action)) {
       if (!isAdmin && !HELPERS.includes(email)) return err('FORBIDDEN', '此帳號沒有出貨權限');
@@ -1444,11 +1507,12 @@
       const p = String(row[F.phone]).replace(/\D/g, '');
       let sameTel = /^09\d{8}$/.test(p) ? db.rows.filter((r) => String(r[F.phone]).replace(/\D/g, '') === p) : [];
       if (sameTel.every(isCod)) sameTel = []; // 全部都是取貨付款：沒有末五碼，不能用電話查
-      return {
+      const emailOrders = ne ? db.rows.filter((r) => normEmail(r[F.email]) === ne).map((r) => publicOrder(r, db)) : [];
+      const phoneOrders = sameTel.map((r) => publicOrder(r, db));
+      return withCommunity(db, {
         ok: true, preview: true, name: maskName(row[F.name]), email: String(row[F.email] || '').trim(), phone: sameTel.length ? maskPhone(p) : '', settings,
-        emailOrders: ne ? db.rows.filter((r) => normEmail(r[F.email]) === ne).map((r) => publicOrder(r, db)) : [],
-        phoneOrders: sameTel.map((r) => publicOrder(r, db)),
-      };
+        emailOrders, phoneOrders,
+      }, emailOrders.concat(phoneOrders));
     }
     if (req.action === 'testMail') return bkList(db); // 試用版不會真的寄信
     if (/^backup/.test(req.action)) {
@@ -1466,7 +1530,7 @@
       return {
         ok: true, user: email, fields: FIELDS, labels: LABELS, rows: db.rows,
         products: prods(db).map((p) => ({ code: p.code, name: p.name, enabled: !p.off, adjust: adjustOf(p), payWay: p.cod ? GB.pile.COD : '', bad: false })), staff: STAFF,
-        payStatus: PAY, shipStatus: SHIP, lastSync: db.lastSync || null, settings, messages: allMsgs(db), plans: db.plans || {}, batchInfo: db.binfo || {}, backup: bkHealth(db),
+        payStatus: PAY, shipStatus: SHIP, lastSync: db.lastSync || null, settings, messages: allMsgs(db), plans: db.plans || {}, batchInfo: db.binfo || {}, backup: bkHealth(db), gate: gateOf(db),
       };
     }
     if (req.action === 'reply') {
@@ -1497,6 +1561,7 @@
         if ('payStatus' in c.fields && !PAY.includes(c.fields.payStatus)) return err('BAD_REQUEST', '對帳狀態不正確');
         if ('shipStatus' in c.fields && !SHIP.includes(c.fields.shipStatus)) return err('BAD_REQUEST', '出貨狀態不正確');
         if ('storeCode' in c.fields && c.fields.storeCode !== '' && !/^\d{6}$/.test(toHalf(c.fields.storeCode).trim())) return err('BAD_REQUEST', '全家店號是 6 個數字');
+        if ('joinOk' in c.fields && !['', '人工'].includes(c.fields.joinOk)) return err('BAD_REQUEST', '社群通關碼只能按「放行」');
         if ('shipNo' in c.fields && c.fields.shipNo !== '' && !/^[A-Za-z0-9_-]{4,40}$/.test(String(c.fields.shipNo).trim())) return err('BAD_REQUEST', '寄件編號要 4～40 個英文或數字');
         if ('email' in c.fields) {
           c.fields.email = String(c.fields.email).replace(/\s+/g, '').toLowerCase();
@@ -1545,6 +1610,7 @@
         let any = false;
         Object.keys(c.fields).forEach((k) => {
           const v = k === 'refund' ? (Number(money) ? String(Number(money)) : '') : k === 'storeCheck' && c.fields[k] ? ['✓人工', r[F.storeCode], r[F.storeName]].join('｜')
+            : k === 'joinOk' ? (/^本人輸入/.test(String(r[F.joinOk])) ? r[F.joinOk] : !c.fields[k] ? '' : r[F.joinOk] || '團主放行｜' + now())
             : k === 'phoneCheck' && c.fields[k] ? (phoneChecked(r) ? r[F.phoneCheck] : GB.normPhone(r[F.phone]) + '｜' + now() + '｜團主')
             : k === 'shipAsk' ? (!st ? '' : [st.ship, st.arrive].concat(c.fields[k] ? ['可以', now(), '團主'] : ['', '', '']).join('｜')) : String(c.fields[k]).trim();
           if (String(r[F[k]]) !== v) { db.log.push([now(), email, '後台修改', c.orderId, LABELS[k] || k, String(r[F[k]]), v]); r[F[k]] = v; any = true; }

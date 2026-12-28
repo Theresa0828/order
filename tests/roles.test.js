@@ -43,7 +43,7 @@ const mock = (email, action, payload) => win.MockAPI.handle(Object.assign({ acti
 const keys = (o) => Object.keys(o || {}).sort();
 const keysOf = (list) => Array.from(new Set([].concat(...list.map(keys)))).sort();
 // 消費者看得到的一筆訂單：只有自己的訂單內容，姓名、電話遮蔽，不給 Email、批次、序號、內部備註、退款、匯款原文
-const CONSUMER = ['amount', 'codItem', 'expected', 'formTime', 'haomaiNo', 'hmStore', 'meet', 'msgs', 'name', 'noteCustomer', 'orderId', 'packing', 'payLast5', 'payStatus', 'payUnits', 'phone', 'phoneBad', 'phoneOk',
+const CONSUMER = ['amount', 'codItem', 'codeNeed', 'expected', 'formTime', 'haomaiNo', 'hmStore', 'meet', 'msgs', 'name', 'noteCustomer', 'orderId', 'packing', 'payLast5', 'payStatus', 'payUnits', 'phone', 'phoneBad', 'phoneOk',
   'productName', 'qty', 'ship', 'shipAgain', 'shipNo', 'shipStatus', 'storeBad', 'storeCode', 'storeHint', 'storeLocked', 'storeName', 'together', 'updatedAt', 'variant'].sort();
 // 出貨幫手看得到的一包：包貨、貼單要的；不給 Email、完整電話、金額、匯款資料
 const HELPER_ITEM = ['also', 'arrive', 'batch', 'cancelled', 'haomaiNo', 'hmStore', 'hold', 'labeled', 'last3', 'name', 'orderId', 'over', 'packed', 'product', 'productName', 'qty', 'refund', 'seq',
@@ -139,7 +139,7 @@ const fullPhone = /09\d{8}/;
     const b = call(SYS, 'adminList');
     assert.ok(a.ok && b.ok);
     assert.deepStrictEqual(keys(a), keys(b));
-    assert.deepStrictEqual(keys(a), ['backup', 'batchInfo', 'fields', 'labels', 'lastSync', 'messages', 'ok', 'payStatus', 'plans', 'products', 'rows', 'settings', 'shipStatus', 'staff', 'user']);
+    assert.deepStrictEqual(keys(a), ['backup', 'batchInfo', 'fields', 'gate', 'labels', 'lastSync', 'messages', 'ok', 'payStatus', 'plans', 'products', 'rows', 'settings', 'shipStatus', 'staff', 'user']);
     assert.deepStrictEqual(keysOf(a.staff), ['email', 'name', 'role']);
     assert.strictEqual(a.staff.find((x) => x.email === SYS).role, '系統管理者');
     assert.ok(!JSON.stringify(a.settings).match(/GOOGLE_CLIENT_ID|SECRET|TOKEN/i), '後台設定沒有金鑰');

@@ -489,6 +489,24 @@ details.more[open] > summary { margin-bottom: 12px; }
 .gate .store-form { border: 0; padding: 0; margin-top: 16px; }
 .gate .store-form .st-t { display: none; } /* 上面已經有大標題 */
 .gate .st-hint { background: #fff; }
+/* 社群通關碼：1 加入社群 → 2 輸入通關碼 */
+.jc { display: grid; gap: 14px; margin-top: 16px; }
+.jc-step { display: grid; gap: 10px; border-top: 2px dashed var(--line); padding-top: 14px; }
+.jc-step h3 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 19px; }
+.jc-step p { margin: 0; }
+.jc-n { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border: 2.5px solid var(--ink); border-radius: 50%; background: var(--b); font-weight: 900; font-size: 16px; }
+.jc-line { font-size: 18px; min-height: 50px; }
+.jc-pw { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 10px; border: 2px solid var(--ink); border-radius: 12px; background: #fff; }
+.jc-pw b { font-size: 20px; overflow-wrap: anywhere; user-select: all; }
+.jc-pw .btn { min-height: 44px; }
+.jc-where, .jc-wait { font-weight: 800; font-size: 16px; }
+.jc-in { width: 100%; font-size: 20px; padding: 12px 14px; border: 2.5px solid var(--ink); border-radius: 12px; background: #fff; }
+.jc-in:focus-visible { outline: 3px solid var(--b); outline-offset: 2px; }
+.jc-say { color: var(--red); font-weight: 800; }
+.jc-say:empty { display: none; }
+.gt-ul { margin: 6px 0; padding-left: 20px; }
+.gt-two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+@media (max-width: 420px) { .gt-two { grid-template-columns: 1fr; } }
 .gate-for { margin: 14px 0 0; }
 .gate-foot .btn { min-height: 44px; }
 .gate-foot { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin: 18px 0; }
