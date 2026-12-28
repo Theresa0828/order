@@ -53,6 +53,7 @@
   }
   window.addEventListener('scroll', guide, { passive: true });
   window.addEventListener('resize', guide);
+  view.addEventListener('toggle', guide, true); // 打開、收合後高度變了，下面的按鈕要跟著換
 
   async function load() {
     if (busy) return;

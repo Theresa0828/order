@@ -273,9 +273,22 @@
       out ? h('span', { class: 'tl-x', style: 'grid-column:' + (b + 1) + '/-1' }, more) : null];
   }
 
+  const opened = new Set(); // 時間表上打開了哪幾團：重畫後還是開著
+  let knows = false; // 打開過了：「＋」不用再跳幾下提醒
+  /** 收合時，品名下面那一句：現在到哪、最近的日子 */
+  function brief(ls, T, tbaText) {
+    if (ls.length > 1) { // 急的事收合時也要看得到
+      const hot = ls.some((l) => l.at === 4) ? '有的可取貨' : ls.some((l) => l.at === 3) ? '有的配送中' : '';
+      return ['分 ' + ls.length + ' 次寄', hot ? '，' + hot : h('span', { class: 'tl-more' }, '，點開看日期')];
+    }
+    const l = ls[0];
+    if (!l.ship || l.late) return tbaText(l);
+    return shortText(l) + '・' + (l.at === 4 ? '最晚 ' + ship.md(l.pickBy) : l.at === 3 ? '大約 ' + ship.md(l.arrive) + ' 到店' : ship.md(l.ship) + ' 寄出');
+  }
+
   /**
-   * 時間表（像甘特圖）：一團一列，由左到右是今天起兩週，長條寫現在到之後要做什麼。
-   * items＝[{ name, code, l }]；go(code)＝按了去看那一團
+   * 時間表（像甘特圖）：一團一列，由左到右是今天起兩週，長條寫現在到之後要做什麼。日期那一排往下滑時會固定在最上面。
+   * items＝[{ name, code, l }]；go(code)＝去看那一團的卡片。有 go 時每一團先收合，點品名才打開長條
    */
   function plan(items, o) {
     const T = o.today || ship.today();
@@ -291,17 +304,32 @@
     const row = (g) => {
       const none = g.ls.every(tba); // 整團都還沒有日子：一句話放在團名下面就好，省一行
       const say = g.ls.map((l) => (g.ls.length > 1 ? lotText(l) + '：' : '') + words(l, T).filter(Boolean).join('，')).join('；');
-      return h(o.go ? 'button' : 'div', Object.assign({ class: 'tl-g', 'aria-label': g.name + '。' + say }, o.go ? { type: 'button', onclick: () => o.go(g.code) } : { role: 'group' }),
-        h('span', { class: 'tl-n' }, GB.thumb(g.code, g.name), h('b', null, g.name, none ? h('small', null, g.ls.map(tbaText).join('、')) : null), o.go ? h('i', { 'aria-hidden': 'true' }, '↓') : null),
-        none ? null : g.ls.map((l) => (tba(l) ? h('span', { class: 'tl-w', 'aria-hidden': 'true' }, (l.ship ? lotText(l) : '還沒寄的') + '：' + tbaText(l)) : h('span', { class: 'tl-b', style: '--r:' + n++, 'aria-hidden': 'true' }, bars(l, T).map(bar)))));
+      const lines = () => g.ls.map((l) => (tba(l) ? h('span', { class: 'tl-w', 'aria-hidden': 'true' }, (l.ship ? lotText(l) : '還沒寄的') + '：' + tbaText(l)) : h('span', { class: 'tl-b', style: '--r:' + n++, 'aria-hidden': 'true' }, bars(l, T).map(bar))));
+      if (!o.go) {
+        return h('div', { class: 'tl-g', role: 'group', 'aria-label': g.name + '。' + say },
+          h('span', { class: 'tl-n' }, GB.thumb(g.code, g.name), h('b', null, g.name, none ? h('small', null, g.ls.map(tbaText).join('、')) : null)), none ? null : lines());
+      }
+      n = 0; // 一團一團打開：長條從第一條開始長
+      const el = h('details', { class: 'tl-g', open: opened.has(g.code) },
+        h('summary', { class: 'tl-n' }, GB.thumb(g.code, g.name), h('b', null, g.name, h('small', null, brief(g.ls, T, tbaText)))),
+        none ? null : key(),
+        h('div', { role: 'group', 'aria-label': say }, none && g.ls.length === 1 ? h('span', { class: 'tl-w', 'aria-hidden': 'true' }, words(g.ls[0], T)[1]) : lines()),
+        h('button', { class: 'tl-go', type: 'button', onclick: () => o.go(g.code) }, '看這一團的詳細進度 ↓'));
+      el.addEventListener('toggle', () => { if (el.open) { opened.add(g.code); knows = true; } else opened.delete(g.code); tell(); });
+      return el;
     };
-    return whenSeen(h('div', { class: 'tl' },
-      h('div', { class: 'tl-k', 'aria-hidden': 'true' }, Object.keys(BAR).map((k, i) => [i ? h('i', null, '→') : null, h('span', { class: 'tl-s ' + k }, icon(BAR[k][0]), h('b', null, BAR[k][1]))])),
+    const key = () => h('div', { class: 'tl-k', 'aria-hidden': 'true' }, Object.keys(BAR).map((k, i) => [i ? h('i', null, '→') : null, h('span', { class: 'tl-s ' + k }, icon(BAR[k][0]), h('b', null, BAR[k][1]))]));
+    const rows = Array.from(groups.values()).map(row);
+    const every = h('button', { class: 'btn', type: 'button', onclick: () => { const on = !rows.every((r) => r.open); rows.forEach((r) => { r.open = on; }); } });
+    const tell = () => { every.textContent = rows.every((r) => r.open) ? '全部收合 －' : '全部打開 ＋'; };
+    tell();
+    return whenSeen(h('div', { class: 'tl' + (o.go && !knows ? ' nudge' : '') },
+      o.go ? h('div', { class: 'tl-tip' }, h('b', null, '點品名，看時間'), every) : key(),
       h('div', { class: 'tl-a' },
         h('div', { class: 'tl-bg', 'aria-hidden': 'true' }, days.map((d, i) => h('i', { class: i === 0 ? 'now' : off(d) ? 'off' : '' }))),
         h('div', { class: 'tl-h', 'aria-hidden': 'true' }, days.map((d, i) => h('span', { class: i === 0 ? 'now' : off(d) ? 'off' : '' },
           h('em', null, i === 0 ? '今天' : i === 1 || d.slice(8) === '01' ? Number(d.slice(5, 7)) + '月' : ''), h('small', null, '日一二三四五六'[week(d)]), h('b', null, Number(d.slice(8)))))),
-        Array.from(groups.values()).map(row))));
+        rows)));
   }
 
   let mode = 'plan'; // 重畫時停在他剛剛看的那一種
