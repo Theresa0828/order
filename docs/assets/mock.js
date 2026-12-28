@@ -317,8 +317,8 @@
   /** 不用登入就看得到的：團主放上去的團，只有 GB.board.make 給的欄位 */
   const boards = (db) => prods(db).filter((p) => !isTest(p.name) && ((db.board || {})[p.code] || {}).on).map((p) => boardOf(db, p));
   const withBoard = (db) => (GB.board ? { board: boards(db) } : {}); // 查訂單時順便帶回來，不用再等一次
-  /** 團主說這一團對帳完畢了，他還在「待對帳」：請他補匯款截圖 */
-  const payAsk = (r, db) => r[F.payStatus] === '待對帳' && !isCod(r) && !!((db.board || {})[r[F.product]] || {}).paid;
+  /** 團主說這一團對帳完畢了，他還在「待對帳」：請他補匯款截圖。回傳按「對帳完畢」的時間，空的＝不用 */
+  const payAsk = (r, db) => { const s = (db.board || {})[r[F.product]] || {}; return r[F.payStatus] === '待對帳' && !isCod(r) && s.paid === true ? s.paidAt || s.at : ''; };
   function setBoard(db, req, email) {
     const p = prods(db).find((x) => x.code === req.product);
     if (!p || isTest(p.name)) return err('BAD_REQUEST', '請先選一團');
@@ -330,7 +330,8 @@
     if (Array.from(note).length > GB.board.NOTE_MAX) return err('BAD_REQUEST', '一句話最多 ' + GB.board.NOTE_MAX + ' 個字');
     db.board = db.board || {};
     const old = db.board[p.code] || {};
-    const next = { on: req.on === true, stage: req.stage, eta: eta && { ym: eta.ym, part: eta.part }, note, paid: !p.cod && req.paid === true, at: now() };
+    const paid = !p.cod && req.paid === true;
+    const next = { on: req.on === true, stage: req.stage, eta: eta && { ym: eta.ym, part: eta.part }, note, paid, paidAt: !paid ? '' : (old.paid && old.paidAt) || now(), at: now() };
     const say = (s) => [s.on ? '放在進度頁' : '沒放', GB.board.STAGE_TEXT[s.stage] || '', s.eta ? '預計 ' + GB.board.etaText(s.eta) : '', s.paid ? '對帳完畢' : '', s.note || ''].filter(Boolean).join('・');
     db.board[p.code] = next;
     db.log.push([now(), email, '改各團進度', '', p.code + ' 進度', old.stage ? say(old) : '', say(next)]);

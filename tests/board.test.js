@@ -75,7 +75,7 @@ const PUBLIC = ['at', 'code', 'cod', 'eta', 'left', 'name', 'note', 'plan', 'sta
     const res = call(r[F.email], 'myOrders');
     assert.ok(res.ok);
     same(res.board, []);
-    assert.ok(res.orders.every((o) => o.payAsk === false), '沒有人會突然被要求補截圖');
+    assert.ok(res.orders.every((o) => o.payAsk === ''), '沒有人會突然被要求補截圖');
     same(call(owner, 'adminList').board, {});
   });
 
@@ -109,7 +109,7 @@ const PUBLIC = ['at', 'code', 'cod', 'eta', 'left', 'name', 'note', 'plan', 'sta
     const marks = ['', mark(-9, -7, '可以'), mark(-9, -7, '可以'), mark(-1, 1, '可以'), mark(3, 5, '可以'), mark(3, 5, '不行'), mark(3, 5, ''), mark(3, 5, '可以', '延後'), mark(3, 6, '可以') + '｜' + day(2) + '｜' + day(4),
       '王小明 0900000000｜x｜可以', '2026-13-40｜2026-02-30｜可以', day(3) + '｜｜可以', '2026-02-30｜2026-03-02｜可以'];
     const plans = [undefined, { ship: day(3), arrive: day(5), askBy: day(1), batchOn: day(1), at: 'x', by: 'x@example.com' }, { ship: T, arrive: day(2) }, { ship: day(-1), arrive: day(1), askBy: day(-3) }];
-    const sets = [{ on: true, stage: 'order', eta: null, note: '', at: T + ' 09:00:00' }, { on: true, stage: 'make', eta: { ym: '2027-01', part: '月底' }, note: '哈囉', at: '' }, { on: true, stage: 'ready' }, { on: true, stage: 'constructor2' }];
+    const sets = [{ on: true, stage: 'order', eta: null, note: '', at: T + ' 09:00:00' }, { on: true, stage: 'make', eta: { ym: '2027-01', part: '月底' }, note: '哈囉', at: '' }, { on: true, stage: 'ready' }, { on: true, stage: 'constructor2' }, { on: true, stage: 'ready', paid: true, paidAt: T, at: T }];
     let trips = 0;
     for (let i = 0; i < 600; i++) {
       const os = Array.from({ length: rnd(7) }, () => ({ payStatus: pick(pay), shipStatus: pick(shp), batch: pick(['', 'A1', 'A2']), deliver: pick(['', '', '', '面交']), shipAsk: pick(marks) }));
@@ -118,7 +118,7 @@ const PUBLIC = ['at', 'code', 'cod', 'eta', 'left', 'name', 'note', 'plan', 'sta
       const plan = pick(plans), set = pick(sets);
       const a = gas.boardOf_(p, rows, plan, set, T);
       same(a, B.make(p, os, plan, set, T), JSON.stringify({ os, plan, set }));
-      same(Object.keys(a).sort(), PUBLIC);
+      same(Object.keys(a).sort(), PUBLIC); // 對帳完畢、什麼時候按的都不公開
       assert.ok(!/王小明|09000|example/.test(JSON.stringify(a)), '格裡亂打的字不會跑到進度頁');
       trips += a.trips.length;
     }
@@ -203,7 +203,7 @@ const PUBLIC = ['at', 'code', 'cod', 'eta', 'left', 'name', 'note', 'plan', 'sta
   });
 
   await test('26 團都寫滿 40 個字，也存得進去（Google 一格最多 9KB）', () => {
-    const one = { on: true, stage: 'order', eta: { ym: '2027-01', part: '月底' }, note: '😀'.repeat(40), paid: false, at: '2026-12-28 21:00:00' };
+    const one = { on: true, stage: 'order', eta: { ym: '2027-01', part: '月底' }, note: '😀'.repeat(40), paid: true, paidAt: '2026-12-28 21:00:00', at: '2026-12-28 21:00:00' };
     const full = {};
     'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').forEach((c) => { full[c] = one; });
     const size = Buffer.byteLength(JSON.stringify(full), 'utf8');
@@ -280,9 +280,59 @@ const PUBLIC = ['at', 'code', 'cod', 'eta', 'left', 'name', 'note', 'plan', 'sta
     E.cache.clear();
   });
 
+  await test('剛改完進度、剛選好寄出日：已經先算好了，大家同時打開都不用再讀訂單表', () => {
+    E.cache.clear();
+    setBoard({ product: 'A', note: '剛改好' });
+    assert.strictEqual(reads(() => { for (let i = 0; i < 20; i++) assert.strictEqual(group('A').note, '剛改好'); }), 0);
+    assert.ok(call(owner, 'setShipPlan', { product: 'A', ship: day(8) }).ok);
+    assert.strictEqual(reads(() => { for (let i = 0; i < 20; i++) assert.strictEqual(group('A').plan.ship, day(8)); }), 0);
+    call(owner, 'setShipPlan', { product: 'A', clear: true });
+    assert.strictEqual(reads(() => assert.strictEqual(group('A').plan, null)), 0);
+  });
+
+  await test('修改紀錄寫不進去：進度也不會變，不會畫面說失敗、大家卻看到新的', () => {
+    setBoard({ product: 'A', note: '舊的' });
+    const before = E.props.get('BOARD');
+    const sh = E.master.getSheetByName(gas.SHEETS.LOG);
+    const name = sh.getLastRow;
+    sh.getLastRow = () => { throw new Error('試算表忙碌'); };
+    let r;
+    const quiet = console.error; console.error = () => {};
+    try { r = setBoard({ product: 'A', note: '新的' }); } finally { sh.getLastRow = name; console.error = quiet; }
+    assert.strictEqual(r.ok, false);
+    assert.strictEqual(E.props.get('BOARD'), before);
+    assert.strictEqual(group('A').note, '舊的');
+  });
+
+  await test('對帳完畢後還查不到匯款的人：不會讓這一團永遠不結束；還沒對完帳、說這次不方便的照樣算', () => {
+    const o = (x) => Object.assign({ payStatus: '下單成功', shipStatus: '已出貨', batch: 'A1', deliver: '', shipAsk: '2026-11-24｜2026-11-26｜可以' }, x);
+    const wait = o({ payStatus: '待對帳', shipStatus: '未匯入', batch: '', shipAsk: '' });
+    const legs = (os, paid) => B.legs(B.make({ code: 'A', name: '團' }, os, null, { on: true, stage: 'ready', paid }, '2026-12-05'), '2026-12-05');
+    assert.ok(legs([o(), wait], false).some((l) => l.later), '還在對帳：還有人沒寄');
+    assert.ok(legs([o(), wait], true).every((l) => l.at === 5), '對完了：算結束');
+    assert.ok(legs([o(), wait, o({ shipStatus: '未匯入', batch: '', shipAsk: '2026-11-24｜2026-11-26｜不行' })], true).some((l) => l.later), '說不方便的還要再寄');
+  });
+
+  await test('請補匯款截圖：記得什麼時候按「對帳完畢」；之後只改別的，時間不會變；關掉再打開才算新的', async () => {
+    const both = async (o) => { const x = Object.assign({ product: 'B', on: true, stage: 'ready', eta: null, note: '' }, o); return [call(owner, 'setBoard', x), await mock('admin@demo.tw', 'setBoard', x)].map((r) => r.board.B.paidAt); };
+    await both({ paid: false });
+    const a = await both({ paid: true });
+    assert.ok(a.every((t) => /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(t)), a.join());
+    const old = JSON.parse(E.props.get('BOARD')); old.B.paidAt = a[0] = '2026-12-01 09:00:00'; E.props.set('BOARD', JSON.stringify(old)); // 假裝是很久以前按的
+    const b = await both({ paid: true, note: '改一句話' });
+    assert.strictEqual(b[0], a[0]); assert.strictEqual(b[1], a[1]);
+    same(await both({ paid: false }), ['', '']);
+    const r = all().find((x) => x[F.product] === 'B' && /@gmail\.com$/.test(x[F.email]));
+    put([r[F.orderId]], { payStatus: '待對帳' });
+    gas.bumpDataVersion_();
+    const c = await both({ paid: true });
+    const mine = call(r[F.email], 'myOrders').orders.find((x) => x.orderId === r[F.orderId]);
+    assert.strictEqual(mine.payAsk, c[0], '客人那邊拿到的是按的時間');
+  });
+
   await test('請補匯款截圖：團主按「對帳完畢」後，只有還在「待對帳」的人看到，而且馬上看到；取貨付款的團沒有這件事', () => {
     const r = all().find((x) => x[F.product] === 'A' && /@gmail\.com$/.test(x[F.email]) && !String(x[F.batch]));
-    const ask = () => { const o = call(r[F.email], 'myOrders').orders.find((x) => x.orderId === r[F.orderId]); return o.payAsk; };
+    const ask = () => { const o = call(r[F.email], 'myOrders').orders.find((x) => x.orderId === r[F.orderId]); return !!o.payAsk; };
     const pay = (s) => { put([r[F.orderId]], { payStatus: s }); gas.bumpDataVersion_(); };
     setBoard({ product: 'A', paid: false });
     pay('待對帳');

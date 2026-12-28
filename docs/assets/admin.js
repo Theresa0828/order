@@ -3770,7 +3770,7 @@
     const T = GB.ship.today();
     if (!set.on) return '';
     const g = bdMake(p, set);
-    if (!g.left || g.plan || (g.trips.length && !g.eta)) return '';
+    if (!g.left || g.plan || (!g.eta && BD.legs(g, T).some((l) => l.ship && l.at < 5))) return ''; // 還有包裹在路上、可以取貨：先不催下一次的時間
     if (g.eta && BD.etaLate(g.eta, T)) return '預計的時間過了';
     const n = set.at ? daysFrom(set.at) : 0;
     return n >= BD_OLD ? n + ' 天沒更新了' : '';
@@ -3782,7 +3782,7 @@
     const day = GB.ship.text;
     const line = (l) => (l.sent ? day(l.ship) + '寄出的：大約 ' + day(l.arrive) + '到店，最晚 ' + day(l.pickBy) + '取貨'
       : l.ship && !l.late ? day(l.ship) + '要寄的：大約 ' + day(l.arrive) + '到店' : BD.words(l).filter(Boolean).join('，').replace(/這裡/g, '進度頁')); // 貼到群組後，「這裡」會變成群組
-    const say = BD.legs(g).filter((l) => l.at < 5).map((l, i, all) => (all.length > 1 ? '・' + (l.later ? '還沒寄的：' : '') : '') + line(l));
+    const say = BD.legs(g).filter((l) => l.at < 5).map((l, i, all) => (all.length > 1 ? '・' + (!l.ship || l.late ? BD.lotText(l) + '：' : '') : '') + line(l)); // 每一行都要看得出是在講哪一批的人
     return '📢【' + p.name + '】進度更新\n\n' + say.join('\n') + (g.note ? '\n團主：' + g.note : '') + '\n\n👉 每一團的進度，隨時看這裡（不用登入）：\n' + BOARD_URL;
   }
 

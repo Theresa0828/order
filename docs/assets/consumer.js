@@ -109,7 +109,7 @@
   let pvSkip = false; // 團主預覽時，跳過「先填手機和門市」直接看訂單
   function previewRes() {
     const orders = pvMode === 'phone' ? pv.phoneOrders : pv.emailOrders;
-    return { preview: true, email: pvMode === 'phone' ? '' : pv.email, phone: pvMode === 'phone' ? pv.phone : '', settings: pv.settings, orders };
+    return { preview: true, email: pvMode === 'phone' ? '' : pv.email, phone: pvMode === 'phone' ? pv.phone : '', settings: pv.settings, orders, board: pv.board };
   }
   async function loadPreview(quiet) {
     if (quiet !== true) clear(view).appendChild(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), '讀取中'));
@@ -987,7 +987,9 @@
     while (i > 0 && ms[i - 1].me) i--;
     const mine = ms.slice(i); // 團主最後一次說話之後，他留的
     if (!o.payAsk) return mine.length ? 'wait' : 'todo';
-    if (!ms.some((m) => m.me && (m.img || m.local))) return 'todo'; // 還沒傳過截圖
+    // 還沒傳過截圖。對帳完畢（payAsk＝那個時間）之前團主就回過的圖片不算：那時已經處理過，還是查不到
+    const old = (k) => ms.some((x, j) => j > k && !x.me && String(x.t) <= String(o.payAsk));
+    if (!ms.some((m, k) => m.me && (m.img || m.local) && !old(k))) return 'todo';
     return mine.length ? 'wait' : unread(o) ? 'reply' : 'seen';
   }
 

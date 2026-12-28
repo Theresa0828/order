@@ -31,7 +31,7 @@
     if (live.some((x) => x.list.length > 1)) view.appendChild(h('p', { class: 'bd-foot' }, '不知道自己是哪一天寄的？按最上面的「看我要做什麼」。'));
     if (over.length) {
       view.appendChild(h('details', { class: 'card mo-fold bd-over' }, h('summary', null, '結束的團（' + over.length + '）'),
-        h('div', null, over.map((x) => h('div', { class: 'bd-line' }, h('b', null, x.g.name), h('span', { class: 'grow' }, GB.ship.md(x.list[0].pickBy) + ' 是最後取貨日'))))));
+        h('div', null, over.map((x) => h('div', { class: 'bd-line' }, h('b', null, x.g.name), h('span', { class: 'grow' }, GB.ship.md(x.list.map((l) => l.pickBy).sort().pop()) + ' 是最後取貨日'))))));
     }
     view.appendChild(h('p', { class: 'bd-foot' }, '日期是預計的，實際到店以全家簡訊為準。', h('br'), h('a', { href: 'privacy.html' }, '隱私權政策')));
     guide();

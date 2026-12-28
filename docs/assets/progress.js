@@ -22,11 +22,12 @@
   /**
    * 不用登入就看得到的，只有這些欄位：不放筆數、批號、訂單、姓名。後端 Code.gs 的 boardOf_ 算法一樣，改一邊要改另一邊。
    * p＝{ code, name, cod }，os＝這一團的訂單，plan＝團主選的寄出日，set＝團主在後台選的進度
-   * left＝還有人沒排到寄出（沒對帳的、說這次不方便的也算；一直沒匯款的不算，不然這一團永遠不會結束）
+   * left＝還有人沒排到寄出（沒對帳的、說這次不方便的也算；一直沒匯款的、對帳完畢後還查不到匯款的不算，不然這一團永遠不會結束）
    */
   function make(p, os, plan, set, today) {
     const T = today || ship.today();
-    const live = os.filter((o) => !['已取消', '已退款', '未匯款'].includes(o.payStatus) && o.shipStatus !== '缺貨' && o.deliver !== '面交');
+    const s = set || {};
+    const live = os.filter((o) => !['已取消', '已退款', '未匯款'].concat(s.paid === true ? '待對帳' : []).includes(o.payStatus) && o.shipStatus !== '缺貨' && o.deliver !== '面交');
     const trips = new Map();
     let left = !live.length; // 還沒有人下單：收單中
     live.forEach((o) => {
@@ -36,7 +37,6 @@
       if (!isDay(m.ship) || !isDay(m.arrive)) { if (!sent) left = true; return; } // 很久以前的批次沒有記日期：還沒寄的，照團主選的進度寫
       trips.set([m.ship, m.arrive, sent].join(), { ship: m.ship, arrive: m.arrive, sent });
     });
-    const s = set || {};
     return {
       code: p.code, name: p.name, cod: !!p.cod,
       stage: STAGES[s.stage] === undefined ? 'order' : s.stage, eta: s.eta || null, note: s.note || '',
@@ -321,5 +321,5 @@
     return h('div', { class: 'ov' }, h('div', { class: 'ov-h' }, o.title ? h('h2', null, o.title) : null, cal ? h('div', { class: 'ov-t', role: 'group', 'aria-label': '換一種看法' }, tabs) : null), body);
   }
 
-  window.GB.board = { STEPS, STAGE_TEXT, PARTS: Object.keys(PARTS), NOTE_MAX, etaText, etaLate, monthAdd, make, legs, leftLeg, tripLeg, words, card, sort, overview };
+  window.GB.board = { STEPS, STAGE_TEXT, PARTS: Object.keys(PARTS), NOTE_MAX, etaText, etaLate, monthAdd, make, legs, leftLeg, tripLeg, words, lotText, card, sort, overview };
 })();

@@ -903,6 +903,7 @@ function apiSetShipPlan_(user, req) {
     appendLog_(logs);
     PropertiesService.getScriptProperties().setProperty('SHIP_PLANS', JSON.stringify(plans));
     bumpDataVersion_();
+    boardsSafe_(t); // 進度頁先算好放著，很多人同時打開也不用各自重讀
     return { ok: true, plans: plans, rows: [] };
   });
 }
@@ -1224,7 +1225,7 @@ var BOARD_PARTS = ['月初', '月中', '月底'];
 var BOARD_NOTE_MAX = 40;
 var BOARD_MS = 60 * 1000; // 分批、寄出之後，進度頁最慢多久跟上（團主改進度、改寄出日是馬上）
 
-/** 團主寫的進度：{ A: { on 放上進度頁, stage, eta: { ym, part } 或 null, note, paid 對帳完畢, at } }。誰改的在「修改紀錄」 */
+/** 團主寫的進度：{ A: { on 放上進度頁, stage, eta: { ym, part } 或 null, note, paid 對帳完畢, paidAt 什麼時候按的, at } }。誰改的在「修改紀錄」 */
 var BOARD_ = null; // 同一次請求只讀一次
 function boardSet_() {
   if (!BOARD_) BOARD_ = JSON.parse(PropertiesService.getScriptProperties().getProperty('BOARD') || '{}');
@@ -1237,6 +1238,7 @@ function boardSet_() {
  */
 function boardOf_(p, rows, plan, set, today) {
   var live = rows.filter(function (r) {
+    if (set.paid === true && r[F.payStatus] === '待對帳') return false; // 對帳完畢還查不到匯款：不算，不然這一團永遠不會結束
     return ['已取消', '已退款', '未匯款'].indexOf(r[F.payStatus]) < 0 && r[F.shipStatus] !== '缺貨' && !isMeet_(r);
   });
   var trips = {};
@@ -1297,10 +1299,11 @@ function boardsSafe_(t) {
   try { return boards_(t); } catch (e) { console.error(e && e.stack ? e.stack : e); return []; }
 }
 
-/** 團主說這一團對帳完畢了，他還在「待對帳」：請他補匯款截圖 */
+/** 團主說這一團對帳完畢了，他還在「待對帳」：請他補匯款截圖。回傳按「對帳完畢」的時間（那之前處理過的圖片不算），空的＝不用 */
 function payAsk_(r) {
-  var set = boardSet_();
-  return r[F.payStatus] === '待對帳' && !isCod_(r) && has_(set, r[F.product]) && set[r[F.product]].paid === true;
+  if (r[F.payStatus] !== '待對帳' || isCod_(r) || !has_(boardSet_(), r[F.product])) return '';
+  var s = boardSet_()[r[F.product]];
+  return s.paid === true ? s.paidAt || s.at : '';
 }
 
 /** 團主改一團的進度。req：{ product, on, stage, eta: { ym, part } 或 null, note, paid } */
@@ -1315,19 +1318,23 @@ function apiSetBoard_(user, req) {
     throw userErr_('BAD_REQUEST', '請選這個月以後的時間');
   }
   if (Array.from(note).length > BOARD_NOTE_MAX) throw userErr_('BAD_REQUEST', '一句話最多 ' + BOARD_NOTE_MAX + ' 個字');
-  return withLock_(function () {
+  var out = withLock_(function () {
     BOARD_ = null; // 等鎖的時候，別人可能剛改過另一團
     var p = sourceLines_().filter(function (x) { return x.code === code; })[0];
     if (!p || codeBad_(code) || isTestName_(p.name)) throw userErr_('BAD_REQUEST', '請先選一團');
     var all = boardSet_();
     var old = has_(all, code) ? all[code] : null;
     var now = nowStr_();
-    all[code] = { on: req.on === true, stage: stage, eta: eta, note: note, paid: !p.cod && req.paid === true, at: now };
+    var paid = !p.cod && req.paid === true;
+    var next = { on: req.on === true, stage: stage, eta: eta, note: note, paid: paid, paidAt: !paid ? '' : (old && old.paid && old.paidAt) || now, at: now };
+    appendLog_([[now, user, '改各團進度', '', code + ' 進度', old ? boardText_(old) : '', boardText_(next)]]); // 先寫紀錄：紀錄沒寫成，進度也不會變
+    all[code] = next;
     PropertiesService.getScriptProperties().setProperty('BOARD', JSON.stringify(all));
-    appendLog_([[now, user, '改各團進度', '', code + ' 進度', old ? boardText_(old) : '', boardText_(all[code])]]);
     bumpDataVersion_(); // 「請補匯款截圖」要馬上出現在查詢頁
     return { ok: true, board: all };
   });
+  boardsSafe_(); // 先算好放著：等一下公告貼到群組，很多人同時點開也不用各自重讀訂單表
+  return out;
 }
 function boardText_(s) {
   return [s.on ? '放在進度頁' : '沒放', BOARD_STAGE[s.stage], s.eta ? '預計 ' + Number(s.eta.ym.slice(5)) + ' ' + s.eta.part : '', s.paid ? '對帳完畢' : '', s.note].filter(String).join('・');
@@ -2831,6 +2838,7 @@ function apiDissolveBatch_(user, req) {
     writeLogged_(t, touched, logs);
     setBatchInfo_(t, id, { noAt: '', printedAt: '', gone: { at: now, n: count, packed: packed } });
     bumpDataVersion_();
+    boardsSafe_(t); // 寄出日取消了：進度頁先算好放著
     return { ok: true, plans: plans, batchInfo: batchInfo_(), rows: mine.map(function (i) { return t.rows[i]; }) };
   });
 }
