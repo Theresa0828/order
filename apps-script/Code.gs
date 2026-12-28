@@ -1350,12 +1350,14 @@ function apiJoinCode_(who, req) {
   });
 }
 
-/** 給後台的設定狀態：不含通關碼、邀請網址、加入密碼 */
-function gateInfo_(products) {
+/** 給後台的設定狀態：不含通關碼、邀請網址、加入密碼。代碼填錯（沒有這一團，也沒有這一團的訂單）＝一個人都沒擋到，算沒有開啟 */
+function gateInfo_(products, orderRows) {
   var g = gate_();
   var bad = g.bad.slice();
-  if (g.on && products.length && !products.some(function (p) { return p.code === g.product; })) bad.push('「' + GATE_ROWS[0][0] + '」填的 ' + g.product + '，在「產品來源」找不到');
-  return { on: g.on, product: g.product, since: g.since, bad: bad, weak: g.weak };
+  var ghost = g.on && products.length > 0 && !products.some(function (p) { return p.code === g.product; }) &&
+    !orderRows().some(function (r) { return r[F.orderId] && r[F.product] === g.product; });
+  if (ghost) bad.unshift('「' + GATE_ROWS[0][0] + '」填的 ' + g.product + '，在「產品來源」找不到');
+  return { on: g.on && !ghost, product: g.product, since: g.since, bad: bad, weak: g.weak };
 }
 
 /** 舊的「設定」工作表沒有這五列：補上空白的在最下面，由系統管理者自己填 */
@@ -1665,7 +1667,7 @@ function apiAdminList_(email) {
     plans: plans_(),
     batchInfo: batchInfo_(),
     backup: backupHealth_(),
-    gate: gateInfo_(products),
+    gate: gateInfo_(products, function () { return t.rows; }),
   };
 }
 
@@ -1688,7 +1690,9 @@ function apiUpdate_(user, changes) {
 
   return withLock_(function () {
     // 改 20 筆以內：只讀那幾列，按鈕回應快；更多筆（批次）才讀整張表
-    var t = clean.length <= 20 ? readOrdersFor_(clean.map(function (c) { return c.orderId; }), true) : readOrders_();
+    // 要往出貨改、又有開社群通關碼的：要看他別筆有沒有買過，也讀整張表
+    var toHm = gate_().on && clean.some(function (c) { return c.fields.shipStatus === '已匯入好賣+' || c.fields.shipStatus === '已出貨'; });
+    var t = clean.length <= 20 && !toHm ? readOrdersFor_(clean.map(function (c) { return c.orderId; }), true) : readOrders_();
     // 合成一包、已經分批的：狀態和編號要整包一起改，只改其中一筆就擋下來（不然一筆寄了、一筆沒寄）
     var ask = {};
     var split = {};
@@ -1737,6 +1741,12 @@ function apiUpdate_(user, changes) {
       if (!meet && (c.fields.shipStatus === '已匯入好賣+' || c.fields.shipStatus === '已出貨') && !phoneOk_(row) &&
           (row[F.shipStatus] === '未匯入' || (row[F.shipStatus] === '缺貨' && !String(row[F.exportedAt])))) {
         results.push({ orderId: c.orderId, ok: false, reason: 'PHONE_WAIT' });
+        return;
+      }
+      // 社群通關碼也一樣：沒輸入、也沒放行的不能直接改
+      if (!meet && (c.fields.shipStatus === '已匯入好賣+' || c.fields.shipStatus === '已出貨') &&
+          (row[F.shipStatus] === '未匯入' || (row[F.shipStatus] === '缺貨' && !String(row[F.exportedAt]))) && codeNeed_(t, row)) {
+        results.push({ orderId: c.orderId, ok: false, reason: 'CODE_WAIT' });
         return;
       }
       // 取貨時間也一樣：沒說可以的不能直接改（這個功能上線前就排好的批次沒有日期，不擋）
@@ -5193,12 +5203,14 @@ function watch_() {
 function ntGate_() {
   addGateRows_();
   GATE_ = null;
-  var g = gate_();
+  var sources = [];
+  if (gate_().on) try { sources = readSources_(); } catch (e) { /* 「產品來源」有問題，另外會通知 */ }
+  var g = gateInfo_(sources, function () { return readOrders_().rows; });
   if (!g.bad.length) { ntClear_('gate'); return; }
   var t = g.on ? readOrders_() : null;
   var n = t ? t.rows.filter(function (r) { return r[F.orderId] && !storeLocked_(r) && codeNeed_(t, r); }).length : 0;
   ntProblem_('gate', 2, '社群通關碼還沒設定好', g.bad.concat(['',
-    !g.on ? '現在沒有開啟：買到的人不用進社群，就能填取貨門市。' : g.code ? n + ' 筆訂單還沒輸入通關碼，他們可能進不了社群。' : n + ' 筆訂單現在不能輸入通關碼，也填不了取貨門市。', '',
+    !g.on ? '現在沒有開啟：買到的人不用進社群，就能填取貨門市。' : gate_().code ? n + ' 筆訂單還沒輸入通關碼，他們可能進不了社群。' : n + ' 筆訂單現在不能輸入通關碼，也填不了取貨門市。', '',
     '怎麼處理：打開「團購管理總表」的「設定」，把上面寫的填好。不用這個功能的話，通關碼那 5 格都清空。']));
 }
 

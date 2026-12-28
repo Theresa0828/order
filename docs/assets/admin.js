@@ -323,7 +323,7 @@
       try { res = await GB.api('update', { changes: payload }); } catch (e) { err = e; }
       if (!err && res.results.some((r) => !r.ok)) {
         const why = (k) => res.results.some((r) => r.reason === k);
-        err = { message: why('NOT_PAID') ? '要先對帳成功，才能匯入好賣+／出貨' : why('PHONE_WAIT') ? '手機還沒核對，不能出貨' : why('TIME_WAIT') ? '他還沒確認取貨時間，不能出貨' : why('MEET') ? '這筆是面交，不用交給好賣+' : why('NO_PLAN') ? '還沒選寄出日' : why('SEALED') ? '這包已經貼單或寄出了，不能再改退款' : why('COD') ? '取貨付款的訂單不用對帳，只能改成下單成功、已取消或已退款' : why('MONEY') ? '取貨金額不對，不能出貨，請先按「改單」填應收金額' : why('JOINED') ? '這筆和別筆合成一包，不能只改一筆。要分開就先移出這批，再拆開' : '有人剛改過這筆' };
+        err = { message: why('NOT_PAID') ? '要先對帳成功，才能匯入好賣+／出貨' : why('PHONE_WAIT') ? '手機還沒核對，不能出貨' : why('CODE_WAIT') ? '他還沒輸入社群通關碼，不能出貨。確定他在社群裡，請先按「放行」' : why('TIME_WAIT') ? '他還沒確認取貨時間，不能出貨' : why('MEET') ? '這筆是面交，不用交給好賣+' : why('NO_PLAN') ? '還沒選寄出日' : why('SEALED') ? '這包已經貼單或寄出了，不能再改退款' : why('COD') ? '取貨付款的訂單不用對帳，只能改成下單成功、已取消或已退款' : why('MONEY') ? '取貨金額不對，不能出貨，請先按「改單」填應收金額' : why('JOINED') ? '這筆和別筆合成一包，不能只改一筆。要分開就先移出這批，再拆開' : '有人剛改過這筆' };
       }
       if (err) {
         queue.length = 0;
@@ -1313,7 +1313,7 @@
     const n = (k) => all.filter((o) => codeState(o) === k).length;
     const wait = pick(codeWait);
     const other = n('need') - all.filter(codeWait).length; // 面交、已經交給好賣+的：不用填門市，也就不用輸入
-    if (all.length) body.appendChild(h('p', { class: 'fine pad', id: 'gateTally' }, '🔑 ' + pname(g.product) + ' 共 ' + all.length + ' 筆：輸入過 ' + n('typed') + '・放行 ' + n('pass') + '・以前買過不用 ' + n('free') + '・還沒輸入 ' + all.filter(codeWait).length + (other ? '・不用填門市 ' + other : '')));
+    if (all.length) body.appendChild(h('p', { class: 'fine pad', id: 'gateTally' }, '🔑 ' + gateName() + ' 共 ' + all.length + ' 筆：輸入過 ' + n('typed') + '・放行 ' + n('pass') + '・以前買過不用 ' + n('free') + '・還沒輸入 ' + all.filter(codeWait).length + (other ? '・不用填門市 ' + other : '')));
     if (wait.length) {
       const mails = Array.from(new Set(wait.map((o) => String(o.email || '').trim()).filter(Boolean)));
       const none = wait.filter((o) => !String(o.email || '').trim()).length;
@@ -1328,9 +1328,11 @@
     more('放行的', pick((o) => codeState(o) === 'pass'), (o) => ({ key: 'name', dim: true, showStore: true, actions: o.shipStatus === '未匯入' ? [['取消放行', 'sm', () => okCode(o, false)]] : [] }));
     return wait.length;
   }
+  // 團名看訂單上的：這一團的「啟用」改成「否」時，pname 只會給代碼
+  const gateName = () => (S.rows.find((o) => o.product === S.gate.product && o.productName) || {}).productName || pname(S.gate.product);
   /** 寄給還沒進社群的人：不放邀請連結和加入密碼，登入查詢頁才看得到 */
   function codeMail() {
-    const name = pname(S.gate.product);
+    const name = gateName();
     return '【一滴成島】你買的「' + name + '」還不能寄出，要請你填取貨門市\n\n你好，你有買到「' + name + '」，謝謝你！\n請照下面做，做完才能寄出：\n\n1. 打開訂單查詢頁，用填表單的 Google 帳號登入：\n' + new URL(CONSUMER_URL, location.href).href
       + '\n2. 照畫面加入 LINE 社群。連結和加入密碼，登入後就看得到\n3. 到社群最上面的公告看通關碼，回到查詢頁輸入\n4. 填你要取貨的全家門市\n\n之後的到貨、出貨通知都會發在社群，請不要退出。\n做到一半卡住了，在查詢頁按「填不了？問團主」留言給我們。';
   }

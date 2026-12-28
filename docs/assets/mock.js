@@ -503,6 +503,11 @@
     const k = codeKey(c.code);
     return { on, product: c.product || '', since: c.since || '', bad, weak: !!k && (k.length < 4 || (/^\d+$/.test(k) && k.length < 6)) };
   }
+  function gateInfo(db) { // 代碼填錯、沒有這一團＝一個人都沒擋到，算沒有開啟
+    const g = gateOf(db);
+    const ghost = g.on && !prods(db).some((p) => p.code === g.product) && !db.rows.some((r) => r[F.product] === g.product);
+    return ghost ? Object.assign(g, { on: false, bad: ['「通關碼：哪一團」填的 ' + g.product + '，在「產品來源」找不到'].concat(g.bad) }) : g;
+  }
   const codeNeed = (db, r) => { const g = gateOf(db); return g.on && r[F.product] === g.product && GB.gate.need(db.rows.map(objOf), g).has(r[F.orderId]); };
   const withCommunity = (db, res, orders) => (orders.some((o) => o.codeNeed) ? Object.assign(res, { community: { url: /^https:\/\/line\.me\//.test(db.gate.url || '') ? db.gate.url : '', pw: db.gate.pw || '', ready: !!codeKey(db.gate.code) } }) : res);
   function joinCode(db, req, isMine, who) {
@@ -1530,7 +1535,7 @@
       return {
         ok: true, user: email, fields: FIELDS, labels: LABELS, rows: db.rows,
         products: prods(db).map((p) => ({ code: p.code, name: p.name, enabled: !p.off, adjust: adjustOf(p), payWay: p.cod ? GB.pile.COD : '', bad: false })), staff: STAFF,
-        payStatus: PAY, shipStatus: SHIP, lastSync: db.lastSync || null, settings, messages: allMsgs(db), plans: db.plans || {}, batchInfo: db.binfo || {}, backup: bkHealth(db), gate: gateOf(db),
+        payStatus: PAY, shipStatus: SHIP, lastSync: db.lastSync || null, settings, messages: allMsgs(db), plans: db.plans || {}, batchInfo: db.binfo || {}, backup: bkHealth(db), gate: gateInfo(db),
       };
     }
     if (req.action === 'reply') {
@@ -1597,6 +1602,9 @@
         if (meet && c.fields.shipStatus === '已匯入好賣+') { results.push({ orderId: c.orderId, ok: false, reason: 'MEET' }); return; }
         if (!meet && ['已匯入好賣+', '已出貨'].includes(c.fields.shipStatus) && !phoneChecked(r) && (r[F.shipStatus] === '未匯入' || (r[F.shipStatus] === '缺貨' && !r[F.exportedAt]))) {
           results.push({ orderId: c.orderId, ok: false, reason: 'PHONE_WAIT' }); return;
+        }
+        if (!meet && ['已匯入好賣+', '已出貨'].includes(c.fields.shipStatus) && (r[F.shipStatus] === '未匯入' || (r[F.shipStatus] === '缺貨' && !r[F.exportedAt])) && codeNeed(db, r)) {
+          results.push({ orderId: c.orderId, ok: false, reason: 'CODE_WAIT' }); return;
         }
         const mk = shipMark(r);
         if (!meet && ['已匯入好賣+', '已出貨'].includes(c.fields.shipStatus) && mk.ans !== '可以' && !(r[F.batch] && !mk.ship) && (r[F.shipStatus] === '未匯入' || (r[F.shipStatus] === '缺貨' && !r[F.exportedAt]) || (c.fields.shipStatus === '已出貨' && shipHold(r)))) {

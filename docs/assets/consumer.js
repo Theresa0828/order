@@ -166,11 +166,11 @@
       const wait = p === '待對帳';
       return { at: wait ? 0 : o.packing ? 3 : 2, bad: !wait, todo: true, store, pill: ['電話要改', 'red'], tab: wait ? 'pay' : 'ok', msg: ['bad', '⚠ 電話' + o.phoneBad, '請在下面改成正確的手機，不然團主沒辦法寄出'] };
     }
+    if (o.codeNeed) return { at: p === '待對帳' ? 0 : o.packing ? 3 : 2, todo: true, store, pill: ['請輸入通關碼', 'o'], tab: p === '待對帳' ? 'pay' : 'ok', msg: ['act', '👉 請輸入社群通關碼', '輸入後，才能填取貨門市'] };
     if (o.storeBad && s !== '缺貨' && s !== '已出貨') {
       const wait = p === '待對帳';
       return { at: wait ? 0 : o.packing ? 3 : 2, bad: !wait, todo: true, store, pill: ['門市要改', 'red'], tab: wait ? 'pay' : 'ok', msg: ['bad', '⚠ 店號和店名對不起來', '請在下面選出正確的門市，不然團主沒辦法寄出'] };
     }
-    if (o.codeNeed) return { at: p === '待對帳' ? 0 : 2, todo: true, store, pill: ['請輸入通關碼', 'o'], tab: p === '待對帳' ? 'pay' : 'ok', msg: ['act', '👉 請輸入社群通關碼', '輸入後，才能填取貨門市'] };
     if (p === '待對帳') return { at: 0, store, pill: ['對帳中', 'b'], tab: 'pay', msg: ['wait', '⏳ 團主對帳中', hasStore ? '取貨門市已填好，對帳需要時間，謝謝耐心等待' : '對帳需要時間，可以先在下方填好取貨門市'] };
     if (s === '缺貨') return { at: o.meet ? 2 : 3, bad: true, pill: ['缺貨', 'red'], tab: 'ok', msg: ['bad', '部分商品缺貨', '請看下方團主的話'] };
     if (s === '已出貨') return { at: 5, pill: ['已出貨', 'green'], tab: 'shipped', msg: ['ok', '📦 已出貨', (o.ship ? '預計 ' + GB.ship.text(o.ship.arrive) + '到店，' + GB.ship.text(o.ship.pickBy) + '前取貨。' : '') + '包裹到店時全家會傳簡訊，' + (o.ship ? '日期以簡訊為準' : '收到後 7 天內到店取貨') + pickupPay(o)] };
@@ -462,9 +462,16 @@
   }
   // ---------- 社群通關碼 ----------
   // 有些團的人要先加入 LINE 社群：社群公告上有通關碼，輸入對了才能填門市（後端也會擋）。通關碼不會傳到這裡
-  const jc = { val: '', skip: false, done: false, busy: false }; // skip＝先處理其他訂單；done＝這次輸入對了（上面的進度留著這一格）
+  const jc = { val: '', skip: false, done: false, busy: false, asked: false }; // skip＝先處理其他訂單；done＝這次輸入對了（上面的進度留著這一格）
   const needCode = (orders) => (orders || []).filter((o) => o.codeNeed && alive(o));
   function codeCard(list) {
+    // 頁面開著時才變成要輸入的（例：他改了手機）：手上沒有邀請網址，重新拿一次，不要說成「準備中」
+    if (last.community) jc.asked = false;
+    else if (!last.preview && !jc.asked) {
+      jc.asked = true;
+      setTimeout(() => load(true), 0);
+      return h('div', { class: 'loading' }, h('span', { class: 'spinner' }), '讀取中');
+    }
     const c = last.community || {};
     const input = h('input', { class: 'jc-in', id: 'jc-in', type: 'text', maxlength: 60, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: '打通關碼', 'aria-describedby': 'jc-say', value: jc.val });
     const say = h('p', { class: 'jc-say', id: 'jc-say', role: 'alert' });

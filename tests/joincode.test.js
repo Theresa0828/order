@@ -282,6 +282,19 @@ const upd = async (B, id, fields) => (await B.api(B.admin, 'update', { changes: 
     assert.ok(!r.ok, JSON.stringify(r).slice(0, 200));
   });
 
+  await both('在詳細資料直接改出貨狀態：沒輸入一樣擋；放行後可以；代碼填錯兩邊說法一樣', async (B) => {
+    const ready = Object.assign({ storeCheck: '✓人工｜022130｜六張黎店', shipAsk: gas.shipMark_('2027-01-05', '2027-01-07', '可以', 'x') }, STORE);
+    await clean(B, { 'C-0005': ready });
+    for (const s of ['已匯入好賣+', '已出貨']) assert.strictEqual((await upd(B, 'C-0005', { shipStatus: s })).results[0].reason, 'CODE_WAIT', s);
+    assert.strictEqual((await B.get('C-0005')).shipStatus, '未匯入');
+    await upd(B, 'C-0005', { joinOk: '人工' });
+    assert.ok((await upd(B, 'C-0005', { shipStatus: '已匯入好賣+' })).results[0].ok);
+    await clean(B, { 'C-0003': ready });
+    assert.ok((await upd(B, 'C-0003', { shipStatus: '已匯入好賣+' })).results[0].ok, '以前買過的不擋');
+    await clean(B, {}, ['Z', SINCE, CODE, URL1, PW]);
+    assert.deepStrictEqual((await B.api(B.admin, 'adminList')).gate, { on: false, product: 'Z', since: SINCE, bad: ['「通關碼：哪一團」填的 Z，在「產品來源」找不到'], weak: false });
+  });
+
   // ---------- 只有真的後端 ----------
   const info = async (v) => { await REAL.setGate(v); return (await REAL.api(owner, 'adminList')).gate; };
   await test('設定的寫法：日期存成日期、上午下午、全形、小寫都看得懂；少了時間、網址不對會說', async () => {
@@ -295,7 +308,9 @@ const upd = async (B, id, fields) => (await B.api(B.admin, 'update', { changes: 
     for (const t of ['2026-13-45 20:30', '2026-02-30 20:30', '2026-12-29 25:00']) E.gas.gateCell_(KEYS[1], t, t); // 只是不能當掉
     for (const [t, ok] of [['2026-13-45 20:30:00', false], ['2026-02-30 20:30:00', false], ['2026-12-29 25:00:00', false], ['2026-12-29 20:30:00', true]]) assert.strictEqual(E.gas.isTime_(t), ok, t);
     for (const u of ['http://line.me/x', 'https://line.me.evil.example/x', 'javascript:alert(1)', 'https://evil.example/?https://line.me/']) assert.strictEqual((await info(['C', SINCE, CODE, u, PW])).bad.length, 1, u);
-    assert.match((await info(['Z', SINCE, CODE, URL1, PW])).bad[0], /在「產品來源」找不到/);
+    const z = await info(['Z', SINCE, CODE, URL1, PW]);
+    assert.match(z.bad[0], /在「產品來源」找不到/);
+    assert.strictEqual(z.on, false, '一個人都沒擋到，不能說成客人會卡住');
     assert.strictEqual(gas.gateCell_('通關碼', new Date(), '12-25'), '12-25', '通關碼照試算表上看到的字');
     for (const [c, weak] of [['abc', true], ['12345', true], ['123456', false], ['abcd', false], ['一滴成島', false]]) assert.strictEqual((await info(['C', SINCE, c, URL1, PW])).weak, weak, c);
   });
@@ -347,6 +362,11 @@ const upd = async (B, id, fields) => (await B.api(B.admin, 'update', { changes: 
     await REAL.setGate(['C', SINCE, CODE, URL1, PW]);
     gas.watch_(); gas.watch_(); gas.watch_();
     assert.strictEqual(E.mails.length, k + 1);
+    await REAL.setGate(['Z', SINCE, CODE, URL1, PW]); // 代碼填錯：也要寄信，說沒有擋到人
+    E.env.CacheService.getScriptCache().remove('settings');
+    gas.watch_(); gas.watch_();
+    assert.strictEqual(E.mails.length, k + 2);
+    assert.match(JSON.stringify(E.mails[k + 1]), /找不到.*現在沒有開啟/);
   });
 
   await test('設定一改，客人馬上看到新的，不會拿到舊的暫存', async () => {
