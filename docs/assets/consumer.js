@@ -283,7 +283,7 @@
 
   // 還沒填門市、還能填的訂單（最上面的填門市區塊一次填這些）
   const needStore = (orders) => (orders || []).filter((x) => !x.storeCode && !x.storeLocked && x.payStatus !== '已取消' && x.payStatus !== '已退款');
-  /** 訂單裡缺的東西：按了直接去做（一次一件，見 gateOf） */
+  /** 訂單裡缺的東西。客人沒弄好就看不到訂單（見 locked），所以只有團主預覽按「跳過」時會看到 */
   const needRow = (text, btn, quiet) => h('div', { class: 'store-now' }, h('b', { class: 'grow' }, text), h('button', { class: 'btn sm' + (quiet ? '' : ' go'), type: 'button', onclick: toGate }, btn + ' ›'));
   function storeBox(o, pr) {
     if (!o.storeCode && !storeEditing.has(o.orderId)) return pr.gate ? null : needRow('📍 還沒填取貨門市', '去填', !!pr.btn || needPhone([o]).length > 0);
@@ -925,6 +925,9 @@
     return null;
   }
 
+  /** 還差的那一件（null＝都好了）。沒弄好就不列出訂單，這條規則不能放寬；只有團主預覽可以按「跳過」 */
+  const locked = (orders) => (pvSkip && last.preview ? null : gateOf(orders));
+
   function gateView(g) {
     const step = (label, i) => h('div', { class: 'st' + (i < g.at ? ' done' : i === g.at ? ' now' : ''), 'aria-current': i === g.at ? 'step' : null },
       h('div', { class: 'dot' }, i < g.at ? '✓' : String(i + 1)), label);
@@ -946,7 +949,7 @@
   }
 
   // ---------- 登入後第一頁：現在要做什麼，再來是我的訂單（點開一筆，看那筆的進度和明細）----------
-  // see＝正在看哪一頁：home 第一頁、do 照順序把手機門市弄好
+  // see＝正在看哪一頁：home 第一頁、do 照順序把手機門市弄好。沒弄好之前，第一頁不列出訂單（見 lockView）
   const B = GB.board; // 沒有載入 progress.js 時（剛上線、網頁還是舊的），和以前一樣先填好再看訂單
   const seeOf = (s) => (B && s && s.see === 'do' ? 'do' : 'home');
   let see = seeOf(history.state); // 重新整理後，停在原來那一頁（瀏覽紀錄裡有記）
@@ -990,6 +993,11 @@
     return n === 1 ? one : '共 ' + n + ' 包，取貨時一共要付 ' + money(Math.round(os.reduce((t, o) => t + packPay(o) / (o.together || 1), 0)));
   }
 
+  /** 手機、門市還沒弄好、看不到訂單時：已經到店的，直接給他看取貨要用的 */
+  const pickInfo = (os) => GB.tell(h('div', { class: 'do-pick' }, h('h3', null, storeLabel(os[0].storeCode, os[0].storeName)),
+    h('p', null, '最晚 ' + GB.ship.text(os[0].ship.pickBy) + '要取'), payAll(os) ? h('p', null, '💰 ' + payAll(os)) : null,
+    os.map((o) => h('p', { class: 'fine' }, [o.productName, itemText(o), o.shipNo ? '寄件編號 ' + o.shipNo : ''].filter(Boolean).join('・')))));
+
   /**
    * 匯款的問題。空的＝沒有；todo＝要他處理；reply＝團主回了、他還沒看；wait＝等團主；seen＝團主回過、他也看過了，還在查
    */
@@ -1018,7 +1026,6 @@
     const T = GB.ship.today();
     const out = [];
     const got = gotAll();
-    const gate = toGate;
     const picks = new Map(); // 同一間店、同一天到的，一起去取
     orders.forEach((o) => {
       if (o.shipStatus !== '已出貨' || o.meet || !o.ship || got[o.orderId] || T < o.ship.arrive || T > o.ship.pickBy) return;
@@ -1027,22 +1034,22 @@
     });
     Array.from(picks.values()).sort((a, b) => a[0].ship.pickBy.localeCompare(b[0].ship.pickBy)).forEach((os) => {
       const o = os[0];
-      out.push({ icon: 'shop', t: '收到簡訊，就去全家取貨', s: [storeLabel(o.storeCode, o.storeName).replace(/（.*$/, '') + '，最晚 ' + GB.ship.text(o.ship.pickBy), names(os), payAll(os)], btn: '看取貨資料', go: () => openOrder(o), got: os });
+      out.push({ icon: 'shop', t: '收到簡訊，就去全家取貨', s: [storeLabel(o.storeCode, o.storeName).replace(/（.*$/, '') + '，最晚 ' + GB.ship.text(o.ship.pickBy), names(os), payAll(os)], btn: '看取貨資料', go: () => (locked(orders) ? pickInfo(os) : openOrder(o)), got: os });
     });
     const bad = viaPhone() ? [] : orders.filter((o) => o.phoneBad && alive(o) && !askedLeader(o));
     const tel = needPhone(orders);
-    if (bad.length) out.push({ icon: 'phone', t: '改手機號碼', s: ['手機' + bad[0].phoneBad + '，會收不到取貨簡訊'], go: gate });
-    else if (tel.length) out.push({ icon: 'phone', t: '核對手機號碼', s: ['再打一次就好，沒核對不能寄出'], go: gate });
+    if (bad.length) out.push({ icon: 'phone', t: '改手機號碼', s: ['手機' + bad[0].phoneBad + '，會收不到取貨簡訊'], gate: true, go: toGate });
+    else if (tel.length) out.push({ icon: 'phone', t: '核對手機號碼', s: ['再打一次就好，沒核對不能寄出'], gate: true, go: toGate });
     const wrong = orders.filter((o) => o.storeBad && alive(o) && o.shipStatus !== '缺貨');
-    if (wrong.length) out.push({ icon: 'shop', t: '改取貨門市', s: ['店號和店名不是同一間', names(wrong)], go: gate });
+    if (wrong.length) out.push({ icon: 'shop', t: '改取貨門市', s: ['店號和店名不是同一間', names(wrong)], gate: true, go: toGate });
     const need = needStore(orders);
-    if (need.length) out.push({ icon: 'shop', t: '填取貨門市', s: ['選一間你方便去的全家', names(need)], go: gate });
+    if (need.length) out.push({ icon: 'shop', t: '填取貨門市', s: ['選一間你方便去的全家', names(need)], gate: true, go: toGate });
     const days = new Map();
     orders.filter(askTime).forEach((o) => days.set(shipKey(o), (days.get(shipKey(o)) || []).concat(o)));
     Array.from(days.keys()).sort().forEach((k) => {
       const os = days.get(k);
       const p = os[0].ship;
-      out.push({ icon: 'clock', t: '回答能不能去取貨', s: [GB.ship.text(p.arrive) + '到店' + (p.askBy ? '，請' + (p.askBy > T ? '在 ' + GB.ship.text(p.askBy) + '前' : '今天') + '回答' : ''), names(os)], go: gate });
+      out.push({ icon: 'clock', t: '回答能不能去取貨', s: [GB.ship.text(p.arrive) + '到店' + (p.askBy ? '，請' + (p.askBy > T ? '在 ' + GB.ship.text(p.askBy) + '前' : '今天') + '回答' : ''), names(os)], gate: true, go: toGate });
     });
     orders.forEach((o) => {
       const st = payState(o);
@@ -1076,7 +1083,7 @@
   const legIn = (o, pr) => (B && !pr.closed && !o.meet && o.shipStatus !== '缺貨' ? legOf(o) : null);
 
   /** 現在要做的事 */
-  function todoView(orders) {
+  function todoView(orders, lock) {
     const list = todos(orders);
     const play = GB.once('my-home');
     const lines = (s) => s.filter(Boolean);
@@ -1084,7 +1091,7 @@
     if (!list.length) return [h('section', { class: 'card do-ok' }, GB.doneMark(play), h('h2', null, '現在不用做任何事'), h('p', null, '有事要你做的時候，會寫在這裡'))];
     const f = list[0];
     return [h('div', { class: 'do-top' }, h('h2', { class: 'do-t' }, '你現在要做 ', h('span', { class: 'hl' + play }, list.length + ' 件事')),
-      list.length > 2 ? h('button', { class: 'btn sm', type: 'button', onclick: () => { const m = view.querySelector('.my-h'); if (m) m.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, '我的訂單 ↓') : null),
+      list.length > 2 && !lock ? h('button', { class: 'btn sm', type: 'button', onclick: () => { const m = view.querySelector('.my-h'); if (m) m.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, '我的訂單 ↓') : null),
       h('section', Object.assign({ 'aria-label': '先做這件' }, at(0, 'card tb do-first')),
         h('div', { class: 'row' }, h('span', { class: 'do-i' }, GB.icon(f.icon)), h('div', { class: 'grow' }, h('h3', null, f.t), lines(f.s).map((x) => h('p', null, x)))),
         h('button', { class: 'btn go big full cue' + play, type: 'button', onclick: f.go }, (f.btn || '開始做') + ' ›'),
@@ -1092,6 +1099,21 @@
       list.length > 1 ? h('div', at(1, 'card tb do-more'), list.slice(1).map((x, i) => h('button', { class: 'do-row', type: 'button', onclick: x.go },
         h('span', { class: 'do-n', 'aria-hidden': 'true' }, i + 2), h('span', { class: 'do-i' }, GB.icon(x.icon)), h('span', { class: 'grow' }, h('b', null, x.t), lines(x.s).map((t) => h('small', null, t))), h('span', { 'aria-hidden': 'true' }, '›')))) : null].filter(Boolean);
   }
+
+  /** 手機、門市、取貨時間還沒弄好：先不列出訂單，只寫還差什麼 */
+  function lockView(orders) {
+    const left = Array.from(new Set(todos(orders).filter((x) => x.gate).map((x) => x.t)));
+    const n = orders.filter((o) => o.payStatus !== '已取消' && o.payStatus !== '已退款').length;
+    return [h('section', { class: 'card my-lock' },
+      h('h2', null, '🔒 我的訂單', n ? h('small', null, n + ' 筆') : null),
+      h('p', null, '先做完這 ' + left.length + ' 件，就看得到訂單和進度'),
+      h('ul', null, left.map((t) => h('li', null, t))),
+      h('p', { class: 'fine' }, '手機和門市沒弄好，包裹寄不到你手上'),
+      h('button', { class: 'btn big full', type: 'button', onclick: toGate }, '去做 ›'),
+      last.preview ? h('button', { class: 'btn ghost full', type: 'button', onclick: () => { pvSkip = true; render(); } }, '跳過，看他的訂單 ›') : null),
+    allLink()].filter(Boolean);
+  }
+  const allLink = () => (B && last.board && !last.preview ? h('a', { class: 'btn full my-all', href: 'board.html' }, '看所有團的進度 ›') : null);
 
   /** 我的訂單：急的在前面，結束的收在最下面 */
   function listView(orders) {
@@ -1130,8 +1152,8 @@
       .filter((x) => { const k = [x.code, x.l.at, x.l.ship, x.l.arrive].join(); return !seen.has(k) && !!seen.add(k); });
     const both = B && rows.length > 1 ? B.overview(rows, { today: GB.ship.today(), shade: rows.filter((x) => x.l.arrive && !x.l.late).map((x) => [x.l.arrive, x.l.pickBy]) }) : null;
     if (both) out.push(h('details', { class: 'card mo-fold' }, h('summary', null, '📅 我買的，日期排在一起看'), both));
-    if (B && last.board && !last.preview) out.push(h('a', { class: 'btn full my-all', href: 'board.html' }, '看所有團的進度 ›'));
-    return out.flat();
+    out.push(allLink());
+    return out.flat().filter(Boolean);
   }
 
   const legSeen = new Set(); // 動畫：第一次打開那筆才播，之後不再播
@@ -1250,7 +1272,7 @@
     if (nb) view.appendChild(nb);
 
     if (B && see !== 'do') { pc.again = false; tc.again = ''; tc.no = false; } // 沒做完就回來：下次照順序重新開始
-    const g = pvSkip && res.preview && !B ? null : gateOf(res.orders);
+    const g = locked(res.orders);
     if (see === 'do' && !g) { // 都做完了：回第一頁
       see = 'home';
       if (history.state && history.state.see) history.back();
@@ -1259,8 +1281,8 @@
     if (g && (see === 'do' || !B)) { view.appendChild(gateView(g)); return; } // 一次只做一件：手機、門市、取貨時間
 
     if (s.notice) view.appendChild(h('div', { class: 'notice' }, s.notice));
-    if (B) view.append(...todoView(res.orders));
-    view.append(...listView(res.orders), ...otherOrders(res));
+    if (B) view.append(...todoView(res.orders, !!g));
+    view.append(...(g ? lockView(res.orders) : listView(res.orders)), ...otherOrders(res));
     view.appendChild(h('p', { class: 'fine', style: 'text-align:center' },
       s.contact ? '有問題請' + GB.askAdmin() + '・' : '', h('a', { href: 'privacy.html' }, '隱私權政策')));
   }
