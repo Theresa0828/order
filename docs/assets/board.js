@@ -1,0 +1,65 @@
+// 各團進度頁：不用登入。先放這支手機上次看到的，再換成最新的
+(function () {
+  'use strict';
+  const { h, clear } = window.GB;
+  const B = GB.board;
+  const view = document.querySelector('#view');
+  document.querySelector('#brand').prepend(GB.drop());
+  GB.mockBanner();
+
+  const KEEP = 'gb_board'; // 只有團名、步驟、日期，沒有個人資料
+  const saved = () => { try { const s = JSON.parse(GB.ls.get(KEEP)); return s && Array.isArray(s.groups) ? s : null; } catch (e) { return null; } };
+  // 查詢頁要用 Google 登入，LINE 裡面不行：從 LINE 按過去，直接用手機的瀏覽器打開
+  const MINE = (GB.CFG.DEMO_USERS ? 'consumer.html' : './') + (/\bLine\//i.test(navigator.userAgent || '') ? '?openExternalBrowser=1' : '');
+
+  let data = GB.MOCK ? null : saved();
+  let trouble = '';
+  let busy = false;
+
+  function draw() {
+    const T = GB.ship.today();
+    const { live, over } = B.sort(data.groups, T);
+    const items = live.map((x) => x.list.map((l) => ({ name: x.g.name, l }))).flat();
+    const openMonth = !!view.querySelector('.mo-fold[open]');
+    clear(view).append(
+      h('div', { class: 'bd-top' }, h('span', null, '今天 ' + GB.ship.text(T)), h('button', { class: 'btn sm', type: 'button', disabled: busy, onclick: () => load() }, busy ? '更新中…' : '⟳ 更新')),
+      h('a', { class: 'btn go big full bd-cta', href: MINE }, '我有買，看我要做什麼 ›'));
+    if (trouble) view.appendChild(h('div', { class: 'bd-off', role: 'status' }, '現在連不上，下面是 ' + data.when + ' 看到的進度。', h('button', { class: 'btn', type: 'button', onclick: () => load() }, '再試一次')));
+    if (!live.length) view.appendChild(h('div', { class: 'card empty-c' }, h('h2', null, over.length ? '現在沒有進行中的團' : '團主還沒放上進度'), h('p', null, '有新的進度會寫在這裡。')));
+    live.forEach((x) => view.appendChild(B.card(x.g, { list: x.list, today: T, once: 'bd-' + x.g.code })));
+    if (live.some((x) => x.list.length > 1)) view.appendChild(h('p', { class: 'bd-foot' }, '不知道自己是哪一天寄的？按最上面的「看我要做什麼」。'));
+    const m = B.monthFold(items, { today: T });
+    if (m) { m.open = openMonth; view.appendChild(m); }
+    if (over.length) {
+      view.appendChild(h('details', { class: 'card mo-fold bd-over' }, h('summary', null, '結束的團（' + over.length + '）'),
+        h('div', null, over.map((x) => h('div', { class: 'bd-line' }, h('b', null, x.g.name), h('span', { class: 'grow' }, GB.ship.md(x.list[0].pickBy) + ' 是最後取貨日'))))));
+    }
+    view.appendChild(h('p', { class: 'bd-foot' }, '日期是預計的，實際到店以全家簡訊為準。', h('br'), h('a', { href: 'privacy.html' }, '隱私權政策')));
+  }
+
+  async function load() {
+    if (busy) return;
+    busy = true;
+    if (data) draw(); else clear(view).appendChild(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), '讀取中'));
+    try {
+      const res = await GB.api('board', {}, true);
+      const now = new Date(Date.now() + 8 * 3600e3).toISOString();
+      data = { groups: res.groups, when: GB.ship.md(now.slice(0, 10)) + ' ' + now.slice(11, 16) };
+      trouble = '';
+      if (!GB.MOCK) GB.ls.set(KEEP, JSON.stringify(data));
+    } catch (e) { trouble = e.message; }
+    busy = false;
+    if (data) { draw(); return; }
+    clear(view).appendChild(h('div', { class: 'card empty-c' }, h('h2', null, '暫時看不到'), h('p', null, trouble), h('button', { class: 'btn go big full', type: 'button', onclick: () => load() }, '再試一次')));
+  }
+
+  // 試用版：旁邊的團主後台改了進度，這裡馬上跟著更新
+  if (GB.MOCK) {
+    let t;
+    window.addEventListener('storage', (e) => { if (e.key && e.key.indexOf('gb_mock') !== 0) return; clearTimeout(t); t = setTimeout(load, 150); });
+  }
+  // 放著沒關、隔天再打開：日期要換成今天的
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && data) load(); });
+
+  load();
+})();

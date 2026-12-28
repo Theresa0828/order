@@ -7,9 +7,9 @@ const SHIP = read('assets/ship.js');
 const NEW = () => html('new1');
 
 (async () => {
-  // 1 四個 html 的 ?v= 全部一樣，而且和 common.js 的 VER 一樣（少改一個，舊分頁就不會更新，或會多更新一次）
+  // 1 五個 html 的 ?v= 全部一樣，而且和 common.js 的 VER 一樣（少改一個，舊分頁就不會更新，或會多更新一次）
   assert.ok(VER);
-  ['index.html', 'admin.html', 'ship.html', 'privacy.html'].forEach((f) => {
+  ['index.html', 'board.html', 'admin.html', 'ship.html', 'privacy.html'].forEach((f) => {
     const vs = read(f).match(/\?v=[\w.-]+/g);
     assert.ok(vs.length >= 3, f);
     vs.forEach((v) => assert.strictEqual(v, '?v=' + VER, f + ' 的版本號要和 common.js 的 VER 一樣'));

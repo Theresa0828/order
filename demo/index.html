@@ -58,34 +58,39 @@ code{font-family:ui-monospace,Consolas,monospace;background:var(--bs);border-rad
   <button class="reset" id="reset" type="button">↺ 重來一次</button>
 </header>
 <div class="tabs" role="tablist">
-  <button role="tab" id="t-f" aria-selected="true" data-k="f">填表單</button>
+  <button role="tab" id="t-b" aria-selected="true" data-k="b">進度</button>
+  <button role="tab" id="t-f" aria-selected="false" data-k="f">表單</button>
   <button role="tab" id="t-a" aria-selected="false" data-k="a">團主</button>
-  <button role="tab" id="t-s" aria-selected="false" data-k="s">出貨幫手</button>
+  <button role="tab" id="t-s" aria-selected="false" data-k="s">幫手</button>
   <button role="tab" id="t-c" aria-selected="false" data-k="c">客人</button>
-  <button role="tab" id="t-l" aria-selected="false" data-k="l">登入頁</button>
+  <button role="tab" id="t-l" aria-selected="false" data-k="l">登入</button>
 </div>
 <main>
-  <section class="phone f on" id="p-f">
+  <section class="phone b on" id="p-b">
+    <h2>各團進度 <span>不用登入，連結放 LINE 置頂</span></h2>
+    <div class="frame"><iframe data-src="board.html" name="board" title="各團進度"></iframe></div>
+  </section>
+  <section class="phone f" id="p-f">
     <h2>填表單 <span>客人從這裡開始</span></h2>
-    <div class="frame"><iframe src="form.html" name="form" title="填表單"></iframe></div>
+    <div class="frame"><iframe data-src="form.html" name="form" title="填表單"></iframe></div>
   </section>
   <section class="phone a" id="p-a">
     <h2>團主後台 <span>團主用</span></h2>
-    <div class="frame"><iframe src="admin.html" name="admin" title="團主後台"></iframe></div>
+    <div class="frame"><iframe data-src="admin.html" name="admin" title="團主後台"></iframe></div>
   </section>
   <section class="phone s" id="p-s">
     <h2>出貨幫手 <span>打開同一個後台網址，自動進出貨幫手頁</span></h2>
-    <div class="frame"><iframe src="admin.html" name="ship" title="出貨幫手頁"></iframe></div>
+    <div class="frame"><iframe data-src="admin.html" name="ship" title="出貨幫手頁"></iframe></div>
   </section>
   <section class="phone c" id="p-c">
     <h2>消費者查詢頁 <span>用 Gmail 登入</span></h2>
-    <div class="frame"><iframe src="consumer.html" name="consumer" title="消費者查詢頁"></iframe></div>
+    <div class="frame"><iframe data-src="consumer.html" name="consumer" title="消費者查詢頁"></iframe></div>
   </section>
   <section class="phone l" id="p-l">
     <h3>客人看到的登入頁</h3>
-    <div class="frame"><iframe src="consumer.html" name="login-c" title="客人的登入頁"></iframe></div>
+    <div class="frame"><iframe data-src="consumer.html" name="login-c" title="客人的登入頁"></iframe></div>
     <h3>團主、出貨幫手看到的登入頁</h3>
-    <div class="frame"><iframe src="admin.html" name="login-a" title="團主的登入頁"></iframe></div>
+    <div class="frame"><iframe data-src="admin.html" name="login-a" title="團主的登入頁"></iframe></div>
   </section>
 </main>
 <section class="try">
@@ -105,14 +110,15 @@ code{font-family:ui-monospace,Consolas,monospace;background:var(--bs);border-rad
     <li><b class="n">4</b><b>團主匯出、匯入好賣+</b><p>後台 ④ 出貨 → 照最上面「現在要做」按「匯出好賣+匯單檔」→ 卡片第 3 步按「試用：假裝已下載」，每筆就有寄件編號。</p></li>
     <li><b class="n">5</b><b>出貨幫手貼單、交寄</b><p>出貨幫手頁 → <code>C2</code> → ② 貼單：輸入標籤上的末 3 碼 <code>678</code>（有兩個同名同末碼），按紫色的 ✓ → ③ 交寄。不打字時，下面就是依末 3 碼排好的對照表。</p></li>
     <li><b class="n">6</b><b>取貨付款的團</b><p>後台上面選「小魚燈籠吊飾」：① 對帳是 0，訂單直接到 ② 門市。卡片寫 <code>取貨付 $494</code>；「要先看的」選「裝同一包」就是 <code>$949</code>；紅色的「要處理」有一筆金額看不懂，按「改單」填。</p></li>
-    <li><b class="n">7</b><b>備份與還原</b><p>後台「更多」→「💾 備份」→ 最下面「試用：假裝出事」，選一種狀況，看系統怎麼提醒、怎麼救回來。</p></li>
+    <li><b class="n">7</b><b>各團進度</b><p>「進度」是不用登入的那一頁。團主後台「更多」→「📅 各團進度」改一團，按「存檔」，「進度」和「客人」的畫面會馬上跟著變。</p></li>
+    <li><b class="n">8</b><b>備份與還原</b><p>後台「更多」→「💾 備份」→ 最下面「試用：假裝出事」，選一種狀況，看系統怎麼提醒、怎麼救回來。</p></li>
   </ol>
   <p class="fine" style="margin-top:18px">在後台或出貨幫手頁按完，其他畫面按「⟳」或重新整理就會更新。消費者畫面的 <code>C-0008</code> 是「包貨理貨中」。・<a href="privacy.html">隱私權政策</a></p>
 </section>
 <script>
 {
   const pick = (k) => {
-    for (const x of ['f', 'a', 's', 'c', 'l']) {
+    for (const x of ['b', 'f', 'a', 's', 'c', 'l']) {
       document.getElementById('t-' + x).setAttribute('aria-selected', String(x === k));
       document.getElementById('p-' + x).classList.toggle('on', x === k);
     }
@@ -120,8 +126,18 @@ code{font-family:ui-monospace,Consolas,monospace;background:var(--bs);border-rad
   document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => pick(b.dataset.k)));
   document.getElementById('reset').addEventListener('click', () => {
     try { Object.keys(localStorage).filter((k) => k.startsWith('gb_mock_') || k === 'gb_last_login').forEach((k) => localStorage.removeItem(k)); sessionStorage.clear(); } catch (e) { /* 儲存空間被封鎖時，重新載入就會重來 */ }
-    document.querySelectorAll('iframe').forEach((f) => { f.src = f.getAttribute('src'); });
+    loadAll();
   });
+  // 一個接一個載入：同時要幾十個檔案時，預覽伺服器會漏掉幾個，那個畫面就壞了
+  let run = 0;
+  const loadAll = async () => {
+    const me = ++run;
+    for (const f of document.querySelectorAll('iframe')) {
+      if (me !== run) return;
+      await new Promise((r) => { f.onload = r; f.src = f.dataset.src; setTimeout(r, 5000); });
+    }
+  };
+  loadAll();
 }
 </script>
 </body>

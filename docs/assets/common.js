@@ -217,6 +217,12 @@
     down: '<path class="i-arrow" d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M4 14v6h16v-6"/>',
     image: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.6"/><path d="M3.5 17.5 9 13l3.5 3 3-2.5 5 4"/>',
     lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path class="i-shackle" d="M8.5 11V7.5a3.5 3.5 0 0 1 7 0V11"/>',
+    form: '<rect x="5" y="4.5" width="14" height="16.5" rx="2"/><path d="M9 6V3h6v3M8.5 11h7M8.5 15.5h5"/>',
+    make: '<path d="M3 20.5V10.5l5.5 3.5v-3.5l5.5 3.5V4h5l2 16.5z"/><path d="M7.5 17.5h1.5M12.5 17.5H14"/>',
+    shop: '<path d="M4.5 11v9.5h15V11"/><path d="M3 9l2-5.5h14L21 9a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0z"/><path d="M10 20.5V15h4v5.5"/>',
+    clock: '<circle cx="12" cy="12.5" r="8.5"/><path d="M12 8v4.5l3 2"/>',
+    phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
+    chat: '<path d="M4 5h16v11.5h-9L6.5 20.5v-4H4z"/><path d="M8 9.5h8M8 12.5h5"/>',
   };
   function icon(name, cls) {
     const sp = document.createElement('span');
@@ -417,6 +423,13 @@
 
   /** 只是告訴使用者一件事（只有一顆「好」） */
   function tell(msg) { return ask(msg, '好', false, true); }
+
+  /** 每一團的色塊＋第一個字（同一團在每個畫面都一樣） */
+  const THUMB = ['#E5763A', '#7FB6D3', '#2F2C2A', '#D84A2B', '#1E86D6'];
+  function thumb(code, name) {
+    const i = Math.abs(String(code || '?').charCodeAt(0) - 65) % THUMB.length;
+    return h('div', { class: 'thumb', style: 'background:' + THUMB[i], 'aria-hidden': 'true' }, String(name || code || '?').slice(0, 1));
+  }
 
   /** 小水滴 logo */
   function drop(cls) {
@@ -646,9 +659,9 @@
 
   // ---------- 上線後，還開著的舊分頁自己換成新版 ----------
   // 打開網頁、或切回這個分頁時，看線上是不是出了新版。沒在忙就重新整理；在忙就在最下面放一條提示，讓他自己按。
-  // VER＝這支程式的版本，和四個 html 的 ?v= 一起換（tests/refresh.test.js 會檢查）。寫在程式裡，不看網址上的 ?v=：
+  // VER＝這支程式的版本，和五個 html 的 ?v= 一起換（tests/refresh.test.js 會檢查）。寫在程式裡，不看網址上的 ?v=：
   // GitHub 的暫存不分 ?v=，剛上線時可能是新的網頁配到舊的程式，那樣還是要再更新一次
-  const VER = '20261227g';
+  const VER = '20261228a';
   const TRY_KEY = 'gb_ver_try_' + location.pathname; // 這一頁為了哪一版、什麼時候自動重新整理過（每一頁的暫存各自不同）
   const AGAIN = 10 * 60e3; // 同一版 10 分鐘內只自動重來一次（GitHub 的網頁最多暫存 10 分鐘）
   const KEEP_KEY = 'gb_keep_' + PAGE;
@@ -833,7 +846,7 @@
 
   // ---------- 呼叫後端 ----------
   // 只拿資料的動作；其他都算「正在儲存」，登出前要先問
-  const READS = /^(adminList|shipList|myOrders|lookup|contact|previewAs|getImage|messages|log|checkStore|checkStores|checkPhone|backupList|backupCompare|backupRead|testGroups)$/;
+  const READS = /^(adminList|shipList|myOrders|lookup|contact|board|previewAs|getImage|messages|log|checkStore|checkStores|checkPhone|backupList|backupCompare|backupRead|testGroups)$/;
   let writing = 0;
   async function api(action, payload, open) {
     const at = era;
@@ -911,5 +924,5 @@
       h('span', null, lab.over ? lab.until + ' 到期。' + (helper ? '先不要寄，等團主重印再重新貼' : '到全家機台重印，再請出貨幫手重新貼') : lab.until + ' 前要到全家櫃檯交寄，過期要重印'));
   }
 
-  window.GB = { page, kept, labelBar, askSent, CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, normPhone, normEmail, wish, phoneBad, phoneOk, ship, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, inApp, handleInAppBrowser, loginScene, renderSignIn, getToken, forget, saving: () => writing > 0, signOut, askAdmin, adminMail, mailTo, api, mockBanner, decodeJwt };
+  window.GB = { page, kept, labelBar, askSent, CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, thumb, toast, money, ask, tell, storeCheck, normPhone, normEmail, wish, phoneBad, phoneOk, ship, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, inApp, handleInAppBrowser, loginScene, renderSignIn, getToken, forget, saving: () => writing > 0, signOut, askAdmin, adminMail, mailTo, api, mockBanner, decodeJwt };
 })();

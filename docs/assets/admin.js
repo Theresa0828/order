@@ -162,7 +162,7 @@
   function forget() {
     out = true;
     outs++;
-    S.rows = []; S.products = []; S.staff = []; S.user = ''; S.info = {}; S.plans = null; S.lastReport = null;
+    S.rows = []; S.products = []; S.allProducts = []; S.board = null; S.staff = []; S.user = ''; S.info = {}; S.plans = null; S.lastReport = null;
     Object.keys(S.q).forEach((k) => { S.q[k] = ''; });
     if (S.view === 'backup' || S.view === 'clear') S.view = 'home'; // 這兩頁的清單要重新打開才會再拿
     reindex();
@@ -249,8 +249,9 @@
         h('button', { class: 'btn' + (broken ? ' ghost' : ' go'), onclick: () => loadAll() }, '再試一次')));
       return;
     }
-    S.fields = res.fields; S.products = res.products.filter((p) => p.enabled !== false);
+    S.fields = res.fields; S.products = res.products.filter((p) => p.enabled !== false); S.allProducts = res.products;
     S.pay = res.payStatus; S.ship = res.shipStatus; S.user = res.user; S.staff = res.staff || []; S.lastSync = res.lastSync; S.settings = res.settings || {}; GB.pile.hmItem = hmItem(); S.plans = res.plans || null; S.info = res.batchInfo || {};
+    S.board = (GB.board && res.board) || null; // 舊版後端沒有各團進度
     S.rows = res.rows.map(toObj);
     BK.health = res.backup || null; // 舊版後端沒有備份功能
     setMsgs(res.messages || []);
@@ -538,6 +539,17 @@
       viewClear();
       return;
     }
+    if (S.view === 'board') { // 各團進度也是獨立的畫面
+      doneBox = null; filterBar = null; dateUI = null;
+      if (!S.board) { go('home'); return; }
+      root.appendChild(h('div', { class: 'ib-head' },
+        h('button', { class: 'btn', onclick: () => go('home') }, '‹ 今天'),
+        h('h2', null, '📅 各團進度')));
+      body = h('div');
+      root.appendChild(body);
+      renderBody();
+      return;
+    }
     if (S.view === 'log') { // 更動紀錄也是獨立的畫面
       doneBox = null; filterBar = null; dateUI = null;
       root.appendChild(h('div', { class: 'ib-head log-head' },
@@ -658,6 +670,9 @@
     blocks.push({ k: 'msg', n: '💬', name: '訊息', go: () => openInbox(), items: wait >= 1 ? [{ hot: true, rank: 3, tag: '等了 ' + wait + ' 天', text: ask.length + ' 則等你回', verb: '去回訊息', go: () => openInbox() }]
       : ask.length ? [say(ask.length + ' 則等你回', () => openInbox())] : doing ? [say('處理中 ' + doing + ' 則', () => openInbox())] : [] });
 
+    const stale = S.board ? bdGroups().filter((p) => (!S.product || p.code === S.product) && bdStale(p)) : [];
+    if (stale.length) blocks.push({ k: 'board', n: '📅', name: '各團進度', items: [say(stale.map((p) => p.name).join('、') + '：' + (stale.length > 1 ? '該更新了' : bdStale(stale[0])), () => go('board'))] });
+
     const meet = hasWish() ? live.filter(STAGE.meet).length : 0;
     if (meet) blocks.push({ k: 'meet', n: '🤝', name: '面交', items: [say(meet + ' 筆，和他們約時間', () => go('meet'))] });
     return blocks;
@@ -715,6 +730,7 @@
     const tool = (text, view, fn) => h('button', { class: 'btn' + (view && S.view === view ? ' on' : ''), type: 'button', onclick: fn || (() => go(view)) }, text);
     const panel = open ? h('div', { class: 'more-box', id: 'more-box' },
       tool('💬 訊息', '', () => openInbox()),
+      S.board ? tool('📅 各團進度', 'board') : null,
       hasWish() ? tool('📌 要先看的', 'wish') : null,
       hasWish() && all.some(isMeet) ? tool('🤝 面交', 'meet') : null,
       tool('🔎 備註・多匯・少匯', 'filter'),
@@ -768,7 +784,7 @@
     PID = personIds();
     SAME = new Map();
     S.rows.forEach((o) => { if (!closed(o)) { const k = PID.get(o.orderId) + '|' + o.product; SAME.set(k, (SAME.get(k) || 0) + 1); } });
-    ({ home: viewHome, pay: viewPay, store: viewStore, batch: viewBatch, ship: viewShip, all: viewAll, wish: viewWish, meet: viewMeet, todo: viewTodo, closed: viewClosed, filter: viewFilter, msg: viewMsg, log: viewLog })[S.view]();
+    ({ home: viewHome, pay: viewPay, store: viewStore, batch: viewBatch, ship: viewShip, all: viewAll, wish: viewWish, meet: viewMeet, todo: viewTodo, closed: viewClosed, filter: viewFilter, msg: viewMsg, log: viewLog, board: viewBoard })[S.view]();
   }
 
   // ---------- 同一個人 ----------
@@ -3737,6 +3753,99 @@
         if (i === 4) openBackup(BK.health.last.slot);
       } }, h('b', null, i + 1), h('span', { class: 'grow' }, t, h('span', { class: 'fine' }, d)), '›')),
       h('button', { class: 'btn full', style: 'margin-top:12px', onclick: () => demoDo('mockReset', {}, '恢復原狀了') }, '↺ 恢復原狀'));
+  }
+
+  // ============ 各團進度（客人不用登入就看得到的那一頁）============
+  // 團主只選現在到哪、大概什麼時候寄；選好寄出日、分批、寄出之後，進度頁自己跟著變
+  const BD = GB.board;
+  const BOARD_URL = new URL('board.html', location.href).href.split(/[?#]/)[0];
+  const BD_OLD = 14; // 幾天沒更新就提醒
+  const bdOf = (code) => (S.board || {})[code] || {};
+  const bdGroups = () => S.allProducts.filter((p) => !/^\s*【測試】/.test(p.name) && (p.enabled !== false || bdOf(p.code).on || S.rows.some((o) => o.product === p.code)));
+  const bdMake = (p, set) => BD.make({ code: p.code, name: p.name, cod: p.payWay === GB.pile.COD }, S.rows.filter((o) => o.product === p.code), (S.plans || {})[p.code], set);
+  const bdLive = (p) => BD.legs(bdMake(p, bdOf(p.code))).some((l) => l.at < 5); // 還有沒結束的，才有東西可以公告
+  /** 放在進度頁、還沒有確定日期的團：預計時間過了，或太久沒更新 */
+  function bdStale(p) {
+    const set = bdOf(p.code);
+    const T = GB.ship.today();
+    if (!set.on) return '';
+    const g = bdMake(p, set);
+    if (!g.left || g.plan || (g.trips.length && !g.eta)) return '';
+    if (g.eta && BD.etaLate(g.eta, T)) return '預計的時間過了';
+    const n = set.at ? daysFrom(set.at) : 0;
+    return n >= BD_OLD ? n + ' 天沒更新了' : '';
+  }
+
+  /** 貼到群組的公告：很短，細節請他們看進度頁。貼出去的字不會變，所以只寫日期，不寫「今天」「明天」 */
+  function boardText(p) {
+    const g = bdMake(p, bdOf(p.code));
+    const day = GB.ship.text;
+    const line = (l) => (l.sent ? day(l.ship) + '寄出的：大約 ' + day(l.arrive) + '到店，最晚 ' + day(l.pickBy) + '取貨'
+      : l.ship && !l.late ? day(l.ship) + '要寄的：大約 ' + day(l.arrive) + '到店' : BD.words(l).filter(Boolean).join('，').replace(/這裡/g, '進度頁')); // 貼到群組後，「這裡」會變成群組
+    const say = BD.legs(g).filter((l) => l.at < 5).map((l, i, all) => (all.length > 1 ? '・' + (l.later ? '還沒寄的：' : '') : '') + line(l));
+    return '📢【' + p.name + '】進度更新\n\n' + say.join('\n') + (g.note ? '\n團主：' + g.note : '') + '\n\n👉 每一團的進度，隨時看這裡（不用登入）：\n' + BOARD_URL;
+  }
+
+  function boardSheet(p) {
+    const old = bdOf(p.code);
+    const codP = p.payWay === GB.pile.COD;
+    const T = GB.ship.today();
+    const v = { on: old.stage ? !!old.on : true, stage: old.stage || 'order', ym: (old.eta || {}).ym || '', part: (old.eta || {}).part || '月底', note: old.note || '', paid: !!old.paid };
+    if (v.ym && v.ym < T.slice(0, 7)) v.ym = ''; // 過去的月份不能再選
+    const start = JSON.stringify(v);
+    const set = () => ({ on: v.on, stage: v.stage, eta: v.ym ? { ym: v.ym, part: v.part } : null, note: v.note.replace(/\s+/g, ' ').trim(), paid: v.paid });
+    const seg = (name, list, k) => h('div', { class: 'bs-seg' }, list.map(([val, t]) => h('label', null, h('input', { type: 'radio', name, checked: v[k] === val, onchange: () => { v[k] = val; show(); } }), t)));
+    const parts = seg('bs-part', BD.PARTS.map((x) => [x, x]), 'part');
+    const months = h('select', { 'aria-label': '預計哪個月寄出', onchange: (e) => { v.ym = e.target.value; show(); } },
+      h('option', { value: '' }, '還不確定'), Array.from({ length: 9 }, (_, i) => BD.monthAdd(T.slice(0, 7), i)).map((ym) => h('option', { value: ym, selected: ym === v.ym }, ym.slice(0, 4) + ' 年 ' + Number(ym.slice(5)) + ' 月')));
+    const note = h('input', { type: 'text', maxlength: BD.NOTE_MAX, value: v.note, placeholder: '例：工廠說會趕在過年前做好', 'aria-label': '想跟大家說的一句話', oninput: () => { v.note = note.value; show(); } });
+    const sw = (k, t, s) => h('label', { class: 'bs-sw' }, h('input', { type: 'checkbox', checked: v[k], onchange: (e) => { v[k] = e.target.checked; show(); } }), h('span', null, h('b', null, t), h('small', null, s)));
+    const wait = S.rows.filter((o) => o.product === p.code && o.payStatus === '待對帳' && !cod(o)).length;
+    const view = h('div', { class: 'bs-pre' });
+    const btn = h('button', { class: 'btn go big full', type: 'button', onclick: () => send() }, '存檔');
+    const dirty = () => JSON.stringify(v) !== start;
+    function show() {
+      parts.classList.toggle('hidden', !v.ym);
+      clear(view).append(h('p', { class: 'fine' }, v.on ? '客人會看到這樣：' : '還沒放上進度頁，放上去會是這樣：'), BD.card(bdMake(p, set())));
+    }
+    async function send() {
+      btn.disabled = true;
+      try {
+        S.board = (await GB.api('setBoard', Object.assign({ product: p.code }, set()))).board;
+        sheet.close();
+        render();
+        toast(v.on ? '存好了，進度頁更新了' : '存好了', false, v.on && bdLive(p) ? { label: '📋 複製公告', fn: () => copyText(boardText(p)) } : null);
+      } catch (e) { toast(e.message, true); btn.disabled = false; }
+    }
+    const dated = !!bdMake(p, set()).plan;
+    const sheet = formSheet(p.name, [
+      h('fieldset', { class: 'bs-f' }, h('legend', null, '現在到哪一步？'), seg('bs-stage', [['order', '收單中'], ['make', '製作中'], ['ready', '貨到了']], 'stage')),
+      h('p', { class: 'fine' }, '之後在 ③ 分批選好寄出日、④ 出貨按寄出，進度會自己往前走，不用再來改。'),
+      dated ? h('p', { class: 'fine' }, '這一團選好寄出日了，會直接寫日期。') : h('div', { class: 'bs-f' }, h('span', { class: 'lb' }, '大概什麼時候寄出？'), months, parts),
+      h('label', { class: 'bs-f' }, h('span', { class: 'lb' }, '想跟大家說的一句話（可以不填）'), note),
+      codP ? null : sw('paid', '這一團對帳完畢', wait ? '打開後，還在「待對帳」的 ' + wait + ' 筆，會請他們補匯款截圖' : '現在沒有人在「待對帳」'),
+      sw('on', '放上進度頁', '不用登入就看得到，只有團名、進度、日期和這句話'),
+      view,
+    ], btn, dirty);
+    show();
+  }
+
+  function viewBoard() {
+    body.appendChild(h('p', { class: 'fine pad' }, '客人不用登入就能看各團到哪了。把這一頁的連結放在 LINE 置頂，就不會被洗掉。'));
+    body.appendChild(h('div', { class: 'bs-acts', style: 'margin:0 0 14px' }, h('button', { class: 'btn', type: 'button', onclick: () => copyText(BOARD_URL) }, '🔗 複製連結'), h('a', { class: 'btn', href: 'board.html', target: '_blank', rel: 'noopener' }, '看客人的畫面 ›')));
+    const rows = bdGroups().filter((p) => !S.product || p.code === S.product).map((p) => { const set = bdOf(p.code); const g = bdMake(p, set); return { p, set, list: BD.legs(g), g, old: bdStale(p) }; });
+    const rank = (x) => (x.old ? 0 : x.set.on ? 1 : 2) + (x.set.on && x.list.every((l) => l.at === 5) ? 2 : 0);
+    rows.sort((a, b) => rank(a) - rank(b)).forEach(({ p, set, list, g, old }) => {
+      const [big, small] = !list.length ? ['都結束了', ''] : BD.words(list[0]);
+      body.appendChild(h('div', { class: 'card' },
+        h('div', { class: 'row' }, GB.thumb(p.code, p.name), h('h2', { class: 'grow', style: 'margin:0;overflow-wrap:anywhere' }, p.name), h('span', { class: 'pill ' + (old ? 'red' : set.on ? 'green' : 'gray') }, old ? '要更新' : set.on ? '放上了' : '沒放')),
+        old ? h('p', { class: 'pl-warn' }, '⚠ ' + old + '，看要不要改') : null,
+        set.stage ? h('p', { style: 'margin:10px 0 0' }, h('b', null, big), small ? '・' + small : '', list.length > 1 ? h('span', { class: 'fine' }, '（分 ' + list.length + ' 次寄）') : null) : h('p', { class: 'fine', style: 'margin:10px 0 0' }, '還沒寫進度'),
+        h('div', { class: 'bs-acts' },
+          h('button', { class: 'btn' + (old || !set.stage ? ' go' : ''), type: 'button', onclick: () => boardSheet(p) }, set.stage ? '改進度' : '寫進度'),
+          set.on && bdLive(p) ? h('button', { class: 'btn', type: 'button', onclick: () => copyText(boardText(p)) }, '📋 複製公告') : null),
+        set.on && list.length ? h('details', { class: 'more' }, h('summary', null, '客人看到的樣子'), h('div', { class: 'bs-pre' }, BD.card(g, { list }))) : null));
+    });
   }
 
   // ============ 更新訂單（同步表單）============
