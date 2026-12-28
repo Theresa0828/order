@@ -1784,5 +1784,9 @@
     return err('BAD_REQUEST', '未知的操作');
   }
 
+  /** 試用按鈕「試試：打對」：這筆假訂單的手機 */
+  const tryPhone = (id) => { const r = load().rows.find((x) => x[F.orderId] === id); return r ? GB.normPhone(r[F.phone]) : ''; };
+
   window.MockAPI = { handle, KEY };
+  window.MockAPI.tryPhone = tryPhone;
 })();

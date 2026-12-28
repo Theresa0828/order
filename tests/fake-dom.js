@@ -73,8 +73,8 @@ function open(o = {}) {
     bar: () => body.querySelector('.new-ver') });
 }
 
-/** 打開查詢頁。orders＝後端給的訂單；old＝沒有載入 progress.js；as＝團主預覽；board＝各團進度 */
-async function consumerPage(orders, { old, as, board } = {}) {
+/** 打開查詢頁。orders＝後端給的訂單；old＝沒有載入 progress.js；as＝團主預覽；board＝各團進度；community＝社群的邀請 */
+async function consumerPage(orders, { old, as, board, community } = {}) {
   const p = open({ path: '/order/index.html', now: Date.now() });
   const el = (tag, id) => { const n = new Node(tag); n.attrs.id = id; p.body.appendChild(n); return n; };
   el('div', 'brand');
@@ -84,7 +84,7 @@ async function consumerPage(orders, { old, as, board } = {}) {
   const settings = { hmItem: 21, hmShip: 39 };
   p.win.MockAPI = { handle: async (b) => (b.action === 'previewAs'
     ? { ok: true, preview: true, name: '王○明', email: 'a@example.com', phone: '', settings, emailOrders: orders, phoneOrders: [], board: board || null }
-    : { ok: true, email: 'a@example.com', settings, orders, board: board || null }) };
+    : { ok: true, email: 'a@example.com', settings, orders, board: board || null, ...(community ? { community } : {}) }) };
   vm.runInContext(read('assets/consumer.js'), p.win);
   await settle();
   p.cards = () => p.root.querySelectorAll('.co').length;
