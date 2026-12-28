@@ -100,58 +100,82 @@
   const shortText = (l) => (l.at === 5 ? '結束了' : l.at === 4 ? '可以取貨了' : l.at === 3 ? '在路上' : l.ship ? (l.late ? '會晚一點' : l.plan ? '準備包貨' : '正在包貨') : words(l)[0]);
 
   // ---------- 畫面 ----------
-  // 小島和燈塔：終點（和登入頁的那座島同一個樣子）
-  const ISLE = '<svg viewBox="0 0 44 34"><path d="M3 30c3-7 10-10 19-10s16 3 19 10z" fill="#FBE3D3" stroke="#2F2C2A" stroke-width="2.2" stroke-linejoin="round"/>' +
-    '<path d="M24 21l1.4-13h5.2L32 21z" fill="#fff" stroke="#2F2C2A" stroke-width="2.2" stroke-linejoin="round"/><path d="M24.9 14.5h6.2" stroke="#E5763A" stroke-width="3.4"/>' +
-    '<path d="M24 8l4-5.5L32 8z" fill="#E5763A" stroke="#2F2C2A" stroke-width="2.2" stroke-linejoin="round"/></svg>';
-  // 88 手繪圈重點：圈住接下來要注意的日子
-  const RING = '<svg viewBox="0 0 60 44" preserveAspectRatio="none"><path d="M44 5C28 0 7 5 4 20c-3 14 12 21 28 20 15-1 26-9 24-21C54 9 40 4 25 7" fill="none" stroke="#D84A2B" stroke-width="3" stroke-linecap="round"/></svg>';
+  const INK = ' stroke="#2F2C2A" stroke-width="2.2" stroke-linejoin="round"/>';
+  const TOWER = (x, y) => '<g transform="translate(' + x + ' ' + y + ') scale(1.28)"><path d="M0 18.5 1.4 5.5h5.2L8 18.5z" fill="#fff"' + INK + '<path d="M.9 12h6.2" stroke="#E5763A" stroke-width="3.4"/><path d="M0 5.5 4 0l4 5.5z" fill="#E5763A"' + INK + '</g>';
+  // 終點的小島和燈塔。水滴到了就換成大一點的島：水滴站左邊、燈塔在右邊，不會疊在一起
+  const ISLE = '<svg viewBox="0 0 44 40"><path d="M3 37c3-7 10-10 19-10s16 3 19 10z" fill="#FBE3D3"' + INK + TOWER(17, 5) + '</svg>';
+  const HOME = '<svg viewBox="0 0 72 46"><path d="M3 43c4-9 16-13 33-13s29 4 33 13z" fill="#FBE3D3"' + INK + TOWER(45, 9) + '</svg>';
+  const BOAT = '<svg viewBox="0 0 36 14"><path d="M2 2h32l-6 10H8z" fill="#fff"' + INK + '<path d="M5.5 7.2h25" stroke="#E5763A" stroke-width="2.6"/></svg>'; // 寄出了：坐船去小島
   const pic = (cls, svg) => { const e = h('span', { class: cls, 'aria-hidden': 'true' }); e.innerHTML = svg; return e; }; // 固定的圖，沒有放任何使用者的字
 
-  /** 進度條：水滴沿著水路走到現在這一步（127 時間軸延伸、90 路徑飛行）。play＝第一次看到才動 */
-  function route(at, play) {
+  /** 捲到看得見才開始動，只動一次。沒開始之前就是正確的最後畫面，所以就算沒動也不會看錯日期 */
+  const eye = window.IntersectionObserver && new IntersectionObserver((list) => list.forEach((e) => {
+    if (!e.isIntersecting) return;
+    eye.unobserve(e.target);
+    e.target.classList.add('play');
+    if (e.target.onseen) e.target.onseen();
+  }), { rootMargin: '0px 0px -12% 0px' });
+  const still = () => !eye || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  function whenSeen(el, fn) { if (still()) return el; el.onseen = fn; eye.observe(el); return el; }
+
+  /** 進度條：水滴沿著水路，一步一步跳到現在這一步（90 路徑飛行、138 波浪、309 步驟進度條） */
+  function route(at) {
     const k = Math.min(at, 4);
     const over = at > 4;
-    return h('div', { class: 'rt' + (over ? ' over' : '') + (play || ''), style: '--k:' + k, role: 'img', 'aria-label': over ? '5 步都完成了' : '進度：第 ' + (k + 1) + ' 步，共 5 步，現在是' + STEPS[k][1] },
-      h('div', { class: 'rt-sky', 'aria-hidden': 'true' }, over ? null : h('span', { class: 'rt-drop' + (k === 4 ? ' end' : '') }, GB.drop()), pic('rt-isle', ISLE)),
+    const home = k === 4 && !over;
+    return h('div', { class: 'rt' + (over ? ' over' : ''), role: 'img', 'aria-label': over ? '5 步都完成了' : '進度：第 ' + (k + 1) + ' 步，共 5 步，現在是' + STEPS[k][1] },
+      h('div', { class: 'rt-sky', 'aria-hidden': 'true' }, pic('rt-isle' + (home ? ' home' : ''), home ? HOME : ISLE),
+        over ? null : h('span', { class: 'rt-drop' + (home ? ' end' : k === 3 ? ' sail' : '') }, h('span', { class: 'rt-hop' }, GB.drop(), k === 3 ? pic('rt-boat', BOAT) : null))),
       h('div', { class: 'rt-sea', 'aria-hidden': 'true' }, h('i')),
       h('div', { class: 'rt-row', 'aria-hidden': 'true' }, STEPS.map(([ic, name], i) => {
         const done = over || i < k;
-        return h('div', { class: 'rt-st' + (done ? ' done' : i === k ? ' now' : '') }, h('span', { class: 'rt-dot' }, done ? '✓' : icon(ic)), h('b', null, name));
+        return h('div', { class: 'rt-st' + (done ? ' done' : i === k ? ' now' : ''), style: '--n:' + i }, h('span', { class: 'rt-dot' }, done ? '✓' : icon(ic)), h('b', null, name));
       })));
   }
 
   /** 撕頁日曆的一頁 */
-  function page(label, d, state, tag, play) {
-    return h('div', { class: 'tp' + (state ? ' ' + state : '') },
-      h('span', { class: 'tp-l' }, label),
-      h('div', { class: 'tp-c' }, h('span', { class: 'tp-m' }, Number(d.slice(5, 7)) + ' 月'), h('b', null, Number(d.slice(8))), h('small', null, '週' + ship.week(d)),
-        state === 'next' ? pic('tp-ring' + (play || ''), RING) : null),
+  function page(k, label, d, state, tag, n) {
+    return h('div', { class: 'tp' + (state ? ' ' + state : ''), style: '--c:' + n, 'data-d': d },
+      h('span', { class: 'tp-l' }, icon(KINDS[k][0]), label),
+      h('div', { class: 'tp-c' }, h('span', { class: 'tp-m' }, Number(d.slice(5, 7)) + ' 月'), leaf(d)),
       h('span', { class: 'tp-t' }, tag || '\u00A0'));
   }
+  const leaf = (d, cls) => h('div', { class: 'tp-p' + (cls || ''), 'aria-hidden': cls ? 'true' : null }, h('b', null, Number(d.slice(8))), h('small', null, '週' + ship.week(d)));
+  /** 62 翻牌：前兩天的日曆紙一張一張往上翻走，停在正確的那天。翻得很快（1 秒多），翻完就拿掉，免得有人看成舊的日期 */
+  function flip(box) {
+    box.querySelectorAll('.tp[data-d]:not(.past)').forEach((p) => [1, 2].forEach((n) => {
+      const old = leaf(ship.add(p.getAttribute('data-d'), -n), ' tp-f');
+      old.style.setProperty('--f', 2 - n);
+      old.addEventListener('animationend', () => old.remove());
+      setTimeout(() => old.remove(), 2500);
+      p.querySelector('.tp-c').appendChild(old);
+    }));
+  }
   /** 三張撕頁日曆：寄出 → 到店 → 最晚取貨。日期還沒確定就放一張「1 月 月底」；都沒有就不放 */
-  function pages(l, today, play) {
+  function pages(l, today) {
     const T = today || ship.today();
     if (!l.ship) {
       if (!l.eta || l.late) return null;
-      return h('div', { class: 'tps one' }, h('div', { class: 'tp' }, h('span', { class: 'tp-l' }, '預計寄出'),
-        h('div', { class: 'tp-c' }, h('span', { class: 'tp-m' }, Number(l.eta.ym.slice(5)) + ' 月'), h('b', { class: 'tx' }, l.eta.part))));
+      return h('div', { class: 'tps one' }, h('div', { class: 'tp' }, h('span', { class: 'tp-l' }, icon('send'), '預計寄出'),
+        h('div', { class: 'tp-c' }, h('span', { class: 'tp-m' }, Number(l.eta.ym.slice(5)) + ' 月'), h('div', { class: 'tp-p' }, h('b', { class: 'tx' }, l.eta.part)))));
     }
     if (l.late) return null; // 日期不準了，不要再給人看
-    const one = (k, label) => page(label, l[k], l.next === k ? 'next' : l[k] < T ? 'past' : '', l.next === k || l[k] === T ? inDays(l[k], T) : l[k] < T ? '過了' : '', play);
-    const arrow = () => h('i', { class: 'tp-a', 'aria-hidden': 'true' }, '›');
-    return h('div', { class: 'tps' }, one('ship', '寄出'), arrow(), one('arrive', '大約到店'), arrow(), one('pickBy', '最晚取貨'));
+    const gone = { ship: '✓ 寄出了', arrive: '應該到了', pickBy: '過了' };
+    const one = (k, label, n) => page(k, label, l[k], l.next === k ? 'next' : l[k] < T ? 'past' : '', l.next === k || l[k] === T ? inDays(l[k], T) : l[k] < T ? gone[k] : '', n);
+    const dots = () => h('i', { class: 'tp-a', 'aria-hidden': 'true' });
+    return h('div', { class: 'tps' }, one('ship', '寄出', 0), dots(), one('arrive', '大約到店', 1), dots(), one('pickBy', '最晚取貨', 2));
   }
 
   /** 一趟：大字說現在怎樣 → 進度條 → 日曆 */
   function legView(l, o) {
     const [big, small] = words(l, o.today);
-    return h('div', { class: 'leg' },
+    const box = h('div', { class: 'leg', style: '--k:' + Math.min(l.at, 4) },
       o.lot ? h('span', { class: 'leg-lot' }, lotText(l)) : null,
       h('p', { class: 'leg-big' }, big), small ? h('p', { class: 'leg-say' }, small) : null,
       o.pay ? h('p', { class: 'leg-pay' }, o.pay) : null,
-      route(l.at, o.play), pages(l, o.today, o.play),
+      route(l.at), pages(l, o.today),
       l.askBy && !o.mine ? h('p', { class: 'leg-ask' }, '📣 有買的人，' + (l.askBy > (o.today || ship.today()) ? ship.text(l.askBy) + '前' : '今天') + '要回答能不能取貨') : null);
+    return o.play ? whenSeen(box, () => flip(box)) : box;
   }
 
   /**
@@ -164,12 +188,12 @@
     const play = o.once ? GB.once(o.once) : '';
     const many = list.length > 1;
     const rest = list.slice(1);
-    return h('article', { class: 'card bd' + (list[0] && list[0].at === 4 ? ' hot' : '') },
+    return h('article', { class: 'card bd' + (list[0] && list[0].at === 4 ? ' hot' : ''), id: o.id || null, tabindex: o.id ? '-1' : null },
       h('header', null, GB.thumb(g.code, g.name), h('div', { class: 'grow' }, h('h2', null, g.name), o.sub ? h('div', { class: 'bd-sub' }, o.sub) : null), o.tag ? h('span', { class: 'pill ' + (o.tag[1] || 'b') }, o.tag[0]) : null),
       list[0] ? legView(list[0], { today: o.today, lot: many, play, mine: o.mine, pay: o.pay }) : null,
       rest.length ? h('div', { class: 'bd-rest' }, rest.map((l) => {
         const row = [h('b', null, lotText(l)), h('span', { class: 'grow' }, shortText(l))];
-        return l.later ? h('div', { class: 'bd-line' }, row) : h('details', null, h('summary', { class: 'bd-line' }, row), legView(l, { today: o.today, play: '', mine: o.mine }));
+        return l.later ? h('div', { class: 'bd-line' }, row) : h('details', null, h('summary', { class: 'bd-line' }, row), legView(l, { today: o.today, play, mine: o.mine }));
       })) : null,
       g.note ? h('p', { class: 'bd-note' }, h('b', null, '團主：'), g.note) : null);
   }
@@ -181,7 +205,7 @@
     return { live: all.filter((x) => !over(x)).sort((a, b) => byUrgent(a.list[0], b.list[0])), over: all.filter(over) };
   }
 
-  // ---------- 月曆 ----------
+  // ---------- 時間表和月曆 ----------
   const KINDS = { ship: ['send', '寄出'], arrive: ['shop', '大約到店'], pickBy: ['clock', '最晚取貨'] };
   /** 月曆上要標的日子。items＝[{ name, l }] */
   const events = (items) => [].concat(...items.map(({ name, l }) => (l.ship && !l.late && l.at < 5 ? Object.keys(KINDS).map((k) => ({ d: l[k], k, name })) : [])))
@@ -230,11 +254,67 @@
     draw();
     return box;
   }
-  /** 收起來的「看整個月」 */
-  function monthFold(items, o) {
-    const m = month(items, o);
-    return m && h('details', { class: 'card mo-fold' }, h('summary', null, '📅 看整個月'), m);
+
+  const DAYS = 14;
+  /** 一趟在時間表上的長條：[從第幾天, 到第幾天（不含）, 樣子, 寫什麼]。最左邊是今天 */
+  function bars(l, T) {
+    if (!l.ship || l.late) {
+      const [big] = words(l, T);
+      return [[0, DAYS, 'tba', big + (l.late || l.later ? '' : l.eta ? '・預計 ' + etaText(l.eta) + '寄' : '・寄出日還沒定')]];
+    }
+    const at = (d) => Math.max(0, ship.gap(T, d));
+    const s = l.sent ? 0 : at(l.ship);
+    const a = at(l.arrive);
+    const p = ship.gap(T, l.pickBy) + 1;
+    const say = (n, long, mid, one) => (n >= 6 ? long : n >= 2 ? mid : one); // 只有一天的格子很窄，寫一個字
+    const len = (x, y) => Math.min(y, DAYS) - x;
+    return [[0, s, 'pack', say(len(0, s), '包貨・' + ship.md(l.ship) + ' 寄出', '包貨', '包')], [s, a, 'road', say(len(s, a), '路上', '路上', '路')],
+      [a, p, 'pick', say(len(a, p), '取貨・最晚 ' + ship.md(l.pickBy), '取貨', '取')]].filter((b) => b[1] > b[0] && b[0] < DAYS);
   }
 
-  window.GB.board = { STEPS, STAGE_TEXT, PARTS: Object.keys(PARTS), NOTE_MAX, etaText, etaLate, monthAdd, make, legs, leftLeg, tripLeg, words, card, sort, monthFold };
+  /**
+   * 時間表（像甘特圖）：一團一列，由左到右是今天起兩週，長條寫現在到之後要做什麼。
+   * items＝[{ name, code, l }]；go(code)＝按了去看那一團
+   */
+  function plan(items, o) {
+    const T = o.today || ship.today();
+    const days = Array.from({ length: DAYS }, (_, i) => ship.add(T, i));
+    const groups = new Map();
+    items.filter((x) => x.l.at < 5).forEach((x) => { const k = x.code || x.name; if (!groups.has(k)) groups.set(k, { name: x.name, code: x.code, ls: [] }); groups.get(k).ls.push(x.l); });
+    if (!groups.size) return null;
+    const week = (d) => new Date(d + 'T00:00:00Z').getUTCDay();
+    const off = (d) => week(d) % 6 === 0;
+    let n = 0;
+    const row = (g) => {
+      const say = g.ls.map((l) => (g.ls.length > 1 ? lotText(l) + '：' : '') + words(l, T).filter(Boolean).join('，')).join('；');
+      return h(o.go ? 'button' : 'div', Object.assign({ class: 'tl-g', 'aria-label': g.name + '。' + say }, o.go ? { type: 'button', onclick: () => o.go(g.code) } : { role: 'group' }),
+        h('span', { class: 'tl-n' }, h('b', null, g.name), o.go ? h('i', { 'aria-hidden': 'true' }, '›') : null),
+        g.ls.map((l) => h('span', { class: 'tl-b', style: '--r:' + n++, 'aria-hidden': 'true' }, bars(l, T).map(([a, b, cls, text]) =>
+          h('span', { class: 'tl-s ' + cls + (b > DAYS ? ' cut' : '') + (Math.min(b, DAYS) - a === 1 ? ' d1' : ''), style: 'grid-column:' + (a + 1) + '/' + (Math.min(b, DAYS) + 1) }, text)))));
+    };
+    return whenSeen(h('div', { class: 'tl' },
+      h('div', { class: 'tl-bg', 'aria-hidden': 'true' }, days.map((d, i) => h('i', { class: i === 0 ? 'now' : off(d) ? 'off' : '' }))),
+      h('div', { class: 'tl-h', 'aria-hidden': 'true' }, days.map((d, i) => h('span', { class: (i === 0 ? 'now' : '') + (off(d) ? ' off' : '') },
+        h('em', null, i === 0 || d.slice(8) === '01' ? Number(d.slice(5, 7)) + '月' : ''), h('small', null, '日一二三四五六'[week(d)]), h('b', null, Number(d.slice(8)))))),
+      Array.from(groups.values()).map(row)));
+  }
+
+  let mode = 'plan'; // 重畫時停在他剛剛看的那一種
+  /** 全部排在一起看：時間表和月曆，按上面的按鈕切換。都沒有日子可看就回傳 null */
+  function overview(items, o) {
+    const make = { plan: () => plan(items, o), month: () => month(items, o) };
+    if (!items.some((x) => x.l.at < 5)) return null;
+    const cal = events(items).length > 0; // 都還沒有日期：月曆會是空的，不給按
+    const body = h('div');
+    const tabs = [['plan', '時間表'], ['month', '月曆']].map(([k, t]) => h('button', { type: 'button', onclick: () => { mode = k; show(); } }, t));
+    function show() {
+      const k = cal ? mode : 'plan';
+      tabs.forEach((b, i) => b.setAttribute('aria-pressed', String((i === 0) === (k === 'plan'))));
+      clear(body).appendChild(make[k]());
+    }
+    show();
+    return h('div', { class: 'ov' }, cal ? h('div', { class: 'ov-t', role: 'group', 'aria-label': '換一種看法' }, tabs) : null, body);
+  }
+
+  window.GB.board = { STEPS, STAGE_TEXT, PARTS: Object.keys(PARTS), NOTE_MAX, etaText, etaLate, monthAdd, make, legs, leftLeg, tripLeg, words, card, sort, overview };
 })();

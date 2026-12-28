@@ -1119,8 +1119,8 @@
         if (l && l.old) box.lastChild.appendChild(h('button', { class: 'btn full do-got', type: 'button', onclick: () => pickedUp(os) }, '✓ 我取好了'));
       });
       const shade = mine.filter((x) => x.l && x.l.arrive && !x.l.late).map((x) => [x.l.arrive, x.l.pickBy]);
-      const m = B.monthFold(mine.filter((x) => x.l).map((x) => ({ name: x.os[0].productName, l: x.l })), { today: T, shade });
-      if (m) box.appendChild(m);
+      const all = B.overview(mine.filter((x) => x.l && !x.l.say).map((x) => ({ name: x.os[0].productName, code: codeOf(x.os[0]), l: x.l })), { today: T, shade });
+      if (all && mine.length > 1) box.appendChild(h('details', { class: 'card mo-fold' }, h('summary', null, '📅 排在一起看'), all));
     }
     box.appendChild(h('div', { class: 'do-nav' },
       h('button', { class: 'btn big full', type: 'button', onclick: () => goSee('orders') }, '看訂單明細 ›'),

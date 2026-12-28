@@ -19,17 +19,17 @@
   function draw() {
     const T = GB.ship.today();
     const { live, over } = B.sort(data.groups, T);
-    const items = live.map((x) => x.list.map((l) => ({ name: x.g.name, l }))).flat();
-    const openMonth = !!view.querySelector('.mo-fold[open]');
+    const items = live.map((x) => x.list.map((l) => ({ name: x.g.name, code: x.g.code, l }))).flat();
     clear(view).append(
       h('div', { class: 'bd-top' }, h('span', null, '今天 ' + GB.ship.text(T)), h('button', { class: 'btn sm', type: 'button', disabled: busy, onclick: () => load() }, busy ? '更新中…' : '⟳ 更新')),
       h('a', { class: 'btn go big full bd-cta', href: MINE }, '我有買，看我要做什麼 ›'));
     if (trouble) view.appendChild(h('div', { class: 'bd-off', role: 'status' }, '現在連不上，下面是 ' + data.when + ' 看到的進度。', h('button', { class: 'btn', type: 'button', onclick: () => load() }, '再試一次')));
     if (!live.length) view.appendChild(h('div', { class: 'card empty-c' }, h('h2', null, over.length ? '現在沒有進行中的團' : '團主還沒放上進度'), h('p', null, '有新的進度會寫在這裡。')));
-    live.forEach((x) => view.appendChild(B.card(x.g, { list: x.list, today: T, once: 'bd-' + x.g.code })));
+    const go = (code) => { const c = document.getElementById('g-' + code); c.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); c.focus({ preventScroll: true }); };
+    const ov = live.length > 1 ? B.overview(items, { today: T, go }) : null;
+    if (ov) view.append(h('section', { class: 'card ov-c' }, h('h2', null, '這兩週的安排'), ov), h('h2', { class: 'do-h' }, '每一團的進度'));
+    live.forEach((x) => view.appendChild(B.card(x.g, { list: x.list, today: T, id: 'g-' + x.g.code, once: 'bd-' + x.g.code })));
     if (live.some((x) => x.list.length > 1)) view.appendChild(h('p', { class: 'bd-foot' }, '不知道自己是哪一天寄的？按最上面的「看我要做什麼」。'));
-    const m = B.monthFold(items, { today: T });
-    if (m) { m.open = openMonth; view.appendChild(m); }
     if (over.length) {
       view.appendChild(h('details', { class: 'card mo-fold bd-over' }, h('summary', null, '結束的團（' + over.length + '）'),
         h('div', null, over.map((x) => h('div', { class: 'bd-line' }, h('b', null, x.g.name), h('span', { class: 'grow' }, GB.ship.md(x.list[0].pickBy) + ' 是最後取貨日'))))));
