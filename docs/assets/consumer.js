@@ -472,7 +472,8 @@
     const from = document.activeElement;
     const t0 = Date.now();
     const early = () => Date.now() - t0 < 600; // 連按兩下的第二下不算，不然還沒看到就跳走了
-    const close = () => { bg.remove(); if (from && from.isConnected) from.focus(); };
+    const off = () => { window.removeEventListener('popstate', off); bg.remove(); if (from && from.isConnected) from.focus(); };
+    const close = () => { off(); history.back(); }; // 先收掉再倒退：按得再快也只會倒退一次
     const tape = (c, t) => h('div', { class: 'nk-tape ' + c, 'aria-hidden': 'true' }, h('span', null, (t + '　⚠　').repeat(12)));
     const ring = h('span', { class: 'nk-ring', 'aria-hidden': 'true' });
     ring.innerHTML = '<svg viewBox="0 0 300 100" preserveAspectRatio="none"><path pathLength="1" d="M42 24C96 4 214 2 266 22c34 14 32 46-8 60C200 100 84 100 34 80 2 66 4 36 48 20c30-10 70-14 112-13"/></svg>';
@@ -481,7 +482,7 @@
       try { await navigator.clipboard.writeText(pw); copied.textContent = '✓ 複製好了'; copied.className = 'btn ok jelly'; } catch (e) { await GB.tell(pw); copied.focus(); }
     } }, '複製密碼');
     // 用真的連結，不用程式開視窗：手機才會直接打開 LINE，也不會被瀏覽器擋
-    const go = h('a', { class: 'btn go big full cue play', href: url, target: '_blank', rel: 'noopener noreferrer', onclick: (e) => { if (early()) e.preventDefault(); else setTimeout(close, 0); } }, '確認，打開 LINE 社群');
+    const go = h('a', { class: 'btn go big full cue play', href: url, target: '_blank', rel: 'noopener noreferrer', onclick: (e) => { if (early()) e.preventDefault(); else setTimeout(off, 0); } }, '確認，打開 LINE 社群'); // 這裡不倒退，不然會打斷打開 LINE
     const bg = h('div', { class: 'sheet-bg nk',
       onclick: (e) => { if (e.target === bg && !early()) close(); },
       onkeydown: (e) => {
@@ -505,6 +506,8 @@
           go, back)));
     document.body.appendChild(bg);
     bg.querySelector('.nk-card').focus();
+    if (!(history.state && history.state.nick)) history.pushState({ nick: 1 }, ''); // 手機的「上一頁」＝收掉提示，不會離開網站。按過「確認」會留著這一筆，下次就用它
+    window.addEventListener('popstate', off);
   }
   function codeCard(list) {
     // 頁面開著時才變成要輸入的（例：他改了手機）：手上沒有邀請網址，重新拿一次，不要說成「準備中」

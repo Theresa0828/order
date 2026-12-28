@@ -22,6 +22,10 @@ async function page(url = URL1, pw = PW) {
     if (r.community) Object.assign(r.community, { url, pw });
     return r;
   };
+  // 瀏覽紀錄：最前面是進來之前的網站，倒退到那裡就是離開了
+  p.trail = ['別的網站', null];
+  p.win.history = { get state() { return p.trail[p.trail.length - 1]; }, pushState: (s) => { p.trail.push(s); }, replaceState() {}, back() { p.trail.pop(); setImmediate(() => p.win_('popstate')); } };
+  p.phoneBack = async () => { p.win.history.back(); await settle(); };
   p.clip = []; p.block = false; // block＝手機不讓網頁複製
   p.win.navigator.clipboard = { writeText: async (t) => { if (p.block) throw new Error('不給複製'); p.clip.push(t); } };
   vm.runInContext(read('assets/consumer.js'), p.win);
@@ -117,6 +121,42 @@ const links = (p) => p.all('a').filter((a) => String(a.attrs.href || '').include
     }
     p.join();
     assert.ok(p.box());
+  });
+
+  await test('手機按「上一頁」：只收掉提示，不會離開網站', async () => {
+    const p = await page();
+    p.join();
+    await p.phoneBack();
+    assert.ok(!p.box());
+    assert.deepStrictEqual(p.trail, ['別的網站', null]);
+    p.join();
+    assert.ok(p.box(), '下次按還是會跳提示');
+  });
+
+  await test('按「先不要」：倒退回原本那一筆，不會離開網站', async () => {
+    const p = await page();
+    p.join();
+    p.now += 2000;
+    const no = p.all('.nk button', '先不要')[0];
+    no.click();
+    await settle();
+    assert.deepStrictEqual([!!p.box(), p.trail], [false, ['別的網站', null]]);
+  });
+
+  await test('按「確認」不倒退（會打斷打開 LINE）；重複打開很多次，上一頁也不會越積越多', async () => {
+    const p = await page();
+    for (let i = 0; i < 3; i++) {
+      p.join();
+      p.now += 2000;
+      p.follow(links(p)[0]);
+      await settle();
+      assert.ok(!p.box());
+      assert.strictEqual(p.trail.length, 3);
+    }
+    p.join();
+    p.now += 2000;
+    await p.phoneBack();
+    assert.deepStrictEqual([!!p.box(), p.trail], [false, ['別的網站', null]]);
   });
 
   await test('按 Esc 會收掉', async () => {
