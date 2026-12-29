@@ -61,7 +61,8 @@
   // ============ 登入與載入 ============
   let first = true; // 還沒拿到清單（沒登入、剛登出）：按上一頁不能把登入畫面換成清單
   let loads = 0; // 第幾次拿清單：換人之後，前一個人的才回來就不要了
-  let lost = ''; // 沒存到的提醒：Google 自動登入時，登入頁一閃就過去，登入後再說一次
+  let lost = GB.lostBefore(); // 沒存到的提醒：Google 自動登入時，登入頁一閃就過去，登入後再說一次
+  GB.page.lost = () => lost;
   /** 登入過期、沒有權限：前一個人的清單不能留著，不然換人登入後按上一頁又會出現；開著的視窗也關掉 */
   function forget() {
     GB.forget();
@@ -741,5 +742,5 @@
   // ============ 啟動 ============
   $('#reloadBtn').addEventListener('click', () => { stay.clear(); if (fails) flush(); load(true); });
   $('#logoutBtn').addEventListener('click', () => { flush(); GB.signOut(); }); // 還沒送的先送，GB.signOut 會問要不要等
-  if (GB.getToken()) load(); else showSignIn(GB.signInNote());
+  if (GB.getToken()) load(); else { const note = GB.signInNote(); showSignIn(note, note && lost); }
 })();

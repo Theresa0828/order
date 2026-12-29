@@ -624,6 +624,8 @@
   function goGoogle() {
     const go = { state: random(), nonce: random(), back: herePath() };
     ss.set(GO_KEY, JSON.stringify(go));
+    keepPlace(); // 回來時還在剛剛那個分頁、打到一半的字還在
+    ss.set(GO_KEY + '_lost', page.lost());
     location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
       client_id: CFG.GOOGLE_CLIENT_ID,
       redirect_uri: new URL('./', location.href.split(/[?#]/)[0]).href,
@@ -668,6 +670,9 @@
     return s;
   }
 
+  /** 整頁登入之前，登入頁說過「沒有存到」的事：登入後各頁要再說一次（只拿得到一次） */
+  function lostBefore() { const s = ss.get(GO_KEY + '_lost') || ''; ss.del(GO_KEY + '_lost'); return s; }
+
   let era = 0; // 第幾次回到登入頁
   /** 回到登入頁＝重新開始：關掉視窗、圖片、提示，還沒回來的結果也不要了（見 api）。記憶體裡的訂單由各頁自己清 */
   function forget() {
@@ -697,7 +702,10 @@
   window.addEventListener('pagehide', () => { leftAs = [ss.get(TOKEN_KEY), ss.get(OUT_KEY)]; });
   window.addEventListener('pageshow', () => { // leftAs 有值＝離開過又回來（第一次打開是空的）
     if (leftAs && (getToken() !== leftAs[0] || ss.get(OUT_KEY) !== leftAs[1])) startOver();
-    else checkNew();
+    else {
+      if (leftAs) ss.del(KEEP_KEY); // 畫面原封不動回來了，記下來的那份用不到；留著的話，下次會叫回舊的草稿
+      checkNew();
+    }
   });
 
   // ---------- 上線後，還開著的舊分頁自己換成新版 ----------
@@ -711,7 +719,8 @@
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   // 各頁自己登記。unsaved＝更新後會不見的東西（回傳要說的話，空字串＝沒有）；hold＝事情做到一半，先不要自動更新；keep＝更新後要回到哪裡
   // expired＝要重新登入時怎麼回到登入頁：不管是哪一個動作，都由 api 叫它（沒登記的頁，自己看錯誤代碼 AUTH）
-  const page = { unsaved: () => '', hold: () => false, keep: () => null, expired: null };
+  // safe＝打到一半的都會由 keep 記下來，可以整頁跳去登入；lost＝剛剛沒存到、登入後要再說一次的
+  const page = { unsaved: () => '', hold: () => false, keep: () => null, safe: () => false, lost: () => '', expired: null };
   let newer = ''; // 線上的新版本，空字串＝沒有
   let checking = false;
   let checkedAt = 0;
@@ -753,7 +762,7 @@
 
   async function checkNew() {
     const at = Date.now();
-    if (document.hidden || checking || (!newer && at - checkedAt < 30e3)) return;
+    if (leaving || document.hidden || checking || (!newer && at - checkedAt < 30e3)) return;
     checking = true;
     try {
       checkedAt = at;
@@ -853,13 +862,15 @@
     return h('div', { class: 'signin-btn' }, h('button', { class: 'g-btn', type: 'button', onclick }, g, '使用 Google 帳戶登入'));
   }
 
-  /** 整頁跳走，打到一半的內容會不見：有的話先用跳出視窗的，整頁的放在「登入不了」裡 */
-  const fullPage = () => IOS && !unsaved();
+  /** 整頁跳走會不見的東西（空字串＝沒有） */
+  const loseByLeaving = () => (writing ? '剛剛按的可能沒有存到。' : page.safe() ? '' : unsaved());
+  /** 有東西會不見：先用跳出視窗的，整頁的放在「登入不了」裡 */
+  const fullPage = () => IOS && !loseByLeaving();
 
   /** 「登入不了？」：給他另一種登入方式。打開才載入 */
   function signInHelp(onSignedIn, opts) {
     const full = !fullPage(); // 上面那顆不是整頁的，這裡就給整頁的
-    const lose = full ? unsaved() : '';
+    const lose = full ? loseByLeaving() : '';
     const box = h('div', { class: 'lg-alt' });
     const el = h('details', { class: 'lg-more' }, h('summary', null, '登入不了，或畫面空白？'), h('div', null,
       h('ol', null,
@@ -1025,5 +1036,5 @@
     return { early, need, state, at: (o) => String(o.joinOk || '').split('｜')[1] || '' };
   })();
 
-  window.GB = { gate, page, kept, labelBar, askSent, CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, normPhone, normEmail, wish, phoneBad, phoneOk, ship, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, inApp, handleInAppBrowser, loginScene, renderSignIn, signInHelp, signInNote, leaving, getToken, forget, saving: () => writing > 0, signOut, askAdmin, adminMail, mailTo, api, mockBanner, decodeJwt };
+  window.GB = { gate, page, kept, labelBar, askSent, CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, normPhone, normEmail, wish, phoneBad, phoneOk, ship, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, inApp, handleInAppBrowser, loginScene, renderSignIn, signInHelp, signInNote, lostBefore, leaving, getToken, forget, saving: () => writing > 0, signOut, askAdmin, adminMail, mailTo, api, mockBanner, decodeJwt };
 })();

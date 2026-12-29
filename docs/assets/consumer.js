@@ -101,6 +101,19 @@
 
   // 有新版本時（common.js 的 checkNew）：用電話查的、填到一半的，不要自動更新
   GB.page.unsaved = () => (byPhone ? '要再打一次手機和末五碼。' : pc.val || storeDraft.code || storeDraft.name || jc.val || draftImg.size || Array.from(drafts.values()).some(Boolean) ? '打到一半的內容會不見。' : '');
+  // iPhone 整頁登入：打到一半的門市、通關碼、訊息先記在這個分頁，回來再放回去。手機不記，請他再打一次；圖片記不住
+  GB.page.safe = () => !byPhone && !draftImg.size;
+  GB.page.keep = () => {
+    const msgs = Array.from(drafts).filter((d) => d[1]);
+    return !GB.PREVIEW_AS && (storeDraft.code || storeDraft.name || jc.val || msgs.length) ? { store: storeDraft, jc: jc.val, msgs } : null;
+  };
+  function putBack() {
+    if (GB.PREVIEW_AS) return;
+    const k = GB.kept();
+    Object.assign(storeDraft, k.store);
+    jc.val = k.jc || '';
+    (k.msgs || []).forEach(([id, t]) => drafts.set(id, t));
+  }
   GB.page.hold = () => mapOpened || storeEditing.size > 0 || tc.no || !!tc.again;
 
   // 團主預覽（consumer.html?as=訂單編號）：看這位消費者用 Gmail 登入／用電話查時看到的畫面
@@ -1172,6 +1185,7 @@
     });
   }
 
+  putBack();
   if (GB.PREVIEW_AS && !GB.getToken()) {
     clear(view).appendChild(h('div', { class: 'card empty-c' }, h('h2', null, '請先登入後台'), h('a', { class: 'btn go', href: 'admin.html' }, '‹ 回後台')));
   } else if (GB.getToken()) load(); else showSignIn(GB.signInNote());

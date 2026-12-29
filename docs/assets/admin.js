@@ -159,7 +159,8 @@
   const root = $('#root');
   let out = false; // 停在登入頁：不畫清單，也不放提示
   let outs = 0; // 第幾次回到登入頁
-  let lost = ''; // 可能沒存到的提醒：Google 自動登入時，登入頁一閃就過去，登入後再說一次
+  let lost = GB.lostBefore(); // 可能沒存到的提醒：Google 自動登入時，登入頁一閃就過去，登入後再說一次
+  GB.page.lost = () => lost;
   const toast = (...a) => { if (!out) GB.toast(...a); };
   /**
    * 回到登入頁＝重新開始：訂單、訊息、紀錄、備份、等著存的都清掉，視窗關掉。
@@ -3845,5 +3846,5 @@
   $('#syncBtn').addEventListener('click', () => runSync({}));
   $('#logoutBtn').addEventListener('click', () => GB.signOut());
 
-  if (GB.getToken()) loadAll(); else showSignIn(GB.signInNote());
+  if (GB.getToken()) loadAll(); else { const note = GB.signInNote(); showSignIn(note, note && lost); }
 })();

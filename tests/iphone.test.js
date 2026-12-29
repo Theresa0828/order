@@ -136,7 +136,43 @@ const press = (o) => { const session = {}; const p = page(Object.assign({ sessio
     assert.ok(el.querySelector('.g-btn'));
   }
 
+  // 10b 打到一半的都記得住（消費者頁）：照樣用整頁的，不用提醒。還在儲存：先用跳出視窗的，並說清楚
+  {
+    const p = page(); p.GB.page.unsaved = () => '打到一半的內容會不見。'; p.GB.page.safe = () => true;
+    assert.ok(draw(p).querySelector('.g-btn'));
+    const w = page({ token: jwt({}) }); w.win.fetch = () => new Promise(() => {});
+    w.GB.api('setStore', {}); await settle(); assert.ok(w.GB.saving());
+    assert.ok(!draw(w).querySelector('.g-btn'));
+    assert.ok(w.GB.signInHelp(() => {}, {}).textContent.includes('剛剛按的可能沒有存到'));
+  }
+
+  // 10c 跳走前記下位置、沒存到的提醒；回來各拿一次
+  {
+    const session = {}; const p = page({ session, path: '/order/admin.html' });
+    p.GB.page.keep = () => ({ view: 'batch' }); p.GB.page.lost = () => '5 包沒有存到';
+    draw(p).querySelector('.g-btn').click();
+    const b = page({ session, path: '/order/admin.html' });
+    assert.strictEqual(b.GB.kept().view, 'batch'); assert.strictEqual(b.GB.kept().view, undefined);
+    assert.strictEqual(b.GB.lostBefore(), '5 包沒有存到'); assert.strictEqual(b.GB.lostBefore(), '');
+    ['admin.js', 'ship.js'].forEach((f) => { const s = read('assets/' + f); assert.ok(s.includes('let lost = GB.lostBefore()') && s.includes('GB.page.lost = () => lost'), f); });
+  }
+
+  // 10d 沒登入就按上一頁，畫面原封不動回來：記下來的那份丟掉，不會之後又叫回舊草稿
+  {
+    const session = {}; const p = page({ session }); p.GB.page.keep = () => ({ msgs: [['A1', '舊的']] });
+    draw(p).querySelector('.g-btn').click(); assert.ok(session.gb_keep_consumer);
+    p.win_('pagehide'); p.win_('pageshow', { persisted: true });
+    assert.ok(!('gb_keep_consumer' in session)); assert.strictEqual(p.reloads, 0);
+  }
+
+  // 10e 正要轉回後台時，剛好有新版本：不能重新整理，不然會停在消費者頁
+  {
+    const { session, q } = press({ path: '/order/admin.html' });
+    const p = back(session, { state: q.get('state'), id_token: jwt({ nonce: q.get('nonce') }) }, { live: () => '<script src="assets/common.js?v=new9"></script>' });
+    await p.show(); assert.ok(p.GB.leaving); assert.strictEqual(p.reloads, 0);
+  }
+
   // 11 三個頁面都有接上「登入不了」和沒成功的原因
-  ['consumer.js', 'admin.js', 'ship.js'].forEach((f) => { const s = read('assets/' + f); assert.ok(s.includes('GB.signInHelp('), f); assert.ok(s.includes('showSignIn(GB.signInNote())'), f); });
+  ['consumer.js', 'admin.js', 'ship.js'].forEach((f) => { const s = read('assets/' + f); assert.ok(s.includes('GB.signInHelp('), f); assert.ok(s.includes('GB.signInNote()'), f); });
   console.log('iphone.test.js 全部通過');
 })().catch((e) => { console.error(e); process.exit(1); });
