@@ -864,10 +864,10 @@
     const el = h('details', { class: 'lg-more' }, h('summary', null, '登入不了，或畫面空白？'), h('div', null,
       h('ol', null,
         h('li', null, full || MOCK ? '關掉空白的那一頁，回到這裡' : '按「上一頁」，回到這裡'),
-        h('li', null, '改按下面這顆，用另一種方式登入')),
+        h('li', null, '改按下面這顆登入')),
       lose ? h('p', { class: 'lg-err' }, '按下去，' + lose) : null,
       box,
-      h('p', null, '還是不行，請換一個瀏覽器，或用電腦打開。')));
+      h('p', null, '還是不行，換瀏覽器或用電腦打開。')));
     el.addEventListener('toggle', () => {
       if (!el.open || box.firstChild) return;
       if (full && !MOCK) box.appendChild(googleBtn(goGoogle));

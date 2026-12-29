@@ -63,6 +63,7 @@ const press = (o) => { const session = {}; const p = page(Object.assign({ sessio
     const { session, q } = press({ path, search });
     const p = back(session, { state: q.get('state'), id_token: jwt({ nonce: q.get('nonce') }) });
     assert.deepStrictEqual(p.went, ['https://x.test' + path + search]);
+    assert.deepStrictEqual(p.urls, ['/order/'], '轉走之前先把網址上的憑證清掉');
     assert.ok(p.GB.leaving);
     assert.ok(session.gb_id_token);
   }
@@ -78,6 +79,13 @@ const press = (o) => { const session = {}; const p = page(Object.assign({ sessio
     const p = back({ gb_id_token: mine }, { state: 'zzz', id_token: evil });
     assert.strictEqual(p.GB.getToken(), mine);
     assert.deepStrictEqual(p.went, []);
+  }
+  // 5a 只有檢查碼不對，其他都對：也不收
+  {
+    const { session, q } = press();
+    const p = back(session, { state: 'zzz', id_token: jwt({ nonce: q.get('nonce') }) });
+    assert.strictEqual(p.GB.getToken(), null);
+    assert.strictEqual(p.urls[0], '/order/', '不收的也要先把網址上的憑證清掉');
   }
   // 5b 檢查碼對，但憑證不是這一次的、不是給我們網站的、壞掉的：不收
   for (const make of [() => jwt({ nonce: 'other' }), (n) => jwt({ nonce: n, aud: 'other-site' }), () => 'abc', () => '']) {

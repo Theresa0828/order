@@ -48,7 +48,7 @@ const text = (s) => { const n = new Node('#text'); n.kids = [String(s)]; return 
  *  打開一頁。session＝這個分頁的儲存空間（null＝被封鎖）；live＝線上的網頁；now＝現在的時間 */
 function open(o = {}) {
   const session = o.session === undefined ? {} : o.session;
-  const p = { reloads: 0, asked: [], went: [], now: o.now || 1e12, live: o.live || (() => html(VER)), hidden: false };
+  const p = { reloads: 0, asked: [], went: [], urls: [], now: o.now || 1e12, live: o.live || (() => html(VER)), hidden: false };
   const body = new Node('body'); body.top = true;
   const on = {}, docOn = {};
   const add = (m) => (k, f) => { (m[k] = m[k] || []).push(f); };
@@ -60,7 +60,7 @@ function open(o = {}) {
     setTimeout: (f, ms) => { if (!(ms > 1000)) setImmediate(f); return 1; }, setInterval() {}, crypto: globalThis.crypto, matchMedia: () => ({ matches: false }),
     fetch: async (u, q) => { p.asked.push([u, q.cache]); const t = await p.live(); return { ok: t !== 404, text: async () => t }; },
     APP_CONFIG: o.cfg || { API_URL: '' }, location: { origin: 'https://x.test', pathname: o.path || '/order/admin.html', search: o.search || '', hash: o.hash || '', href: o.path ? 'https://x.test' + o.path + (o.search || '') + (o.hash || '') : 'https://x.test/order/admin.html?b=A1#top', reload: () => { p.reloads++; }, assign: (u) => { p.went.push(u); }, replace: (u) => { p.went.push(u); } },
-    history: { pushState() {}, replaceState(a, b, u) { p.url = u; } }, scrollTo() {}, addEventListener: add(on), removeEventListener: (k, f) => { on[k] = (on[k] || []).filter((x) => x !== f); } };
+    history: { pushState() {}, replaceState(a, b, u) { p.url = u; p.urls.push(u); } }, scrollTo() {}, addEventListener: add(on), removeEventListener: (k, f) => { on[k] = (on[k] || []).filter((x) => x !== f); } };
   Object.defineProperty(win, 'sessionStorage', { get() { if (!session) throw new Error('封鎖'); return box(session); } });
   win.window = win; win.top = win; win.self = win;
   if (o.token !== null && session) session.gb_id_token = o.token || 'mock:a@example.com';
