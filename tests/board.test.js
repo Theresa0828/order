@@ -389,6 +389,31 @@ const PUBLIC = ['at', 'code', 'cod', 'eta', 'left', 'name', 'note', 'plan', 'sta
     assert.ok(!/09\d{8}|@/.test(JSON.stringify(b)));
   });
 
+  await test('團主後台：網頁自動更新、iPhone 重新登入之後，回到剛剛那一頁（各團進度也一樣），選好的那一團還在', async () => {
+    const { open: openPage, settle, Node, read } = require('./fake-dom.js');
+    const admin = async (keep) => {
+      const p = openPage({ path: '/order/admin.html', now: Date.now(), token: 'mock:admin@demo.tw', session: keep ? { gb_keep_admin: JSON.stringify(keep) } : {} });
+      const wrap = new Node('div'); wrap.className = 'wrap'; p.body.appendChild(wrap);
+      for (const m of read('admin.html').matchAll(/<(\w+)[^>]*\bid="([^"]+)"/g)) { const n = new Node(m[1]); n.attrs.id = m[2]; wrap.appendChild(n); }
+      ['progress.js', 'mock.js', 'admin.js'].forEach((f) => vm.runInContext(read('assets/' + f), p.win));
+      await settle(); await settle();
+      return p;
+    };
+    const p = await admin();
+    const press = async (q, t) => { const b = q.body.querySelectorAll('button').filter((x) => x.textContent.includes(t))[0]; assert.ok(b, '找不到按鈕：' + t); b.click(); await settle(); };
+    await press(p, '更多'); await press(p, '📅 各團進度'); await press(p, '刺青吊飾');
+    const keep = p.GB.page.keep();
+    assert.strictEqual([keep.view, keep.product].join(), 'board,A');
+    const q = await admin(keep);
+    assert.strictEqual([q.GB.page.keep().view, q.GB.page.keep().product].join(), 'board,A');
+    assert.ok(q.body.querySelectorAll('.ib-head').some((x) => x.textContent.includes('📅 各團進度')), q.body.textContent.slice(0, 200));
+    assert.strictEqual(q.body.querySelectorAll('.bs-acts').length, 2, '上面一排按鈕＋只有那一團的卡片');
+    // 記得住的頁，回來都要真的回得去：以後多一頁，忘了列進去會在這裡被抓到（備份、清除測試團要重新打開才有清單，不算）
+    const views = read('assets/admin.js').match(/\(\{ home: viewHome[^}]*\}\)\[S\.view\]/)[0].match(/(\w+): view/g).map((x) => x.replace(': view', ''));
+    assert.ok(views.length >= 13 && views.includes('board'));
+    for (const v of views.filter((x) => x !== 'home')) assert.strictEqual((await admin({ view: v, product: 'A' })).GB.page.keep().view, v, v);
+  });
+
   results.forEach(([m, n, e]) => console.log(m, n, e ? '\n   ' + (e.stack || e).split('\n').slice(0, 6).join('\n   ') : ''));
   const bad = results.filter((r) => r[0] === '✘').length;
   console.log('\n各團進度：' + (results.length - bad) + ' / ' + results.length + ' 通過');

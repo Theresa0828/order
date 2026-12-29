@@ -605,6 +605,7 @@
       const res = await storeApi('shipAnswer', { ship: o.ship.date, arrive: o.ship.arrive, ok, after: ok ? '' : tc.after });
       putOrders(res.orders);
       endTime(); tc.after = '';
+      storeDraft.code = storeDraft.name = ''; // 本來要改門市、後來沒改：下一個日期不要先填著那間
       render();
       window.scrollTo(0, 0);
       GB.toast(ok ? '收到！' + GB.ship.text(o.ship.date) + '寄出，到店會傳簡訊' : o.packing ? '知道了，會請團主先不要寄' : '知道了，這次先不寄，下次寄出前再問你');

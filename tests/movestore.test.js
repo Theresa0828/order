@@ -169,6 +169,25 @@ const say = (ids, ask, more) => Object.assign({ orderId: ids[0], ids }, NEW, ask
     assert.deepStrictEqual(plain(vals(q)), ['', '']);
   });
 
+  await test('客人頁：打了要改的門市、後來沒改就回答完 → 問下一個日期時，格子是空的', async () => {
+    for (const how of [['✓ 可以取貨'], ['這次不方便', '等下一次寄']]) {
+      const one = good(), two = good({ orderId: 'B-0001', productName: '另一團', ship: plan(9) });
+      const p = await consumerPage([one, two]);
+      const old = p.win.MockAPI.handle;
+      p.win.MockAPI.handle = async (b) => (b.action === 'shipAnswer' ? { ok: true, count: 1, orders: [Object.assign({}, one, { ship: plan(5, { ans: b.ok ? 'yes' : 'no' }) })] } : old(b));
+      const boxes = () => p.root.querySelectorAll('.st-two input');
+      await p.press('開始做'); await p.press('可以取貨，但要改門市');
+      boxes().forEach((x, i) => { x.value = ['022131', '樹林新柑園店'][i]; x.on.input.forEach((f) => f()); });
+      await p.press('回第一頁'); await p.press('開始做');
+      for (const b of how) await p.press(b);
+      if (!p.root.querySelector('.gate')) await p.press('開始做');
+      assert.ok(gate(p).includes(GB.ship.text(plan(9).arrive)), '接著問下一個日期：' + gate(p));
+      await p.press('可以取貨，但要改門市');
+      assert.deepStrictEqual(plain(boxes().map((x) => x.value)), ['', ''], how[0]);
+      assert.strictEqual(p.GB.page.unsaved(), '', '沒有打到一半的內容，可以自動更新');
+    }
+  });
+
   await test('客人頁：有一筆交給好賣+了，就沒有「要改門市」；「這次不方便」裡也不提', async () => {
     const p = await consumerPage([good(), good({ orderId: 'A-0002', storeLocked: true })]);
     await p.press('開始做');

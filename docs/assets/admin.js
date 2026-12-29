@@ -12,7 +12,7 @@
   const S = {
     fields: [], rows: [], byId: new Map(), products: [], pay: [], ship: [], user: '', staff: [],
     lastSync: null, lastReport: null,
-    product: '', view: 'home', q: { pay: '', store: '', batch: '', ship: '', all: '', wish: '', meet: '', todo: '', closed: '', filter: '', msg: '', log: '' }, limit: PAGE,
+    product: '', view: 'home', q: { pay: '', store: '', batch: '', ship: '', all: '', wish: '', meet: '', todo: '', closed: '', filter: '', msg: '', log: '', board: '' }, limit: PAGE, // q＝每一頁的搜尋字。更新、重新登入後要回得去的頁都要列在這裡
     filter: 'note', more: false, // more＝「更多」打開了沒
     from: '', to: '', // 下單日期範圍（YYYY-MM-DD，空白＝不限），① 對帳和 🔎 篩選共用
     logKind: 'manual', logWho: '', // 📜 更動紀錄：只看改單補單、只看誰
