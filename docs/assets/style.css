@@ -509,6 +509,66 @@ details.more[open] > summary { margin-bottom: 12px; }
 .jc-in:focus-visible { outline: 3px solid var(--b); outline-offset: 2px; }
 .jc-say { color: var(--red); font-weight: 800; }
 .jc-say:empty { display: none; }
+/* 加入社群前的提示：54 封鎖膠帶 → 44 衝擊放大 → 88 手繪圈重點 → 64 打字機 → 130 行動按鈕提示（順序看每一個的延遲秒數） */
+.sheet-bg.nk { align-items: center; padding: 16px; overflow: hidden; background: rgba(47, 44, 42, .78); animation: nk-fade .2s ease; }
+.nk-tape {
+  position: absolute; left: 50%; top: 50%; width: 1900px; margin-left: -950px; padding: 7px 0; overflow: hidden; pointer-events: none; white-space: nowrap;
+  border: solid var(--ink); border-width: 4px 0; background: #FFD966; font-size: 22px; font-weight: 900; line-height: 1.3; box-shadow: 0 6px 0 rgba(0, 0, 0, .25);
+}
+.nk-tape span { display: inline-block; }
+.nk-tape.a { transform: translateY(-324px) rotate(-9deg); animation: nk-tape-a .4s cubic-bezier(.2, .9, .3, 1) both; }
+.nk-tape.b { transform: translateY(304px) rotate(-7deg); background: var(--o); animation: nk-tape-b .4s cubic-bezier(.2, .9, .3, 1) .12s both; }
+.nk-tape.a span { animation: nk-run 5s ease-out both; }
+.nk-tape.b span { animation: nk-run 5s ease-out reverse both; }
+.nk-card {
+  position: relative; width: min(400px, 100%); max-height: 100%; overflow: hidden auto; padding: 22px 18px 12px; text-align: center; outline: none;
+  background: var(--cream); border: 4px solid var(--ink); border-radius: 22px; box-shadow: 6px 6px 0 var(--ink); animation: nk-in .35s cubic-bezier(.3, 1.4, .5, 1) .3s both, nk-hit .3s ease .88s;
+}
+.nk-say { display: grid; justify-items: center; margin: 0; font-size: 26px; font-weight: 900; line-height: 1.3; }
+.nk-id { position: relative; padding: .32em .6em; color: #C2410C; font-size: clamp(32px, 11.5vw, 48px); line-height: 1.1; white-space: nowrap; }
+.nk-word { position: relative; display: inline-block; animation: nk-slam .32s cubic-bezier(.3, 0, .6, 1) .6s both; }
+.nk-word::before, .nk-word::after { content: attr(data-t); position: absolute; inset: 0; opacity: 0; animation: nk-ghost .42s ease-out .6s; }
+.nk-word::after { animation-delay: .68s; }
+.nk-ring { position: absolute; inset: 0; color: var(--drop2); }
+.nk-ring svg { width: 100%; height: 100%; overflow: visible; }
+.nk-ring path { fill: none; stroke: currentColor; stroke-width: 5; stroke-linecap: round; stroke-dasharray: 1; animation: nk-draw .55s ease-in-out 1s both; }
+.nk-demo { display: grid; gap: 2px; margin: 14px 0 8px; padding: 8px 14px 10px; text-align: left; border: 2.5px solid var(--ink); border-radius: 12px; background: #fff; }
+.nk-demo small { font-size: 14px; font-weight: 800; color: var(--muted); }
+.nk-type { width: 7.2ch; overflow: hidden; white-space: nowrap; border-right: 3px solid var(--drop2); font-family: ui-monospace, Consolas, monospace; font-size: 24px; font-weight: 900; line-height: 1.3; animation: nk-type .7s steps(7) 1.5s both; }
+.nk-how { display: grid; gap: 4px; margin: 0 0 14px; font-size: 16px; font-weight: 800; text-wrap: balance; }
+.nk-how p { margin: 0; }
+.nk-how span { display: inline-block; }
+.nk-btns { display: grid; gap: 10px; animation: nk-show .25s ease 1.3s both; }
+.nk-btns .btn { min-height: 48px; }
+.nk-btns .jc-pw { text-align: left; font-weight: 800; }
+.nk-btns .btn.ok { background: var(--green-soft); border-color: var(--green); color: #1F5A38; }
+.nk-btns .ghost { color: var(--ink); }
+.nk-btns .cue.play { animation-delay: 2.3s; }
+.nk-btns .cue.play::after { animation-delay: 2.3s; }
+@keyframes nk-fade { from { opacity: 0; } }
+@keyframes nk-tape-a { from { transform: translate(-1900px, -23px) rotate(-9deg); } }
+@keyframes nk-tape-b { from { transform: translate(1900px, 71px) rotate(-7deg); } }
+@keyframes nk-run { from { transform: translateX(-420px); } to { transform: none; } }
+@keyframes nk-in { from { opacity: 0; transform: translateY(26px) scale(.9); } }
+@keyframes nk-hit { 25% { transform: translate(-5px, 4px) rotate(-.6deg); } 50% { transform: translate(5px, -3px) rotate(.5deg); } 75% { transform: translate(-3px, 2px); } }
+@keyframes nk-slam { from { opacity: 0; transform: scale(3.2); filter: blur(6px); } 70% { opacity: 1; transform: scale(.92); filter: none; } }
+@keyframes nk-ghost { from { opacity: .45; transform: scale(2.4); } to { opacity: 0; transform: scale(1); } }
+@keyframes nk-draw { from { stroke-dashoffset: 1; opacity: 0; } 5% { opacity: 1; } to { stroke-dashoffset: 0; opacity: 1; } }
+@keyframes nk-type { from { width: 0; } }
+@keyframes nk-show { from { opacity: 0; visibility: hidden; transform: translateY(8px); } }
+@media (max-height: 640px) { /* 矮的手機、橫著拿：縮小一點，按鈕才看得到 */
+  .nk-card { padding: 12px 16px 6px; }
+  .nk-say { font-size: 20px; }
+  .nk-id { font-size: 34px; }
+  .nk-demo { margin: 8px 0 6px; padding: 4px 12px 6px; }
+  .nk-type { font-size: 20px; }
+  .nk-how { margin-bottom: 8px; font-size: 15px; }
+  .nk-btns { gap: 6px; }
+  .nk-tape.a { transform: translateY(-240px) rotate(-9deg); }
+  .nk-tape.b { transform: translateY(232px) rotate(-7deg); }
+}
+@media (max-height: 430px) { .sheet-bg.nk { padding: 8px 16px; } .nk-demo { display: none; } .nk-id { font-size: 28px; } .nk-say { font-size: 17px; } .nk-how { margin: 4px 0 6px; } }
+@media (prefers-reduced-motion: reduce) { .sheet-bg.nk, .sheet-bg.nk *, .nk-word::before, .nk-word::after { animation: none !important; } }
 .gt-ul { margin: 6px 0; padding-left: 20px; }
 .gt-two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
 @media (max-width: 420px) { .gt-two { grid-template-columns: 1fr; } }

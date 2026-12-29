@@ -478,6 +478,51 @@
   // 有些團的人要先加入 LINE 社群：社群的歡迎訊息和公告上有通關碼，輸入對了才能填門市（後端也會擋）。通關碼不會傳到這裡
   const jc = { val: '', skip: false, done: false, busy: false, asked: false }; // skip＝先處理其他訂單；done＝這次輸入對了（上面的進度留著這一格）
   const needCode = (orders) => (orders || []).filter((o) => o.codeNeed && alive(o));
+  /**
+   * 按「點此進入社群」先跳這個提示：社群暱稱要用 Threads ID。加入密碼也在這裡，先複製再打開。按「確認」才會打開 LINE（每次按都會跳）。
+   * 動畫素材 54 封鎖膠帶（攔下來）→ 44 衝擊放大（砸出 Threads ID）→ 88 手繪圈重點 → 64 打字機（示範怎麼填）→ 130 行動按鈕提示
+   */
+  function askNick(url, pw) {
+    const from = document.activeElement;
+    const t0 = Date.now();
+    const early = () => Date.now() - t0 < 600; // 連按兩下的第二下不算，不然還沒看到就跳走了
+    const off = () => { window.removeEventListener('popstate', off); bg.remove(); if (from && from.isConnected) from.focus(); };
+    const close = () => { off(); history.back(); }; // 先收掉再倒退：按得再快也只會倒退一次
+    const tape = (c, t) => h('div', { class: 'nk-tape ' + c, 'aria-hidden': 'true' }, h('span', null, (t + '　⚠　').repeat(12)));
+    const ring = h('span', { class: 'nk-ring', 'aria-hidden': 'true' });
+    ring.innerHTML = '<svg viewBox="0 0 300 100" preserveAspectRatio="none"><path pathLength="1" d="M42 24C96 4 214 2 266 22c34 14 32 46-8 60C200 100 84 100 34 80 2 66 4 36 48 20c30-10 70-14 112-13"/></svg>';
+    const back = h('button', { class: 'btn ghost full', type: 'button', onclick: close }, '先不要');
+    const copied = h('button', { class: 'btn', type: 'button', onclick: async () => { // 238 複製成功回饋：直接寫在按鈕上，不跳訊息蓋住下面的「確認」
+      try { await navigator.clipboard.writeText(pw); copied.textContent = '✓ 複製好了'; copied.className = 'btn ok jelly'; } catch (e) { await GB.tell(pw); copied.focus(); }
+    } }, '複製密碼');
+    // 用真的連結，不用程式開視窗：手機才會直接打開 LINE，也不會被瀏覽器擋
+    const go = h('a', { class: 'btn go big full cue play', href: url, target: '_blank', rel: 'noopener noreferrer', onclick: (e) => { if (early()) e.preventDefault(); else setTimeout(off, 0); } }, '確認，打開 LINE 社群'); // 這裡不倒退，不然會打斷打開 LINE
+    const bg = h('div', { class: 'sheet-bg nk',
+      onclick: (e) => { if (e.target === bg && !early()) close(); },
+      onkeydown: (e) => {
+        if (e.key === 'Escape') close();
+        if (e.key !== 'Tab') return;
+        e.preventDefault(); // 只在提示框的按鈕之間換，不要跑到後面的畫面
+        const all = pw ? [copied, go, back] : [go, back];
+        const at = all.indexOf(document.activeElement);
+        all[(at < 0 ? (e.shiftKey ? all.length - 1 : 0) : at + (e.shiftKey ? all.length - 1 : 1)) % all.length].focus();
+      } },
+      tape('a', '先看這裡'), tape('b', '加入社群前注意'),
+      h('div', { class: 'nk-card', role: 'alertdialog', 'aria-modal': 'true', 'aria-label': '請用 Threads ID 當社群暱稱', 'aria-describedby': 'nk-how', tabindex: '-1' },
+        h('p', { class: 'nk-say' }, h('span', null, '請用'),
+          h('b', { class: 'nk-id' }, h('span', { class: 'nk-word', 'data-t': 'Threads ID' }, 'Threads ID'), ring),
+          h('span', null, '當社群暱稱')),
+        h('div', { class: 'nk-demo', 'aria-hidden': 'true' }, h('small', null, '社群暱稱'), h('span', { class: 'nk-type' }, 'abc_123')),
+        h('div', { class: 'nk-how', id: 'nk-how' },
+          [['Threads ID 就是', '你脆個人頁上的英文帳號'], ['沒有脆的人，', '用姓氏＋手機末 3 碼，', '例：沈123']].map((p) => h('p', null, p.map((t) => h('span', null, t))))), // 一段一段換行，不要拆開詞
+        h('div', { class: 'nk-btns' },
+          pw ? h('div', { class: 'jc-pw', 'aria-live': 'polite' }, h('span', { class: 'grow' }, '加入密碼 ', h('b', null, pw)), copied) : null,
+          go, back)));
+    document.body.appendChild(bg);
+    bg.querySelector('.nk-card').focus();
+    if (!(history.state && history.state.nick)) history.pushState({ nick: 1, see: see === 'do' ? see : undefined }, ''); // 手機的「上一頁」＝收掉提示，不會離開網站。see＝去 LINE 拿通關碼回來，手機把網頁重新載入時，還停在輸入通關碼。按過「確認」會留著這一筆，下次就用它
+    window.addEventListener('popstate', off);
+  }
   function codeCard(list) {
     // 頁面開著時才變成要輸入的（例：他改了手機）：手上沒有邀請網址，重新拿一次，不要說成「準備中」
     if (last.community) jc.asked = false;
@@ -515,9 +560,8 @@
     return h('div', { class: 'jc' },
       h('div', { class: 'jc-step' },
         h('h3', null, h('span', { class: 'jc-n' }, '1'), '加入 LINE 社群'),
-        c.url ? h('a', { class: 'btn full jc-line', href: c.url, target: '_blank', rel: 'noopener noreferrer' }, '點此進入💧一滴成島💧社群') : h('p', { class: 'fine' }, '社群連結還在準備中，請晚一點再回來'),
-        c.pw ? h('div', { class: 'jc-pw' }, h('span', { class: 'grow' }, '加入密碼 ', h('b', null, c.pw)), h('button', { class: 'btn', type: 'button', onclick: () => copy(c.pw, '複製好了，加入社群時貼上') }, '複製密碼')) : null,
-        h('p', { class: 'fine' }, '已經在社群裡的人，直接做第 2 步')),
+        c.url ? h('button', { class: 'btn full jc-line', type: 'button', onclick: () => askNick(c.url, c.pw) }, '點此進入💧一滴成島💧社群') : h('p', { class: 'fine' }, '社群連結還在準備中，請晚一點再回來'),
+        h('p', { class: 'fine' }, '已經在社群裡的人，直接做第 2 步', c.url && c.pw ? [h('br'), '加入密碼，按上面的按鈕就看得到'] : null)),
       h('form', { class: 'jc-step', onsubmit: submit },
         h('h3', null, h('span', { class: 'jc-n' }, '2'), h('label', { for: 'jc-in' }, '輸入通關碼')),
         h('p', { class: 'jc-where' }, '通關碼在社群歡迎訊息，或最上面的公告'),
@@ -1031,7 +1075,8 @@
   let see = seeOf(history.state); // 重新整理後，停在原來那一頁（瀏覽紀錄裡有記）
   const noSee = () => { if (history.state && history.state.see) history.replaceState(null, ''); };
   const goSee = (v) => { see = v; history.pushState({ see: v }, ''); render(); window.scrollTo(0, 0); };
-  const goHome = () => { if (history.state && history.state.see) { history.back(); return; } see = 'home'; render(); window.scrollTo(0, 0); };
+  const backHome = () => { if (history.state.nick) history.go(-2); else history.back(); }; // 打開過社群的提示：瀏覽紀錄多一筆，要多退一筆才是第一頁
+  const goHome = () => { if (history.state && history.state.see) { backHome(); return; } see = 'home'; render(); window.scrollTo(0, 0); };
   let from = ''; // 從哪一筆訂單進去的：沒做完按「上一頁」，回到那一筆
   const toOrder = (id) => { const el = id && view.querySelector('.co[data-id="' + id + '"]'); if (el) el.scrollIntoView({ block: 'start' }); return !!el; };
   /** 去做手機、門市、取貨時間。x＝訂單編號，或按下去的那個動作（看是在哪一筆裡面按的） */
@@ -1373,7 +1418,7 @@
     const g = locked(res.orders);
     if (see === 'do' && !g) { // 都做完了：回第一頁
       see = 'home';
-      if (history.state && history.state.see) history.back();
+      if (history.state && history.state.see) backHome();
     }
     if (see === 'do') view.appendChild(h('button', { class: 'btn do-back', type: 'button', onclick: goHome }, '‹ 回第一頁'));
     if (g && (see === 'do' || !B)) { view.appendChild(gateView(g)); return; } // 一次只做一件：手機、門市、取貨時間
