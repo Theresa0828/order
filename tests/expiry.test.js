@@ -25,12 +25,12 @@ async function page(name) {
   await settle();
   p.all = (sel, t) => p.body.querySelectorAll(sel).filter((x) => !t || x.textContent.includes(t));
   p.press = async (sel, t) => { const x = p.all(sel, t)[0]; assert.ok(x, '找不到按鈕：' + sel + ' ' + (t || '')); x.click(); await settle(); };
-  p.signIn = async (who) => { await p.press('.mock-g'); await p.press('.g-acc', who); };
+  p.signIn = async (who) => { await p.press('.g-btn'); await p.press('.g-acc', who); };
   p.expire = () => { delete p.session[KEY]; };
   p.err = () => (p.body.querySelector('.lg-err') || { textContent: '' }).textContent;
   // 停在登入頁：沒有清單、視窗、提示
   p.atLogin = (say) => {
-    assert.ok(p.body.querySelector('.mock-g'), say + '：有登入按鈕');
+    assert.ok(p.body.querySelector('.g-btn'), say + '：有登入按鈕');
     assert.strictEqual(p.root.kids.length, 1, say + '：只有登入卡片');
     assert.strictEqual(p.all('.sheet-bg').length, 0, say + '：視窗關掉');
     assert.strictEqual(p.all('.toast').length, 0, say + '：沒有提示');
@@ -179,7 +179,7 @@ async function page(name) {
   {
     const p = await admin(); await pay(p);
     p.expire(); await p.press(okBtn);
-    await p.press('.mock-g');
+    await p.press('.g-btn');
     p.all('.g-pick input')[0].value = 'nobody@example.com';
     p.all('.g-pick form')[0].on.submit.forEach((f) => f({ preventDefault() {} })); await settle();
     assert.ok(p.root.textContent.includes('這個帳號不是團主'));

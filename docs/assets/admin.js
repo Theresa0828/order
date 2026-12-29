@@ -215,14 +215,15 @@
     topBtns(false);
     clear(root);
     const box = h('div');
+    const opts = { mockSuggestions: [{ label: '系統管理者', email: 'sys@demo.tw' }, { label: '團主', email: 'admin@demo.tw' }, { label: '出貨幫手', email: 'helper@demo.tw' }] };
     root.appendChild(h('div', { class: 'card signin lg' },
       GB.loginScene(),
       h('h1', null, '團主後台'),
       msg ? h('p', { class: 'lg-err', role: 'alert' }, msg) : null,
       h('p', { class: 'lg-same' }, '團主、出貨幫手都按這裡'),
       h('div', { class: 'lg-go cue' + GB.once('login-cue') }, box),
-      h('div', { class: 'lg-help' }, h('a', { class: 'btn full', href: CONSUMER_URL }, '我是來查訂單的 ›'))));
-    GB.renderSignIn(box, loadAll, { mockSuggestions: [{ label: '系統管理者', email: 'sys@demo.tw' }, { label: '團主', email: 'admin@demo.tw' }, { label: '出貨幫手', email: 'helper@demo.tw' }] });
+      h('div', { class: 'lg-help' }, GB.signInHelp(loadAll, opts), h('a', { class: 'btn full', href: CONSUMER_URL }, '我是來查訂單的 ›'))));
+    GB.renderSignIn(box, loadAll, opts);
   }
 
   // 不管按哪一個按鈕，要重新登入時都到這裡（GB.api）。後端先看登入才做事，所以剛剛按的一定還沒做
@@ -3844,5 +3845,5 @@
   $('#syncBtn').addEventListener('click', () => runSync({}));
   $('#logoutBtn').addEventListener('click', () => GB.signOut());
 
-  if (GB.getToken()) loadAll(); else showSignIn();
+  if (GB.getToken()) loadAll(); else showSignIn(GB.signInNote());
 })();

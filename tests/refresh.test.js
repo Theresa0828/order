@@ -196,7 +196,7 @@ const NEW = () => html('new1');
     assert.ok(p.leaks(), '先看得到清單');
     return p;
   };
-  const relogin = async (p) => { p.session.gb_id_token = 'mock:b@example.com'; p.root.querySelector('.mock-g').click(); await settle(); p.body.querySelectorAll('.g-acc')[0].click(); await settle(); };
+  const relogin = async (p) => { p.session.gb_id_token = 'mock:b@example.com'; p.root.querySelector('.g-btn').click(); await settle(); p.body.querySelectorAll('.g-acc')[0].click(); await settle(); };
 
   // 11 A 登入過期 → 沒有權限的人登入 → 按上一頁：看不到 A 的清單
   {

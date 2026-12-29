@@ -4,7 +4,7 @@
   const { h, clear, money } = window.GB;
   const $ = (s) => document.querySelector(s);
 
-  if (GB.handleInAppBrowser(true)) return;
+  if (GB.leaving || GB.handleInAppBrowser(true)) return; // leaving＝剛從 Google 登入回來，正要轉回後台或幫手頁
   GB.mockBanner();
   $('#brand').prepend(GB.drop());
 
@@ -28,6 +28,15 @@
   const tryPhones = () => {
     const ok = (last && last.email === GB.ls.get('gb_mock_form') && GB.ls.get('gb_mock_tel')) || (last && last.email === 'pack31@example.com' ? '0900001031' : '0957641327'); // 假資料：要輸入通關碼的那位、其他示範客人
     return [['試試：打對', ok], ['試試：打錯一碼', ok.slice(0, 9) + (Number(ok[9]) + 1) % 10]];
+  };
+
+  const SIGN_IN = {
+    forBuyer: true,
+    mockSuggestions: [
+      { label: '有好幾筆訂單的人', email: 'demo.buyer@gmail.com' },
+      { label: '要輸入社群通關碼的人', email: 'pack31@example.com' },
+      { label: '查不到訂單的人', email: 'nobody@gmail.com' },
+    ],
   };
 
   /** 登入頁：只有一顆主要按鈕。電話查詢、忘記帳號收在下面，要用才打開（206 手風琴） */
@@ -76,6 +85,7 @@
           h('li', null, '按上面的按鈕，選一個帳號'),
           h('li', null, '不是那個帳號，會馬上告訴你'),
           h('li', null, '換下一個再試，不會弄壞訂單')), lost]),
+        app ? null : GB.signInHelp(load, SIGN_IN),
         fold('之前匯款的訂單，用電話查', !!prev || mem.by === 'phone', [
           prev ? err : null,
           h('form', { class: 'phone-form', onsubmit: go },
@@ -86,14 +96,7 @@
       h('p', { class: 'fine lg-foot' }, '🔒 只看得到自己的訂單・', h('a', { href: 'privacy.html' }, '隱私權政策'))));
     const forgot = lost.closest('details');
     if (forgot) forgot.addEventListener('toggle', () => { if (forgot.open && !GB.adminMail()) GB.api('contact', {}, true).then(drawLost).catch(() => {}); });
-    if (!app) GB.renderSignIn(btnBox, load, {
-      forBuyer: true,
-      mockSuggestions: [
-        { label: '有好幾筆訂單的人', email: 'demo.buyer@gmail.com' },
-        { label: '要輸入社群通關碼的人', email: 'pack31@example.com' },
-        { label: '查不到訂單的人', email: 'nobody@gmail.com' },
-      ],
-    });
+    if (!app) GB.renderSignIn(btnBox, load, SIGN_IN);
   }
 
   // 有新版本時（common.js 的 checkNew）：用電話查的、填到一半的，不要自動更新
@@ -1171,5 +1174,5 @@
 
   if (GB.PREVIEW_AS && !GB.getToken()) {
     clear(view).appendChild(h('div', { class: 'card empty-c' }, h('h2', null, '請先登入後台'), h('a', { class: 'btn go', href: 'admin.html' }, '‹ 回後台')));
-  } else if (GB.getToken()) load(); else showSignIn();
+  } else if (GB.getToken()) load(); else showSignIn(GB.signInNote());
 })();

@@ -147,6 +147,8 @@ group-buy-tracker/
    - **已授權的 JavaScript 來源** 新增兩個：
      - `https://你的GitHub帳號.github.io`（步驟 5 才會有，先填好沒關係）
      - `http://localhost:8080`（本機測試用）
+   - **已授權的重新導向 URI** 新增一個：`https://你的GitHub帳號.github.io/order/`（最後的斜線也要）。
+     iPhone、iPad 登入要用；沒填的話，iPhone 按登入會看到 Google 的錯誤畫面。
    - 建立 → 複製 **用戶端 ID**（長得像 `123456-abc.apps.googleusercontent.com`）。
 6. 回到 **品牌塑造（Branding）**，「隱私權政策連結」填 `https://你的帳號.github.io/order/privacy.html`（步驟 5 完成後才打得開）。
 7. 把用戶端 ID 貼到「團購管理總表 → 設定」工作表 `GOOGLE_CLIENT_ID` 那一列的「內容」。

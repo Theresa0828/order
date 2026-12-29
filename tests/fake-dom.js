@@ -44,10 +44,11 @@ class Node {
 }
 const text = (s) => { const n = new Node('#text'); n.kids = [String(s)]; return n; };
 
-/** 打開一頁。session＝這個分頁的儲存空間（null＝被封鎖）；live＝線上的網頁；now＝現在的時間 */
+/** ua、touch＝哪一種手機；cfg＝config.js；hash＝網址 # 後面；google＝Google 登入的程式。
+ *  打開一頁。session＝這個分頁的儲存空間（null＝被封鎖）；live＝線上的網頁；now＝現在的時間 */
 function open(o = {}) {
   const session = o.session === undefined ? {} : o.session;
-  const p = { reloads: 0, asked: [], now: o.now || 1e12, live: o.live || (() => html(VER)), hidden: false };
+  const p = { reloads: 0, asked: [], went: [], now: o.now || 1e12, live: o.live || (() => html(VER)), hidden: false };
   const body = new Node('body'); body.top = true;
   const on = {}, docOn = {};
   const add = (m) => (k, f) => { (m[k] = m[k] || []).push(f); };
@@ -55,11 +56,11 @@ function open(o = {}) {
   const doc = { body, head: new Node('head'), documentElement: { style: {} }, addEventListener: add(docOn), removeEventListener() {}, createElement: (t) => new Node(t), createElementNS: (n, t) => new Node(t), getElementById: (id) => body.querySelector('#' + id), createTextNode: text,
     querySelector: (s) => body.querySelector(s), querySelectorAll: (s) => body.querySelectorAll(s), get hidden() { return p.hidden; }, activeElement: body };
   const D = class extends Date { static now() { return p.now; } };
-  const win = { Node, document: doc, navigator: { userAgent: '' }, localStorage: box({}), URLSearchParams, URL, console, AbortController, atob, Date: D, clearTimeout() {},
+  const win = { Node, document: doc, google: o.google, navigator: { userAgent: o.ua || '', maxTouchPoints: o.touch || 0 }, localStorage: box({}), URLSearchParams, URL, console, AbortController, atob, Date: D, clearTimeout() {},
     setTimeout: (f, ms) => { if (!(ms > 1000)) setImmediate(f); return 1; }, setInterval() {}, crypto: globalThis.crypto, matchMedia: () => ({ matches: false }),
     fetch: async (u, q) => { p.asked.push([u, q.cache]); const t = await p.live(); return { ok: t !== 404, text: async () => t }; },
-    APP_CONFIG: { API_URL: '' }, location: { pathname: o.path || '/order/admin.html', search: '', href: 'https://x.test/order/admin.html?b=A1#top', reload: () => { p.reloads++; } },
-    history: { pushState() {}, replaceState() {} }, scrollTo() {}, addEventListener: add(on), removeEventListener: (k, f) => { on[k] = (on[k] || []).filter((x) => x !== f); } };
+    APP_CONFIG: o.cfg || { API_URL: '' }, location: { origin: 'https://x.test', pathname: o.path || '/order/admin.html', search: o.search || '', hash: o.hash || '', href: o.path ? 'https://x.test' + o.path + (o.search || '') + (o.hash || '') : 'https://x.test/order/admin.html?b=A1#top', reload: () => { p.reloads++; }, assign: (u) => { p.went.push(u); }, replace: (u) => { p.went.push(u); } },
+    history: { pushState() {}, replaceState(a, b, u) { p.url = u; } }, scrollTo() {}, addEventListener: add(on), removeEventListener: (k, f) => { on[k] = (on[k] || []).filter((x) => x !== f); } };
   Object.defineProperty(win, 'sessionStorage', { get() { if (!session) throw new Error('封鎖'); return box(session); } });
   win.window = win; win.top = win; win.self = win;
   if (o.token !== null && session) session.gb_id_token = o.token || 'mock:a@example.com';

@@ -79,13 +79,15 @@
     topBtns(false);
     clear(root);
     const box = h('div');
+    const opts = { mockSuggestions: [{ label: '出貨幫手', email: 'helper@demo.tw' }, { label: '團主', email: 'admin@demo.tw' }] };
     root.appendChild(h('div', { class: 'card signin lg' },
       GB.loginScene(),
       h('h1', null, '出貨幫手'),
       msg ? h('p', { class: 'lg-err', role: 'alert' }, msg) : null,
       h('p', { class: 'lg-same' }, '用團主幫你加進名單的 Google 帳號'),
-      h('div', { class: 'lg-go cue' + GB.once('login-cue') }, box)));
-    GB.renderSignIn(box, () => load(), { mockSuggestions: [{ label: '出貨幫手', email: 'helper@demo.tw' }, { label: '團主', email: 'admin@demo.tw' }] });
+      h('div', { class: 'lg-go cue' + GB.once('login-cue') }, box),
+      h('div', { class: 'lg-help' }, GB.signInHelp(() => load(), opts))));
+    GB.renderSignIn(box, () => load(), opts);
   }
 
   // 不管按哪一個按鈕，要重新登入時都到這裡（GB.api）。後端先看登入才做事，所以剛剛按的一定還沒做
@@ -739,5 +741,5 @@
   // ============ 啟動 ============
   $('#reloadBtn').addEventListener('click', () => { stay.clear(); if (fails) flush(); load(true); });
   $('#logoutBtn').addEventListener('click', () => { flush(); GB.signOut(); }); // 還沒送的先送，GB.signOut 會問要不要等
-  if (GB.getToken()) load(); else showSignIn();
+  if (GB.getToken()) load(); else showSignIn(GB.signInNote());
 })();

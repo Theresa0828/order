@@ -612,6 +612,62 @@
     return t;
   }
 
+  // ---------- iPhone、iPad：整頁跳到 Google 登入，登入完再跳回來 ----------
+  // Google 規定 iPhone、iPad 要用整頁跳轉；跳出小視窗的，有些 iPhone 會停在空白頁。
+  // https://developers.google.com/identity/siwg/supported-browsers
+  // 一律回到首頁（Google 後台「已授權的重新導向 URI」只要填這一個），再轉回剛剛那一頁
+  const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent || '') || (/Macintosh/.test(navigator.userAgent || '') && navigator.maxTouchPoints > 1); // 新的 iPad 說自己是 Mac
+  const GO_KEY = 'gb_go'; // 跳過去之前記下來的檢查碼和要回哪一頁，用一次就丟
+  const random = () => Array.from(window.crypto.getRandomValues(new Uint8Array(16))).map((n) => n.toString(16).padStart(2, '0')).join('');
+  const herePath = () => location.pathname + location.search + (location.hash || '');
+
+  function goGoogle() {
+    const go = { state: random(), nonce: random(), back: herePath() };
+    ss.set(GO_KEY, JSON.stringify(go));
+    location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
+      client_id: CFG.GOOGLE_CLIENT_ID,
+      redirect_uri: new URL('./', location.href.split(/[?#]/)[0]).href,
+      response_type: 'id_token',
+      response_mode: 'fragment',
+      scope: 'openid email',
+      state: go.state,
+      nonce: go.nonce,
+      prompt: 'select_account', // 每次都讓他選帳號，也不會登出後又自動登入回去
+      hl: 'zh-TW',
+    }));
+  }
+
+  let goNote = ''; // 沒有登入成功時，登入頁要說的話
+  let leaving = false; // 正要轉回剛剛那一頁，這一頁不用畫
+  (function backFromGoogle() {
+    const q = new URLSearchParams((location.hash || '').slice(1));
+    if (MOCK || !q.has('state') || !(q.has('id_token') || q.has('error'))) return;
+    history.replaceState(null, '', location.pathname + location.search); // 登入憑證不留在網址和上一頁裡
+    let go = null;
+    try { go = JSON.parse(ss.get(GO_KEY)); } catch (e) { /* 當作沒有 */ }
+    ss.del(GO_KEY);
+    // 檢查碼不對＝不是從這個分頁按出去的（例如別人給的連結）：不能用，不然會登入成別人
+    const mine = !!go && go.state === q.get('state');
+    const p = mine && decodeJwt(q.get('id_token') || '');
+    if (p && p.nonce === go.nonce && p.aud === CFG.GOOGLE_CLIENT_ID) {
+      ss.set(TOKEN_KEY, q.get('id_token'));
+      if (!getToken()) goNote = '登入沒有成功。請看手機的日期和時間對不對，再按一次';
+    } else goNote = q.get('error') === 'access_denied' ? '還沒有登入，請再按一次' : '登入沒有完成，請再按一次';
+    if (!mine) return;
+    if (go.back.split(/[?#]/)[0] === location.pathname) { history.replaceState(null, '', go.back); return; }
+    if (goNote) ss.set(GO_KEY + '_note', goNote);
+    leaving = true;
+    document.documentElement.style.display = 'none';
+    location.replace(location.origin + go.back);
+  })();
+  /** 從 Google 回來但沒有登入成功的原因（只拿得到一次） */
+  function signInNote() {
+    const s = goNote || ss.get(GO_KEY + '_note') || '';
+    goNote = '';
+    ss.del(GO_KEY + '_note');
+    return s;
+  }
+
   let era = 0; // 第幾次回到登入頁
   /** 回到登入頁＝重新開始：關掉視窗、圖片、提示，還沒回來的結果也不要了（見 api）。記憶體裡的訂單由各頁自己清 */
   function forget() {
@@ -648,7 +704,7 @@
   // 打開網頁、或切回這個分頁時，看線上是不是出了新版。沒在忙就重新整理；在忙就在最下面放一條提示，讓他自己按。
   // VER＝這支程式的版本，和四個 html 的 ?v= 一起換（tests/refresh.test.js 會檢查）。寫在程式裡，不看網址上的 ?v=：
   // GitHub 的暫存不分 ?v=，剛上線時可能是新的網頁配到舊的程式，那樣還是要再更新一次
-  const VER = '20261229a';
+  const VER = '20261229c';
   const TRY_KEY = 'gb_ver_try_' + location.pathname; // 這一頁為了哪一版、什麼時候自動重新整理過（每一頁的暫存各自不同）
   const AGAIN = 10 * 60e3; // 同一版 10 分鐘內只自動重來一次（GitHub 的網頁最多暫存 10 分鐘）
   const KEEP_KEY = 'gb_keep_' + PAGE;
@@ -786,8 +842,48 @@
     bg.querySelector('.g-acc, input').focus();
   }
 
+  /** 和 Google 給的黑色按鈕長得一樣 */
+  function googleBtn(onclick) {
+    const g = h('span', { 'aria-hidden': 'true' });
+    g.innerHTML = '<svg viewBox="0 0 48 48" width="20" height="20">' + // 固定的圖，沒有放任何使用者的字
+      '<path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>' +
+      '<path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>' +
+      '<path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>' +
+      '<path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
+    return h('div', { class: 'signin-btn' }, h('button', { class: 'g-btn', type: 'button', onclick }, g, '使用 Google 帳戶登入'));
+  }
+
+  /** 整頁跳走，打到一半的內容會不見：有的話先用跳出視窗的，整頁的放在「登入不了」裡 */
+  const fullPage = () => IOS && !unsaved();
+
+  /** 「登入不了？」：給他另一種登入方式。打開才載入 */
+  function signInHelp(onSignedIn, opts) {
+    const full = !fullPage(); // 上面那顆不是整頁的，這裡就給整頁的
+    const lose = full ? unsaved() : '';
+    const box = h('div', { class: 'lg-alt' });
+    const el = h('details', { class: 'lg-more' }, h('summary', null, '登入不了，或畫面空白？'), h('div', null,
+      h('ol', null,
+        h('li', null, full || MOCK ? '關掉空白的那一頁，回到這裡' : '按「上一頁」，回到這裡'),
+        h('li', null, '改按下面這顆，用另一種方式登入')),
+      lose ? h('p', { class: 'lg-err' }, '按下去，' + lose) : null,
+      box,
+      h('p', null, '還是不行，請換一個瀏覽器，或用電腦打開。')));
+    el.addEventListener('toggle', () => {
+      if (!el.open || box.firstChild) return;
+      if (full && !MOCK) box.appendChild(googleBtn(goGoogle));
+      else renderPopup(box, onSignedIn, Object.assign({}, opts, { more: true }));
+    });
+    return el;
+  }
+
   /** 在 container 畫出登入按鈕；登入成功後呼叫 onSignedIn() */
   function renderSignIn(container, onSignedIn, opts = {}) {
+    if (!MOCK && CFG.GOOGLE_CLIENT_ID && fullPage()) { clear(container).appendChild(googleBtn(goGoogle)); return; }
+    renderPopup(container, onSignedIn, opts);
+  }
+
+  /** 跳出視窗的登入（電腦、安卓）。more＝「登入不了」裡的那顆：不要自動登入 */
+  function renderPopup(container, onSignedIn, opts = {}) {
     clear(container);
     if (MOCK) {
       const go = (email) => {
@@ -799,8 +895,7 @@
       };
       const filled = opts.forBuyer ? ls.get('gb_mock_form') : ''; // 剛剛在試用表單填單的帳號，放第一個
       const tries = (filled ? [{ label: '剛剛填表單的帳號', email: filled }] : []).concat(opts.mockSuggestions || []);
-      container.append( // 黑色按鈕和正式版的 Google 按鈕長得一樣
-        h('div', { class: 'signin-btn' }, h('button', { class: 'mock-g', type: 'button', onclick: () => mockChooser(tries, go) }, h('span', { 'aria-hidden': 'true' }, 'G'), '使用 Google 帳戶登入')));
+      container.append(googleBtn(() => mockChooser(tries, go)));
       return;
     }
     if (!CFG.GOOGLE_CLIENT_ID) {
@@ -813,14 +908,14 @@
       google.accounts.id.initialize({
         client_id: CFG.GOOGLE_CLIENT_ID,
         callback: (resp) => { ss.set(TOKEN_KEY, resp.credential); onSignedIn(); },
-        auto_select: !ss.get(OUT_KEY), // 按過登出：不要又自動登入回去
+        auto_select: !opts.more && !ss.get(OUT_KEY), // 按過登出：不要又自動登入回去
         cancel_on_tap_outside: false,
         use_fedcm_for_prompt: true,
       });
       if (ss.get(OUT_KEY)) google.accounts.id.disableAutoSelect(); // 登出那時 Google 的程式可能還沒載入，這裡補做
       clear(btn);
       google.accounts.id.renderButton(btn, { theme: 'filled_black', size: 'large', text: 'signin_with', shape: 'pill', locale: 'zh-TW', width: Math.min(320, Math.max(220, container.clientWidth || 280)) });
-      google.accounts.id.prompt();
+      if (!opts.more) google.accounts.id.prompt();
     }).catch((e) => { clear(btn).appendChild(h('p', null, e.message)); });
   }
 
@@ -930,5 +1025,5 @@
     return { early, need, state, at: (o) => String(o.joinOk || '').split('｜')[1] || '' };
   })();
 
-  window.GB = { gate, page, kept, labelBar, askSent, CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, normPhone, normEmail, wish, phoneBad, phoneOk, ship, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, inApp, handleInAppBrowser, loginScene, renderSignIn, getToken, forget, saving: () => writing > 0, signOut, askAdmin, adminMail, mailTo, api, mockBanner, decodeJwt };
+  window.GB = { gate, page, kept, labelBar, askSent, CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, toast, money, ask, tell, storeCheck, normPhone, normEmail, wish, phoneBad, phoneOk, ship, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, inApp, handleInAppBrowser, loginScene, renderSignIn, signInHelp, signInNote, leaving, getToken, forget, saving: () => writing > 0, signOut, askAdmin, adminMail, mailTo, api, mockBanner, decodeJwt };
 })();

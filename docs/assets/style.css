@@ -127,8 +127,8 @@ a { color: var(--drop2); }
 .drop-big { width: 40px; height: 52px; margin: 0 auto 8px; display: block; }
 .signin h2 { font-size: 22px; }
 .signin-btn { display: flex; justify-content: center; min-height: 44px; }
-.mock-g { display: flex; align-items: center; gap: 12px; width: 100%; max-width: 320px; min-height: 44px; padding: 2px 16px 2px 3px; border: 0; border-radius: 22px; background: #202124; color: #fff; font: 500 15px/1.2 Roboto, Arial, "Noto Sans TC", sans-serif; cursor: pointer; }
-.mock-g span { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: #fff; color: #4285F4; font-size: 20px; font-weight: 700; }
+.g-btn { display: flex; align-items: center; gap: 12px; width: 100%; max-width: 320px; min-height: 44px; padding: 2px 16px 2px 3px; border: 0; border-radius: 22px; background: #202124; color: #fff; font: 500 15px/1.2 Roboto, Arial, "Noto Sans TC", sans-serif; cursor: pointer; }
+.g-btn span { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: #fff; color: #4285F4; font-size: 20px; font-weight: 700; }
 .g-pick { max-width: 420px; }
 .g-acc { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 8px 4px; font: inherit; text-align: left; color: var(--ink); background: none; border: 0; border-bottom: 1px solid var(--line); cursor: pointer; }
 .g-acc:hover { background: #fff; }
@@ -164,6 +164,8 @@ a { color: var(--drop2); }
 .lg-more ol { margin: 0; padding-left: 22px; line-height: 1.7; }
 .lg-more p { margin: 8px 0 0; }
 .lg-more .lg-err { margin: 0 0 12px; }
+.lg-more ol + .lg-err { margin: 12px 0 0; }
+.lg-alt { margin: 14px 0 4px; }
 .lg-foot { margin: 16px 0 0; }
 .lg-foot a { color: #176BAE; }
 /* 一滴水落下 → 水波 → 小島浮起來 */
