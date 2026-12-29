@@ -23,7 +23,7 @@ async function page(name, who) {
   p.press = async (sel, t) => { const x = p.all(sel, t)[0]; assert.ok(x, '找不到按鈕：' + sel + ' ' + (t || '')); x.click(); await settle(); };
   p.db = () => JSON.parse(p.win.localStorage.getItem(p.win.MockAPI.KEY));
   p.marks = () => p.sent.filter((b) => b.action === 'shipMark');
-  await p.press('.mock-g'); await p.press('.g-acc', who);
+  await p.press('.g-btn'); await p.press('.g-acc', who);
   return p;
 }
 
@@ -145,14 +145,14 @@ async function page(name, who) {
     const p = await openPack();
     p.answer.shipMark = { ok: false, error: 'AUTH', message: '請重新登入' };
     p.btn('＋').click(); await settle();
-    assert.ok(p.body.querySelector('.mock-g'));
+    assert.ok(p.body.querySelector('.g-btn'));
     const say = '第 A2 批剛剛記的 1 包沒有存到，請看一下數量，再記一次';
     assert.strictEqual(p.body.querySelector('.lg-err').textContent, '請重新登入。' + say);
     assert.strictEqual(p.GB.page.unsaved(), '');
     assert.strictEqual(p.all('.pile-card').length, 0);
     // 重新登入：回到同一批、再說一次、數字是真的，而且還記得進去（上一次的存檔不會卡住）
     delete p.answer.shipMark;
-    await p.press('.mock-g'); await p.press('.g-acc', '幫手');
+    await p.press('.g-btn'); await p.press('.g-acc', '幫手');
     assert.strictEqual(p.all('.toast.error', say).length, 1);
     const k = () => Number(p.card().querySelector('.pile-cnt').textContent.split('/')[0]);
     assert.strictEqual(k(), 1, '沒存到的不能算包好');
@@ -175,7 +175,7 @@ async function page(name, who) {
     delete p.session.gb_id_token; await p.press('#reloadBtn'); // 按重新整理才發現過期，存的那一次還沒回來
     assert.strictEqual(p.body.querySelector('.lg-err').textContent, '請重新登入。剛剛按的可能沒有存到，請再看一次');
     hold.forEach((f) => f()); await settle();
-    assert.ok(p.body.querySelector('.mock-g')); assert.strictEqual(p.all('.pile-card').length, 0);
+    assert.ok(p.body.querySelector('.g-btn')); assert.strictEqual(p.all('.pile-card').length, 0);
     assert.strictEqual(p.marks().length, 1, '回到登入頁後不再送');
 
     const q = await openPack();

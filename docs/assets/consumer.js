@@ -4,7 +4,7 @@
   const { h, clear, money } = window.GB;
   const $ = (s) => document.querySelector(s);
 
-  if (GB.handleInAppBrowser(true)) return;
+  if (GB.leaving || GB.handleInAppBrowser(true)) return; // leaving＝剛從 Google 登入回來，正要轉回後台或幫手頁
   GB.mockBanner();
   $('#brand').prepend(GB.drop());
 
@@ -28,6 +28,16 @@
   const tryPhones = (o) => {
     const ok = (window.MockAPI.tryPhone && window.MockAPI.tryPhone(o.orderId)) || '0900000000';
     return [['試試：打對', ok], ['試試：打錯一碼', ok.slice(0, 9) + (Number(ok[9]) + 1) % 10]];
+  };
+
+  const SIGN_IN = {
+    forBuyer: true,
+    mockSuggestions: [
+      { label: '有好幾筆訂單的人', email: 'demo.buyer@gmail.com' },
+      { label: '都弄好、可以取貨的人', email: 'ready.buyer@gmail.com' },
+      { label: '要輸入社群通關碼的人', email: 'pack31@example.com' },
+      { label: '查不到訂單的人', email: 'nobody@gmail.com' },
+    ],
   };
 
   /** 登入頁：只有一顆主要按鈕。電話查詢、忘記帳號收在下面，要用才打開（206 手風琴） */
@@ -79,6 +89,7 @@
           h('li', null, '按上面的按鈕，選一個帳號'),
           h('li', null, '不是那個帳號，會馬上告訴你'),
           h('li', null, '換下一個再試，不會弄壞訂單')), lost]),
+        app ? null : GB.signInHelp(load, SIGN_IN),
         fold('之前匯款的訂單，用電話查', !!prev || mem.by === 'phone', [
           prev ? err : null,
           h('form', { class: 'phone-form', onsubmit: go },
@@ -89,19 +100,24 @@
       h('p', { class: 'fine lg-foot' }, '🔒 只看得到自己的訂單・', h('a', { href: 'privacy.html' }, '隱私權政策'))));
     const forgot = lost.closest('details');
     if (forgot) forgot.addEventListener('toggle', () => { if (forgot.open && !GB.adminMail()) GB.api('contact', {}, true).then(drawLost).catch(() => {}); });
-    if (!app) GB.renderSignIn(btnBox, load, {
-      forBuyer: true,
-      mockSuggestions: [
-        { label: '有好幾筆訂單的人', email: 'demo.buyer@gmail.com' },
-        { label: '都弄好、可以取貨的人', email: 'ready.buyer@gmail.com' },
-        { label: '要輸入社群通關碼的人', email: 'pack31@example.com' },
-        { label: '查不到訂單的人', email: 'nobody@gmail.com' },
-      ],
-    });
+    if (!app) GB.renderSignIn(btnBox, load, SIGN_IN);
   }
 
   // 有新版本時（common.js 的 checkNew）：用電話查的、填到一半的，不要自動更新
   GB.page.unsaved = () => (byPhone ? '要再打一次手機和末五碼。' : pc.val || storeDraft.code || storeDraft.name || jc.val || draftImg.size || Array.from(drafts.values()).some(Boolean) ? '打到一半的內容會不見。' : '');
+  // iPhone 整頁登入：打到一半的門市、通關碼、訊息先記在這個分頁，回來再放回去。手機不記，請他再打一次；圖片記不住
+  GB.page.safe = () => !byPhone && !draftImg.size;
+  GB.page.keep = () => {
+    const msgs = Array.from(drafts).filter((d) => d[1]);
+    return !GB.PREVIEW_AS && (storeDraft.code || storeDraft.name || jc.val || msgs.length) ? { store: storeDraft, jc: jc.val, msgs } : null;
+  };
+  function putBack() {
+    if (GB.PREVIEW_AS) return;
+    const k = GB.kept();
+    Object.assign(storeDraft, k.store);
+    jc.val = k.jc || '';
+    (k.msgs || []).forEach(([id, t]) => drafts.set(id, t));
+  }
   GB.page.hold = () => mapOpened || storeEditing.size > 0 || tc.no || !!tc.store || !!tc.again;
 
   // 團主預覽（consumer.html?as=訂單編號）：看這位消費者用 Gmail 登入／用電話查時看到的畫面
@@ -615,7 +631,7 @@
       h('p', { class: 'tc-say' }, '這 7 天找一天去取就可以，沒取會退回。'),
       onePack && o.codItem > 0 ? h('p', { class: 'tc-say b' }, '💰 取貨時要付 ' + money(o.codItem + hmShip())) : null,
       h('button', { class: 'btn go big full', type: 'button', onclick: (e) => answerTime(o, true, e.currentTarget) }, '✓ 可以取貨'),
-      canMove(list) ? h('button', { class: 'btn big full tc-mv', type: 'button', onclick: () => { tc.store = shipKey(o); storeDraft.code = storeDraft.name = ''; render(); window.scrollTo(0, 0); } }, h('span', null, '可以取貨，但要改門市'), h('small', null, '例如請親友代領')) : null,
+      canMove(list) ? h('button', { class: 'btn big full tc-mv', type: 'button', onclick: () => { tc.store = shipKey(o); render(); window.scrollTo(0, 0); } }, h('span', null, '可以取貨，但要改門市'), h('small', null, '例如請親友代領')) : null,
       h('button', { class: 'btn big full', type: 'button', onclick: () => { tc.no = true; render(); } }, '這次不方便'),
       h('p', { class: 'fine' }, GB.ship.text(p.date) + '寄出，' + (GB.ship.holidays(p.date, p.arrive).length ? '遇到假日可能差一兩天，' : '') + '實際到店以簡訊為準。' + (p.askBy ? (p.askBy > GB.ship.today() ? '請在 ' + GB.ship.text(p.askBy) + '前回覆。' : '請今天回覆。') : '')),
     ];
@@ -1440,7 +1456,8 @@
     });
   }
 
+  putBack();
   if (GB.PREVIEW_AS && !GB.getToken()) {
     clear(view).appendChild(h('div', { class: 'card empty-c' }, h('h2', null, '請先登入後台'), h('a', { class: 'btn go', href: 'admin.html' }, '‹ 回後台')));
-  } else if (GB.getToken()) load(); else showSignIn();
+  } else if (GB.getToken()) load(); else showSignIn(GB.signInNote());
 })();

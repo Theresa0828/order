@@ -156,6 +156,19 @@ const say = (ids, ask, more) => Object.assign({ orderId: ids[0], ids }, NEW, ask
     assert.ok(/這次不方便/.test(gate(p)));
   });
 
+  await test('客人頁：改門市打到一半，iPhone 跳去重新登入再回來，打的字還在；按「回上一步」才清掉', async () => {
+    const vals = (p) => p.root.querySelectorAll('.st-two input').map((x) => x.value);
+    const p = await consumerPage([good()]);
+    await p.press('開始做'); await p.press('可以取貨，但要改門市');
+    p.root.querySelectorAll('.st-two input').forEach((x, i) => { x.value = ['0221', '樹林'][i]; x.on.input.forEach((f) => f()); });
+    assert.ok(p.GB.page.safe(), '記得住，可以整頁跳去登入');
+    const q = await consumerPage([good()], { session: { gb_keep_consumer: JSON.stringify(p.GB.page.keep()) } });
+    await q.press('開始做'); await q.press('可以取貨，但要改門市');
+    assert.deepStrictEqual(plain(vals(q)), ['0221', '樹林']);
+    await q.press('回上一步'); await q.press('可以取貨，但要改門市');
+    assert.deepStrictEqual(plain(vals(q)), ['', '']);
+  });
+
   await test('客人頁：有一筆交給好賣+了，就沒有「要改門市」；「這次不方便」裡也不提', async () => {
     const p = await consumerPage([good(), good({ orderId: 'A-0002', storeLocked: true })]);
     await p.press('開始做');

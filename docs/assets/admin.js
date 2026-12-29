@@ -159,7 +159,8 @@
   const root = $('#root');
   let out = false; // 停在登入頁：不畫清單，也不放提示
   let outs = 0; // 第幾次回到登入頁
-  let lost = ''; // 可能沒存到的提醒：Google 自動登入時，登入頁一閃就過去，登入後再說一次
+  let lost = GB.lostBefore(); // 可能沒存到的提醒：Google 自動登入時，登入頁一閃就過去，登入後再說一次
+  GB.page.lost = () => lost;
   const toast = (...a) => { if (!out) GB.toast(...a); };
   /**
    * 回到登入頁＝重新開始：訂單、訊息、紀錄、備份、等著存的都清掉，視窗關掉。
@@ -215,14 +216,15 @@
     topBtns(false);
     clear(root);
     const box = h('div');
+    const opts = { mockSuggestions: [{ label: '系統管理者', email: 'sys@demo.tw' }, { label: '團主', email: 'admin@demo.tw' }, { label: '出貨幫手', email: 'helper@demo.tw' }] };
     root.appendChild(h('div', { class: 'card signin lg' },
       GB.loginScene(),
       h('h1', null, '團主後台'),
       msg ? h('p', { class: 'lg-err', role: 'alert' }, msg) : null,
       h('p', { class: 'lg-same' }, '團主、出貨幫手都按這裡'),
       h('div', { class: 'lg-go cue' + GB.once('login-cue') }, box),
-      h('div', { class: 'lg-help' }, h('a', { class: 'btn full', href: CONSUMER_URL }, '我是來查訂單的 ›'))));
-    GB.renderSignIn(box, loadAll, { mockSuggestions: [{ label: '系統管理者', email: 'sys@demo.tw' }, { label: '團主', email: 'admin@demo.tw' }, { label: '出貨幫手', email: 'helper@demo.tw' }] });
+      h('div', { class: 'lg-help' }, GB.signInHelp(loadAll, opts), h('a', { class: 'btn full', href: CONSUMER_URL }, '我是來查訂單的 ›'))));
+    GB.renderSignIn(box, loadAll, opts);
   }
 
   // 不管按哪一個按鈕，要重新登入時都到這裡（GB.api）。後端先看登入才做事，所以剛剛按的一定還沒做
@@ -3957,5 +3959,5 @@
   $('#syncBtn').addEventListener('click', () => runSync({}));
   $('#logoutBtn').addEventListener('click', () => GB.signOut());
 
-  if (GB.getToken()) loadAll(); else showSignIn();
+  if (GB.getToken()) loadAll(); else { const note = GB.signInNote(); showSignIn(note, note && lost); }
 })();
