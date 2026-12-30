@@ -248,7 +248,7 @@
     set('F-0001', Object.assign({}, demo)); // 示範消費者：還沒填門市、沒核對手機
     const twoF = (a, b, p, more) => { const x = set(a, Object.assign({}, p, more)); const y = set(b, Object.assign({}, p, more)); [x, y].forEach((r) => { r[F.phoneCheck] = r[F.phone] + '｜' + now(); }); ['storeCode', 'storeName'].forEach((k) => { y[F[k]] = x[F[k]]; }); };
     twoF('F-0002', 'F-0003', who('洪兩件', 21)); // 同一個人兩筆，團主還沒選怎麼寄
-    twoF('F-0004', 'F-0005', who('游同包', 22), { join: 'F-0004+F-0005', wishSeen: ['同一包', now(), 0, ''].join('｜') }); // 已經說好裝同一包：取貨付 949
+    twoF('F-0004', 'F-0005', who('游同包', 22), { join: 'F-0004+F-0005', wishSeen: ['同一包', now(), 0, ''].join('｜') }); // 已經說好裝同一包：取貨付 944
     set('F-0006', Object.assign(picked(who('尤面交', 23), '可以面交嗎'), { storeCode: '', storeName: '', storeAt: '' }));
     set('F-0010', Object.assign(who('金額空', 24), { qty: '', amount: '', expected: '', payRaw: '數量填「看照片」', phoneCheck: '0900001024｜' + now() })); // 數量看不懂：要團主改單
     set('F-0011', { rawEmail: 'fish.lin@yahoo.com.tw', email: 'fish.lin@yahoo.com.tw' }); // 不是 Gmail：要團主幫他改查詢 Gmail，或代填門市
@@ -436,9 +436,9 @@
     const has = (k) => k in next;
     if (['payLast5', 'payAmount', 'payTime'].some((k) => has(k) && String(next[k]) !== '' && String(next[k]) !== String(r[F[k]]))) bad('這筆是取貨付款，不用填匯款資料');
     if (has('qty') && String(next.qty) !== String(r[F.qty]) && !has('expected')) bad('改了數量，請一起確認「應收金額」');
-    if (!has('expected')) return;
-    if (!(next.expected > 0)) bad('「應收金額」要大於 0，這是取貨時要收的錢');
-    if (String(next.expected) !== String(r[F.expected]) && GB.pile.codLocked(objOf(r))) {
+    const set = (k) => has(k) && String(next[k]) !== String(r[F[k]]);
+    if (has('expected') && !(next.expected > 0)) bad('「應收金額」要大於 0，這是取貨時要收的錢');
+    if ((set('expected') || (r[F.join] && set('amount'))) && GB.pile.codLocked(objOf(r))) {
       bad(isMeet(r) ? '這筆已經面交了，要改金額請先按「改回還沒交」' : r[F.shipStatus] === '已出貨' ? '這筆已經寄出，取貨金額不能改了' : '這筆已經匯出好賣+，取貨金額在那邊已經固定。要改請先移出這一批，改好再重新分批、匯出', 'STATE');
     }
   }

@@ -2166,9 +2166,9 @@ function apiEditOrder_(user, req) {
 function codEditOk_(r, next) {
   if (['payLast5', 'payAmount', 'payTime'].some(function (k) { return has_(next, k) && String(next[k]) !== '' && String(next[k]) !== String(r[F[k]]); })) throw userErr_('BAD_REQUEST', '這筆是取貨付款，不用填匯款資料');
   if (has_(next, 'qty') && String(next.qty) !== String(r[F.qty]) && !has_(next, 'expected')) throw userErr_('BAD_REQUEST', '改了數量，請一起確認「應收金額」');
-  if (!has_(next, 'expected')) return;
-  if (!(next.expected > 0)) throw userErr_('BAD_REQUEST', '「應收金額」要大於 0，這是取貨時要收的錢');
-  if (String(next.expected) !== String(r[F.expected]) && codLocked_(r)) {
+  var set = function (k) { return has_(next, k) && String(next[k]) !== String(r[F[k]]); };
+  if (has_(next, 'expected') && !(next.expected > 0)) throw userErr_('BAD_REQUEST', '「應收金額」要大於 0，這是取貨時要收的錢');
+  if ((set('expected') || (r[F.join] && set('amount'))) && codLocked_(r)) { // 幾筆一包：包材只收一份，是用「訂購金額」算的，所以也不能改
     throw userErr_('STATE', isMeet_(r) ? '這筆已經面交了，要改金額請先按「改回還沒交」' : r[F.shipStatus] === '已出貨' ? '這筆已經寄出，取貨金額不能改了' : '這筆已經匯出好賣+，取貨金額在那邊已經固定。要改請先移出這一批，改好再重新分批、匯出');
   }
 }
@@ -2361,7 +2361,7 @@ function hmMoneyProblem_(s) {
   return '「設定」分頁的好賣+金額不對（商品 ' + a + '＋運費 ' + b + '）：商品要 10～20000、運費 0～200，加起來要 60～20000';
 }
 
-// ---------- 取貨付款：取貨時收的錢每筆不同（匯款的團固定 21×筆數）。規則和 docs/assets/common.js 的 GB.pile.due、codBad 一樣（tests/cod.test.js 會比對） ----------
+// ---------- 取貨付款：取貨時收的錢每筆不同（匯款的團固定 21×筆數）。規則和 docs/assets/common.js 的 GB.pile.due、codBox、codBad 一樣（tests/cod.test.js 會比對） ----------
 function isCod_(r) { return String(r[F.payWay]) === PAY_COD; }
 /** 這筆取貨時要收多少（應收金額，不含運費）；看不懂、0 或負的都回傳 0＝還不知道 */
 function codMoney_(r) {
@@ -2369,11 +2369,22 @@ function codMoney_(r) {
   var n = v === '' || v === null || v === undefined ? 0 : Number(v);
   return n > 0 && Math.floor(n) === n ? n : 0;
 }
-/** 這一包（同一包的每一筆 rows）取貨時的商品金額，不含運費。取貨付款有一筆看不懂就回傳 0 */
+/** 這筆的應收金額裡有多少包材費（應收－訂購金額）。0＝沒有，或看不出來（例：團主自己改過金額，差太多就不是包材） */
+var COD_BOX_MAX = 50;
+function codBox_(r) {
+  var n = codMoney_(r), a = Number(r[F.amount]), box = n - a;
+  return n && a > 0 && Math.floor(a) === a && box > 0 && box <= COD_BOX_MAX ? box : 0;
+}
+/** 幾筆裝同一包，只用一份包材：每多一筆就少收一份（用最少的那份算，不會少收到商品的錢）。例：195＋5 兩筆 → 少收 5 */
+function codBoxCut_(rows) {
+  var b = rows.map(codBox_).filter(function (x) { return x > 0; });
+  return b.length > 1 ? (b.length - 1) * Math.min.apply(null, b) : 0;
+}
+/** 這一包（同一包的每一筆 rows）取貨時的商品金額，含一份包材、不含運費。取貨付款有一筆看不懂就回傳 0 */
 function itemDue_(rows) {
   if (!isCod_(rows[0])) return Number(publicSettings_().hmItem) * payUnits_(rows);
   if (rows.some(function (r) { return !codMoney_(r); })) return 0;
-  return rows.reduce(function (n, r) { return n + codMoney_(r); }, 0);
+  return rows.reduce(function (n, r) { return n + codMoney_(r); }, 0) - codBoxCut_(rows);
 }
 /** 取貨付款的這一包，金額為什麼不能寄（空字串＝可以，匯款的團一律可以）。面交不經過好賣+，只要看得懂 */
 function codBad_(rows) {

@@ -322,18 +322,23 @@
     units: (xs) => { const a = pile.live(xs); const n = a.filter((x) => x.noCut !== '是').length; return a[0].deliver === '面交' ? n : Math.max(1, n); },
     /** 這筆多匯的錢（over），抵掉不用再收的 21 之後還要退多少（和 Code.gs 的 overLeft_ 一樣） */
     extra: (xs, x, over, item) => Math.max(0, over - (pile.cutUsed(xs, x) ? item : 0)),
-    // ---------- 取貨付款：不用先匯款，取貨時付全額，每筆金額不同（和 Code.gs 的 itemDue_、codBad_、codLocked_ 一樣，tests/cod.test.js 會比對）----------
+    // ---------- 取貨付款：不用先匯款，取貨時付全額，每筆金額不同（和 Code.gs 的 itemDue_、codBox_、codBad_、codLocked_ 一樣，tests/cod.test.js 會比對）----------
     COD: '取貨付款',
     RULE: { itemMin: 10, itemMax: 20000, shipMax: 200, sumMin: 60, sumMax: 20000 }, // 好賣+收的金額範圍（一包）
     fits: (a, b) => a >= pile.RULE.itemMin && a <= pile.RULE.itemMax && b >= 0 && b <= pile.RULE.shipMax && a + b >= pile.RULE.sumMin && a + b <= pile.RULE.sumMax,
     cod: (x) => x.payWay === pile.COD,
     /** 這筆取貨時要收多少（不含運費）；看不懂、0 或負的＝0，代表還不知道 */
     codMoney: (x) => { const n = x.expected === '' || x.expected === null || x.expected === undefined ? 0 : Number(x.expected); return Number.isInteger(n) && n > 0 ? n : 0; },
-    /** 這一包取貨（或見面）時的商品金額，不含運費。item＝「設定」的商品金額（匯款的團用）。取貨付款有一筆看不懂就是 0 */
+    /** 這筆的應收金額裡有多少包材費（應收－訂購金額）。0＝沒有，或看不出來（例：團主自己改過金額，差太多就不是包材） */
+    BOX_MAX: 50,
+    codBox: (x) => { const n = pile.codMoney(x), a = Number(x.amount), box = n - a; return n && Number.isInteger(a) && a > 0 && box > 0 && box <= pile.BOX_MAX ? box : 0; },
+    /** 幾筆裝同一包，只用一份包材：每多一筆就少收一份（用最少的那份算，不會少收到商品的錢）。例：195＋5 兩筆 → 少收 5 */
+    codBoxCut(xs) { const b = xs.map(pile.codBox).filter((n) => n > 0); return b.length > 1 ? (b.length - 1) * Math.min(...b) : 0; },
+    /** 這一包取貨（或見面）時的商品金額，含一份包材、不含運費。item＝「設定」的商品金額（匯款的團用）。取貨付款有一筆看不懂就是 0 */
     due(xs, item) {
       const a = pile.live(xs);
       if (!pile.cod(a[0])) return Number(item) * pile.units(a);
-      return a.some((x) => !pile.codMoney(x)) ? 0 : a.reduce((n, x) => n + pile.codMoney(x), 0);
+      return a.some((x) => !pile.codMoney(x)) ? 0 : a.reduce((n, x) => n + pile.codMoney(x), 0) - pile.codBoxCut(a);
     },
     /** 取貨付款的這一包，金額為什麼不能寄（空字串＝可以） */
     codBad(xs, ship) {
@@ -345,10 +350,11 @@
       if (!(b >= 0 && b <= pile.RULE.shipMax)) return '好賣+運費的設定不對';
       return n + b > pile.RULE.sumMax ? '取貨金額超過 ' + pile.RULE.sumMax : '取貨金額太少，好賣+不收';
     },
-    /** 取貨付款怎麼算：「商品 $450＋包材 $5＋運費 $39」。o＝這一筆；n＝整包的商品金額；k＝幾筆一包；ship＝運費（面交 0） */
+    /** 取貨付款怎麼算：「商品 $450＋包材 $5＋運費 $39」；兩筆一包「2 筆商品 $900＋包材 $5＋運費 $39」。o＝這一筆；n＝整包的商品金額；k＝幾筆一包；ship＝運費（面交 0） */
     codParts(o, n, k, ship) {
       const box = Number(o.expected) - Number(o.amount);
-      return (k > 1 ? k + ' 筆商品和包材 ' + money(n) : Number(o.amount) > 0 && box > 0 ? '商品 ' + money(o.amount) + '＋包材 ' + money(box) : '商品 ' + money(n)) + (ship ? '＋運費 ' + money(ship) : '');
+      const one = pile.codBox(o); // 幾筆一包：包材只有一份
+      return (k > 1 ? k + ' 筆商品' + (one && n > one ? ' ' + money(n - one) + '＋包材 ' + money(one) : '和包材 ' + money(n)) : Number(o.amount) > 0 && box > 0 ? '商品 ' + money(o.amount) + '＋包材 ' + money(box) : '商品 ' + money(n)) + (ship ? '＋運費 ' + money(ship) : '');
     },
     /** 金額已經交給好賣+（或已經交貨），不能只改系統這邊 */
     codLocked: (x) => pile.cod(x) && (x.shipStatus === '已匯入好賣+' || x.shipStatus === '已出貨' || (x.shipStatus === '缺貨' && !!x.batch && !!(x.exportedAt || x.haomaiNo))),
@@ -725,7 +731,7 @@
   // 打開網頁、或切回這個分頁時，看線上是不是出了新版。沒在忙就重新整理；在忙就在最下面放一條提示，讓他自己按。
   // VER＝這支程式的版本，和五個 html 的 ?v= 一起換（tests/refresh.test.js 會檢查）。寫在程式裡，不看網址上的 ?v=：
   // GitHub 的暫存不分 ?v=，剛上線時可能是新的網頁配到舊的程式，那樣還是要再更新一次
-  const VER = '20261229d';
+  const VER = '20261230a';
   const TRY_KEY = 'gb_ver_try_' + location.pathname; // 這一頁為了哪一版、什麼時候自動重新整理過（每一頁的暫存各自不同）
   const AGAIN = 10 * 60e3; // 同一版 10 分鐘內只自動重來一次（GitHub 的網頁最多暫存 10 分鐘）
   const KEEP_KEY = 'gb_keep_' + PAGE;

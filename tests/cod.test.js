@@ -301,7 +301,7 @@ const fileDue = async (B, ids) => pile.due(await Promise.all(ids.map((id) => B.g
     assert.deepStrictEqual([c.codItem + SHIP, await fileDue(B, ['F-0001']) + SHIP], [494, 494]);
   });
 
-  await both('兩筆裝一包：取貨付 949，運費只收一次；拆開各付 494', async (B) => {
+  await both('兩筆裝一包：取貨付 944，包材、運費都只收一次；拆開各付 494', async (B) => {
     await clean(B, { 1: same0 });
     const ids = ['F-0001', 'F-0002'];
     const w = await B.api(B.admin, 'makeBatch', { product: 'F', orderIds: ids });
@@ -310,14 +310,14 @@ const fileDue = async (B, ids) => pile.due(await Promise.all(ids.map((id) => B.g
     assert.ok(j.ok, JSON.stringify(j));
     assert.deepStrictEqual([(await B.get('F-0001')).noCut, (await B.get('F-0002')).noCut], ['', ''], '取貨付款沒有「沒先扣 21」');
     const c = await consumer(B, 'codt0@gmail.com', 'F-0002');
-    assert.deepStrictEqual([c.codItem + SHIP, c.together, await fileDue(B, ids) + SHIP], [949, 2, 949]);
+    assert.deepStrictEqual([c.codItem + SHIP, c.together, await fileDue(B, ids) + SHIP], [944, 2, 944]);
     const x = await batchAndExport(B, ids);
     assert.ok(x.ok && !x.skipped.length && x.rows.length === 2, JSON.stringify(x).slice(0, 300));
     await clean(B, { 1: same0 });
     assert.strictEqual((await consumer(B, 'codt0@gmail.com', 'F-0002')).codItem + SHIP, 494);
   });
 
-  await both('面交：收 455，不收運費；兩筆一起面交收 910', async (B) => {
+  await both('面交：收 455，不收運費；兩筆一起面交收 905，包材只收一次', async (B) => {
     await clean(B, { 1: same0 });
     const r = await B.api(B.admin, 'setWish', { act: 'meet', orderIds: ['F-0003'], noCut: ['F-0003'], seen: await seen(B, ['F-0003']) });
     assert.ok(r.ok, JSON.stringify(r));
@@ -328,8 +328,24 @@ const fileDue = async (B, ids) => pile.due(await Promise.all(ids.map((id) => B.g
     await B.api(B.admin, 'joinOrders', { groups: [ids], on: true, seen: await seen(B, ids) });
     const m = await B.api(B.admin, 'setWish', { act: 'meet', orderIds: ids, seen: await seen(B, ids) });
     assert.ok(m.ok, JSON.stringify(m));
-    assert.strictEqual((await consumer(B, 'codt0@gmail.com', 'F-0001')).codItem, 910);
+    assert.strictEqual((await consumer(B, 'codt0@gmail.com', 'F-0001')).codItem, 905);
     assert.ok((await B.api(B.admin, 'setWish', { act: 'done', orderIds: ['F-0003'] })).ok);
+  });
+
+  await both('水滴燈塔勳章：一組付 239，兩波裝同一包付 434（195＋195＋5＋39）；匯出後訂購金額也鎖住', async (B) => {
+    const g = { amount: 195, expected: 200 };
+    await clean(B, { 0: g, 1: Object.assign({}, g, same0), 2: g });
+    const ids = ['F-0001', 'F-0002'];
+    assert.strictEqual((await consumer(B, 'codt2@gmail.com', 'F-0003')).codItem + SHIP, 239);
+    assert.ok((await B.api(B.admin, 'joinOrders', { groups: [ids], on: true, seen: await seen(B, ids) })).ok);
+    for (const id of ids) {
+      const c = await consumer(B, 'codt0@gmail.com', id);
+      assert.deepStrictEqual([c.codItem + SHIP, await fileDue(B, ids) + SHIP], [434, 434]);
+      assert.strictEqual(pile.codParts(c, c.codItem, c.together, SHIP), '2 筆商品 $390＋包材 $5＋運費 $39');
+    }
+    assert.ok((await batchAndExport(B, ids)).ok);
+    assert.match((await edit(B, 'F-0002', { amount: '200' })).message, /已經匯出好賣\+/, '改訂購金額也會改變整包收多少');
+    assert.strictEqual((await consumer(B, 'codt0@gmail.com', 'F-0001')).codItem + SHIP, 434);
   });
 
   await both('兩筆一包、其中一筆取消：剩下的只收自己的', async (B) => {
@@ -339,7 +355,7 @@ const fileDue = async (B, ids) => pile.due(await Promise.all(ids.map((id) => B.g
     assert.ok((await upd(B, 'F-0002', { payStatus: '已取消' })).ok);
     assert.strictEqual((await consumer(B, 'codt0@gmail.com', 'F-0001')).codItem, 455);
     assert.ok((await upd(B, 'F-0002', { payStatus: '下單成功' })).ok, '恢復後直接是下單成功');
-    assert.strictEqual((await consumer(B, 'codt0@gmail.com', 'F-0001')).codItem, 910);
+    assert.strictEqual((await consumer(B, 'codt0@gmail.com', 'F-0001')).codItem, 905);
   });
 
   // ---------- 金額不對就擋 ----------
@@ -460,7 +476,7 @@ const fileDue = async (B, ids) => pile.due(await Promise.all(ids.map((id) => B.g
     const o = {}; for (const id of IDS) o[id] = await B.get(id);
     assert.deepStrictEqual(IDS.map((id) => o[id].haomaiNo), ['L26COD0001', 'L26COD0001', 'L26COD0013', 'L26COD0004', '']);
     assert.ok(IDS.every((id) => o[id].expected === 455 && o[id].payWay === '取貨付款'), '匯入不會動到金額');
-    assert.strictEqual(await fileDue(B, ['F-0001', 'F-0002']) + SHIP, 949);
+    assert.strictEqual(await fileDue(B, ['F-0001', 'F-0002']) + SHIP, 944);
     // 好賣+說那一行有錯：拿掉那一筆，其他不變；同一個動作按兩次不會重複
     const rj = { orderId: 'F-0005', batch: o['F-0005'].batch, reason: '金額錯誤' };
     assert.ok((await B.api(B.admin, 'rejectHaomai', rj)).ok);
@@ -489,7 +505,7 @@ const fileDue = async (B, ids) => pile.due(await Promise.all(ids.map((id) => B.g
       const rows = Array.from({ length: 1 + (i % 4) }, (_, k) => {
         const r = FIELDS.map(() => '');
         const j = i * 7 + k * 5 + (i >> 3);
-        Object.assign(r, { [F.orderId]: 'F-' + (1000 + i * 5 + k), [F.payWay]: cod ? '取貨付款' : '', [F.expected]: pick([455, 905, '', 0, -5, 455.5, 'abc', 19961, 15, '455', 10000], j), [F.payStatus]: pick(['下單成功', '下單成功', '下單成功', '已取消'], j >> 1),
+        Object.assign(r, { [F.orderId]: 'F-' + (1000 + i * 5 + k), [F.payWay]: cod ? '取貨付款' : '', [F.expected]: pick([455, 905, '', 0, -5, 455.5, 'abc', 19961, 15, '455', 10000], j), [F.amount]: pick([450, 900, '450', '', 450.5, 440, 'abc', 10], j >> 1), [F.payStatus]: pick(['下單成功', '下單成功', '下單成功', '已取消'], j >> 1),
           [F.deliver]: i % 5 === 0 ? '面交' : '', [F.noCut]: pick(['', '是', ''], j), [F.shipStatus]: pick(['未匯入', '已匯入好賣+', '已出貨', '缺貨'], j >> 2), [F.batch]: pick(['', 'F1'], j), [F.exportedAt]: pick(['', 'x'], j >> 1), [F.amountCheck]: pick(['取貨付款', '不符（多 21）'], j), [F.noteInternal]: pick(['', '多匯 50'], j >> 1) });
         return r;
       });
@@ -502,6 +518,27 @@ const fileDue = async (B, ids) => pile.due(await Promise.all(ids.map((id) => B.g
       if (pile.codBad(os, 39)) n++;
     }
     assert.ok(n > 50, '真的有比到擋下來的：' + n);
+  });
+
+  await test('裝同一包只收一份包材：和人工算的一樣；團主改過金額、沒有包材的不會扣錯', () => {
+    const o = (amount, expected, more) => Object.assign({ payWay: '取貨付款', payStatus: '下單成功', amount, expected }, more);
+    [
+      ['一筆', [o(195, 200)], 200],
+      ['兩筆', [o(195, 200), o(195, 200)], 395],
+      ['三筆', [o(195, 200), o(195, 200), o(195, 200)], 590],
+      ['一筆買兩個', [o(390, 395), o(195, 200)], 590],
+      ['沒有包材費的團', [o(195, 195), o(195, 195)], 390],
+      ['團主先把第二筆的包材拿掉了：不再扣一次', [o(195, 200), o(195, 195)], 395],
+      ['團主把一筆多收 30', [o(195, 200), o(195, 230)], 425],
+      ['團主把一筆少收 20', [o(195, 200), o(195, 180)], 380],
+      ['只改應收、沒改訂購金額（差太多，不是包材）', [o(195, 395), o(195, 395)], 790],
+      ['沒有訂購金額', [o('', 200), o('', 200)], 400],
+      ['有一筆取消', [o(195, 200), o(195, 200, { payStatus: '已取消' })], 200],
+      ['有一筆看不懂', [o(195, 200), o('', '')], 0],
+    ].forEach(([name, os, want]) => {
+      const rows = os.map((x) => Object.assign(FIELDS.map(() => ''), Object.fromEntries(Object.keys(x).map((k) => [F[k], x[k]])))).filter((r) => r[F.payStatus] !== '已取消');
+      assert.deepStrictEqual([pile.due(os, 21), gas.itemDue_(rows)], [want, want], name);
+    });
   });
 
   await test('匯款的團和改之前一樣：單筆 21、兩筆 42、一筆沒先扣 21、面交沒先扣 0', () => {
