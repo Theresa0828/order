@@ -1424,7 +1424,7 @@
         res.preview ? null : [
           GB.adminMail() ? h('a', { class: 'btn full', href: GB.mailTo('查不到訂單', ask) }, '✉️ 寫信給系統管理者') : null,
           h('button', { class: 'btn ghost full', type: 'button', onclick: () => copy(ask, '複製好了，貼到信裡再寄出，不要貼在群組') }, '📋 沒跳出信箱？複製信的內容')]));
-      view.appendChild(h('p', { class: 'fine', style: 'text-align:center' }, h('a', { href: 'privacy.html' }, '隱私權政策')));
+      view.appendChild(h('p', { class: 'fine', style: 'text-align:center' }, h('a', { href: 'privacy.html' }, '隱私權政策'), h('br'), GB.credit()));
       return;
     }
 
@@ -1444,7 +1444,7 @@
     if (B) view.append(...todoView(res.orders, !!g));
     view.append(...(g ? [allLink()].filter(Boolean) : listView(res.orders)), ...otherOrders(res));
     view.appendChild(h('p', { class: 'fine', style: 'text-align:center' },
-      s.contact ? '有問題請' + GB.askAdmin() + '・' : '', h('a', { href: 'privacy.html' }, '隱私權政策')));
+      s.contact ? '有問題請' + GB.askAdmin() + '・' : '', h('a', { href: 'privacy.html' }, '隱私權政策'), h('br'), GB.credit()));
   }
 
   // 試用版：旁邊的團主後台改了資料，這裡馬上跟著更新

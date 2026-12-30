@@ -33,7 +33,7 @@
       view.appendChild(h('details', { class: 'card mo-fold bd-over' }, h('summary', null, '結束的團（' + over.length + '）'),
         h('div', null, over.map((x) => h('div', { class: 'bd-line' }, h('b', null, x.g.name), h('span', { class: 'grow' }, GB.ship.md(x.list.map((l) => l.pickBy).sort().pop()) + ' 是最後取貨日'))))));
     }
-    view.appendChild(h('p', { class: 'bd-foot' }, '日期是預計的，實際到店以全家簡訊為準。', h('br'), h('a', { href: 'privacy.html' }, '隱私權政策')));
+    view.appendChild(h('p', { class: 'bd-foot' }, '日期是預計的，實際到店以全家簡訊為準。', h('br'), h('a', { href: 'privacy.html' }, '隱私權政策'), h('br'), GB.credit()));
     guide();
   }
 

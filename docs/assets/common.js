@@ -749,7 +749,7 @@
   // 打開網頁、或切回這個分頁時，看線上是不是出了新版。沒在忙就重新整理；在忙就在最下面放一條提示，讓他自己按。
   // VER＝這支程式的版本，和五個 html 的 ?v= 一起換（tests/refresh.test.js 會檢查）。寫在程式裡，不看網址上的 ?v=：
   // GitHub 的暫存不分 ?v=，剛上線時可能是新的網頁配到舊的程式，那樣還是要再更新一次
-  const VER = '20261230a';
+  const VER = '20261231a';
   const TRY_KEY = 'gb_ver_try_' + location.pathname; // 這一頁為了哪一版、什麼時候自動重新整理過（每一頁的暫存各自不同）
   const AGAIN = 10 * 60e3; // 同一版 10 分鐘內只自動重來一次（GitHub 的網頁最多暫存 10 分鐘）
   const KEEP_KEY = 'gb_keep_' + PAGE;
@@ -869,6 +869,9 @@
       '<path class="ls-d" d="M160 60s-13 17-13 25a13 13 0 0 0 26 0c0-8-13-25-13-25z"/></svg>';
     return el;
   }
+
+  /** 動畫出處：網站的動畫參考 Hannah 整理的素材（程式註解裡的編號就是那邊的編號），作者請大家標註。放在各團進度頁、客人訂單頁的最下面 */
+  const credit = () => ['動畫參考 ', h('a', { href: 'https://motion.kittenjam.com/', target: '_blank', rel: 'noopener noreferrer' }, "Hannah's Motion Library")];
 
   /** 試用版的「選擇帳戶」：正式版按下去是 Google 自己的畫面，所以長得像、但不收密碼 */
   function mockChooser(tries, go) {
@@ -1073,5 +1076,5 @@
     return { early, need, state, at: (o) => String(o.joinOk || '').split('｜')[1] || '' };
   })();
 
-  window.GB = { gate, page, kept, labelBar, askSent, CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, thumb, toast, money, ask, tell, storeCheck, normPhone, normEmail, wish, phoneBad, phoneOk, ship, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, inApp, handleInAppBrowser, loginScene, renderSignIn, signInHelp, signInNote, lostBefore, leaving, getToken, forget, saving: () => writing > 0, signOut, askAdmin, adminMail, mailTo, api, mockBanner, decodeJwt };
+  window.GB = { gate, page, kept, labelBar, askSent, CFG, MOCK, DEMO_USER, PREVIEW_AS, h, clear, drop, thumb, toast, money, ask, tell, storeCheck, normPhone, normEmail, wish, phoneBad, phoneOk, ship, icon, once, doneMark, maskName, pile, msgState, imagePicker, chatImage, imgCache, ls, ss, resetDemo, inApp, handleInAppBrowser, loginScene, credit, renderSignIn, signInHelp, signInNote, lostBefore, leaving, getToken, forget, saving: () => writing > 0, signOut, askAdmin, adminMail, mailTo, api, mockBanner, decodeJwt };
 })();
