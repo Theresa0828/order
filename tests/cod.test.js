@@ -94,7 +94,7 @@ const upd = async (B, id, fields) => (await B.api(B.admin, 'update', { changes: 
 const batchAndExport = async (B, ids) => {
   const b = await B.api(B.admin, 'makeBatch', { product: 'F', orderIds: ids });
   if (!b.ok) return b;
-  return Object.assign({ skippedBatch: b.skipped }, await B.api(B.admin, 'exportHaomai', { orderIds: ids }));
+  return Object.assign({ skippedBatch: b.skipped }, await B.api(B.admin, 'exportHaomai', { orderIds: ids, oneBox: true }));
 };
 const consumer = async (B, email, id) => (await B.api(email, 'myOrders')).orders.find((x) => x.orderId === id);
 /** 好賣+檔案上會寫的商品金額（後台 downloadHaomai 用同一個 GB.pile.due） */
@@ -332,6 +332,40 @@ const fileDue = async (B, ids) => pile.due(await Promise.all(ids.map((id) => B.g
     assert.ok((await B.api(B.admin, 'setWish', { act: 'done', orderIds: ['F-0003'] })).ok);
   });
 
+  await both('面交沒有先按「裝同一包」：同一個人的還是見面一次付 905，和後台面交頁一樣', async (B) => {
+    const tel0 = { phone: same0.phone, phoneCheck: same0.phoneCheck }; // 只有手機一樣，Email 不同
+    await clean(B, { 1: same0, 2: tel0 });
+    const due = async (id, n) => { const c = await consumer(B, 'codt' + n + '@gmail.com', id); return [c.codItem, c.together]; };
+    const all = async () => Promise.all(IDS.map((id) => B.get(id)));
+    const admin = async (id) => { const os = await all(); return pile.due(pile.meetWith(os.find((o) => o.orderId === id), os)); }; // 後台的算法
+    const act = async (a, ids) => { const r = await B.api(B.admin, 'setWish', { act: a, orderIds: ids, seen: await seen(B, ids) }); assert.ok(r.ok, JSON.stringify(r)); };
+    await act('meet', ['F-0001']);
+    assert.deepStrictEqual([await due('F-0001', 0), await due('F-0002', 0)], [[455, 1], [455, 1]], '另一筆還是要寄的：不算在一起');
+    await act('meet', ['F-0002', 'F-0004']);
+    assert.deepStrictEqual([await due('F-0001', 0), await due('F-0002', 0), await due('F-0004', 3)], [[905, 2], [905, 2], [455, 1]], '別人的不算進來');
+    assert.deepStrictEqual([await admin('F-0001'), await admin('F-0002'), await admin('F-0004')], [905, 905, 455]);
+    await act('meet', ['F-0003']);
+    assert.deepStrictEqual([await due('F-0001', 0), await due('F-0003', 2), await admin('F-0003')], [[1355, 3], [1355, 3], 1355], '手機一樣就是同一個人');
+    await act('done', ['F-0003']);
+    assert.deepStrictEqual([await due('F-0001', 0), await admin('F-0001')], [[905, 2], 905], '已經交了的不再算');
+    assert.ok((await upd(B, 'F-0002', { payStatus: '已取消' })).ok);
+    assert.deepStrictEqual([await due('F-0001', 0), await admin('F-0001')], [[455, 1], 455], '取消的不算');
+  });
+
+  await both('舊分頁匯出裝同一包的會多收 5 元：擋下來、什麼都不改；一筆一包的照常', async (B) => {
+    await clean(B, { 1: same0 });
+    const ids = ['F-0001', 'F-0002'];
+    assert.ok((await B.api(B.admin, 'joinOrders', { groups: [ids], on: true, seen: await seen(B, ids) })).ok);
+    assert.ok((await B.api(B.admin, 'makeBatch', { product: 'F', orderIds: ids.concat('F-0003') })).ok);
+    for (const old of [{}, { oneBox: 'true' }]) {
+      const x = await B.api(B.admin, 'exportHaomai', Object.assign({ orderIds: ['F-0003'].concat(ids) }, old));
+      assert.ok(!x.ok && /舊版/.test(x.message), JSON.stringify(x).slice(0, 200));
+    }
+    assert.deepStrictEqual([(await B.get('F-0001')).shipStatus, (await B.get('F-0003')).shipStatus], ['未匯入', '未匯入']);
+    assert.strictEqual((await B.api(B.admin, 'exportHaomai', { orderIds: ['F-0003'] })).rows.length, 1);
+    assert.strictEqual((await B.api(B.admin, 'exportHaomai', { orderIds: ids, oneBox: true })).rows.length, 2);
+  });
+
   await both('水滴燈塔勳章：一組付 239，兩波裝同一包付 434（195＋195＋5＋39）；匯出後訂購金額也鎖住', async (B) => {
     const g = { amount: 195, expected: 200 };
     await clean(B, { 0: g, 1: Object.assign({}, g, same0), 2: g });
@@ -518,6 +552,31 @@ const fileDue = async (B, ids) => pile.due(await Promise.all(ids.map((id) => B.g
       if (pile.codBad(os, 39)) n++;
     }
     assert.ok(n > 50, '真的有比到擋下來的：' + n);
+  });
+
+  await test('面交一起付的人：網頁和後端找出來的一樣（Email、手機一個連一個；取消、別團、要寄的不算）', () => {
+    const pick = (list, n) => list[n % list.length];
+    let many = 0;
+    let seed = 7;
+    const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % n; };
+    for (let i = 0; i < 600; i++) {
+      const rows = Array.from({ length: 6 }, (_, k) => {
+        const r = FIELDS.map(() => '');
+        return Object.assign(r, { [F.orderId]: 'F-' + (2000 + k), [F.product]: pick(['F', 'F', 'F', 'G'], rnd(4)), [F.payWay]: pick(['取貨付款', '取貨付款', '取貨付款', ''], rnd(4)), [F.deliver]: pick(['面交', '面交', '面交', ''], rnd(4)),
+          [F.payStatus]: pick(['下單成功', '下單成功', '下單成功', '已取消', '已退款'], rnd(5)), [F.shipStatus]: pick(['未匯入', '未匯入', '未匯入', '已出貨'], rnd(4)), [F.email]: pick(['a@gmail.com', 'b@gmail.com', 'c@gmail.com', 'd@gmail.com', ''], rnd(5)), [F.phone]: pick(['0900000001', '0900000002', '0900000003', '0900000004', '123', ''], rnd(6)), [F.amount]: 195, [F.expected]: 200 });
+      });
+      const t = { rows, byId: Object.fromEntries(rows.map((r, k) => [r[F.orderId], k])) };
+      const os = rows.map(objOf);
+      rows.forEach((r, k) => {
+        if (r[F.deliver] !== '面交' || r[F.payWay] !== '取貨付款' || /已取消|已退款/.test(r[F.payStatus])) return;
+        const a = gas.payRows_(t, r), b = pile.meetWith(os[k], os);
+        assert.deepStrictEqual(plain(a.map((x) => x[F.orderId]).sort()), plain(b.map((x) => x.orderId).sort()));
+        assert.strictEqual(gas.itemDue_(a), pile.due(b, 21));
+        assert.strictEqual(pile.due(b, 21), 195 * b.length + 5, '包材只收一份');
+        if (b.length > 1) many++;
+      });
+    }
+    assert.ok(many > 100, '真的有比到好幾筆一起的：' + many);
   });
 
   await test('裝同一包只收一份包材：和人工算的一樣；團主改過金額、沒有包材的不會扣錯', () => {

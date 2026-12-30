@@ -256,7 +256,7 @@ function route_(req) {
     case 'editOrder': return apiEditOrder_(email, req);
     case 'addOrder': return apiAddOrder_(email, req);
     case 'log': return apiLog_(req);
-    case 'exportHaomai': return apiExportHaomai_(email, req.orderIds);
+    case 'exportHaomai': return apiExportHaomai_(email, req.orderIds, req.oneBox === true);
     case 'importHaomai': return apiImportHaomai_(email, req.items);
     case 'makeBatch': return apiMakeBatch_(email, req.product, req.orderIds, req.batch, req.seqs);
     case 'setShipPlan': return apiSetShipPlan_(email, req);
@@ -1765,10 +1765,10 @@ function publicOrder_(r, t) {
     hmStore: String(r[F.hmStore] || ''), // 好賣+上的取件門市（匯入好賣+訂單檔後才有）
     shipNo: String(r[F.shipNo] || ''),
     packing: !!String(r[F.batch] || ''), // 排進出貨批次＝包貨理貨中（不給消費者看批次和序號）
-    together: packRows_(t, r).length, // 幾筆合成一包：取貨時付的錢、收到幾封簡訊都不一樣
+    together: payRows_(t, r).length, // 幾筆合成一包（或一起面交）：取貨時付的錢、收到幾封簡訊都不一樣
     meet: !isMeet_(r) ? '' : r[F.shipStatus] === '已出貨' ? 'done' : 'wait', // 面交：不用填門市、不用確認取貨時間
     payUnits: payUnits_(packRows_(t, r)), // 取貨（或見面）時要付幾份商品金額（21）：匯款時沒先扣的不用再付
-    codItem: isCod_(r) ? itemDue_(packRows_(t, r)) : null, // 取貨付款：這一包的商品金額（不含運費），0＝金額還沒確定；null＝匯款的團
+    codItem: isCod_(r) ? itemDue_(payRows_(t, r)) : null, // 取貨付款：這一包（或一起面交的）商品金額（不含運費），0＝金額還沒確定；null＝匯款的團
     noteCustomer: r[F.noteCustomer],
     haomaiNo: String(r[F.haomaiNo] || ''), // 好賣+訂單編號（匯入好賣+訂單檔後才有）
     name: maskName_(r[F.name]),
@@ -2289,7 +2289,9 @@ function apiLog_(req) {
  * 檔案在網頁上產生（用回傳的列），這裡只負責檢查和改狀態；按「復原」會把狀態改回「未匯入」。
  * 不能匯出的（沒對帳、沒填門市、電話不對、已經匯出過…）不動，連同原因一起回傳。
  */
-function apiExportHaomai_(user, orderIds) {
+var OLD_PAGE_TEXT = '裝同一包的包材現在只收一次，但這個網頁還是舊版，匯單檔會多收錢。請重新整理網頁再匯出（剛更新的話，等 10 分鐘再試）';
+/** oneBox＝網頁知道「裝同一包，包材只收一次」。匯單檔的金額是網頁算的：舊分頁不會送這個，會多收，要擋下來 */
+function apiExportHaomai_(user, orderIds, oneBox) {
   if (!Array.isArray(orderIds) || !orderIds.length) throw userErr_('BAD_REQUEST', '請選要匯出的訂單');
   if (orderIds.length > 5000) throw userErr_('BAD_REQUEST', '一次最多匯出 5000 筆');
   var money = hmMoneyProblem_(publicSettings_());
@@ -2297,6 +2299,7 @@ function apiExportHaomai_(user, orderIds) {
     var t = readOrders_();
     // 匯款的團每一包都用「設定」的金額，錯了整檔都不收；取貨付款的每包金額不同，由 parcelProblem_ 一包一包檢查
     if (money && orderIds.some(function (id) { var i = t.byId[String(id)]; return i !== undefined && !isCod_(t.rows[i]); })) throw userErr_('STATE', money);
+    if (!oneBox && orderIds.some(function (id) { var i = t.byId[String(id)]; return i !== undefined && isCod_(t.rows[i]) && codBoxCut_(packRows_(t, t.rows[i])) > 0; })) throw userErr_('STATE', OLD_PAGE_TEXT);
     var now = nowStr_();
     var touched = {};
     var logs = [];
@@ -2794,6 +2797,25 @@ function packRows_(t, r) {
   if (!r[F.join] || !t || !t.byId) return [r];
   var rows = parcelOf_(t, r).map(function (i) { return t.rows[i]; }).filter(function (x) { return x === r || !wishGone_(x); });
   return rows.length ? rows : [r];
+}
+/**
+ * 和它一起付錢的每一筆。寄的＝同一包；取貨付款的面交＝同一團、同一個人（Email 或手機一樣）、都還沒交（或都交了）的，
+ * 沒有先按「裝同一包」也是見面一次付，包材只收一份。和 common.js 的 GB.pile.meetWith 一樣
+ */
+function payRows_(t, r) {
+  if (!isCod_(r) || !isMeet_(r) || wishGone_(r) || !t || !Array.isArray(t.rows)) return packRows_(t, r);
+  var who = function (x) { return wishKeys_(x).filter(function (k) { return /^[^|]*\|(em|tel):/.test(k); }); };
+  var rest = t.rows.filter(function (x) { return x !== r && x[F.orderId] && x[F.product] === r[F.product] && isCod_(x) && isMeet_(x) && !wishGone_(x) && x[F.shipStatus] === r[F.shipStatus]; });
+  var out = [r], keys = who(r);
+  for (var i = 0; i < rest.length; i++) {
+    var mine = who(rest[i]);
+    if (!mine.some(function (k) { return keys.indexOf(k) >= 0; })) continue;
+    out.push(rest[i]);
+    keys = keys.concat(mine);
+    rest.splice(i, 1);
+    i = -1; // 他的另一個 Email、手機可能又連到前面看過的，從頭再找
+  }
+  return out;
 }
 /**
  * 取貨時商品金額（21）要收幾份：匯款時先扣了的，每筆收一份；沒先扣的不用再收。

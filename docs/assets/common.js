@@ -340,6 +340,24 @@
       if (!pile.cod(a[0])) return Number(item) * pile.units(a);
       return a.some((x) => !pile.codMoney(x)) ? 0 : a.reduce((n, x) => n + pile.codMoney(x), 0) - pile.codBoxCut(a);
     },
+    /**
+     * 取貨付款的面交：和他一起付錢的每一筆（all＝全部訂單）。同一團、同一個人（Email 或手機一樣）、都還沒交（或都交了）的，
+     * 沒有先按「裝同一包」也是見面一次付，包材只收一份。和 Code.gs 的 payRows_ 一樣
+     */
+    meetWith(o, all) {
+      const who = (x) => wish.keys(x).filter((k) => /^[^|]*\|(em|tel):/.test(k));
+      const rest = all.filter((x) => x.orderId && x.orderId !== o.orderId && x.product === o.product && pile.cod(x) && x.deliver === '面交' && !wishGone(x) && x.shipStatus === o.shipStatus);
+      const out = [o], keys = new Set(who(o));
+      for (let i = 0; i < rest.length; i++) {
+        const mine = who(rest[i]);
+        if (!mine.some((k) => keys.has(k))) continue;
+        out.push(rest[i]);
+        mine.forEach((k) => keys.add(k));
+        rest.splice(i, 1);
+        i = -1; // 他的另一個 Email、手機可能又連到前面看過的，從頭再找
+      }
+      return out;
+    },
     /** 取貨付款的這一包，金額為什麼不能寄（空字串＝可以） */
     codBad(xs, ship) {
       const a = pile.live(xs);

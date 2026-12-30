@@ -83,9 +83,10 @@
   const cod = (o) => GB.pile.cod(o);
   const codGroup = (code) => S.products.some((p) => p.code === code && p.payWay === GB.pile.COD);
   const moneyBad = (o) => (cod(o) ? GB.pile.codBad(closed(o) ? [o] : mates(o), hmShip()) : ''); // 金額為什麼不能寄（空字串＝可以）
-  const codDue = (o) => GB.pile.due(closed(o) ? [o] : mates(o));
+  const payMates = (o) => (closed(o) ? [o] : cod(o) && isMeet(o) ? GB.pile.meetWith(o, S.rows) : mates(o)); // 一起付錢的：同一包；面交的是同一個人的每一筆
+  const codDue = (o) => GB.pile.due(payMates(o));
   const codTotal = (o) => (codDue(o) ? money(codDue(o) + (isMeet(o) ? 0 : hmShip())) : '還不知道'); // 他取貨（見面）時一次付多少
-  const codParts = (o) => (codDue(o) ? GB.pile.codParts(o, codDue(o), closed(o) ? 1 : mates(o).length, isMeet(o) ? 0 : hmShip()) : '');
+  const codParts = (o) => (codDue(o) ? GB.pile.codParts(o, codDue(o), payMates(o).length, isMeet(o) ? 0 : hmShip()) : '');
   let WX = null; // 整張表看一遍的結果，資料一變就重看
   const wx = () => WX || (WX = GB.wish.index(S.rows, [].concat(...MSG.values()), hmItem()));
   const wishOpen = (o) => hasWish() && !isMeet(o) && GB.wish.open(o, wx()); // 已經選面交的，新留言在「🤝 面交」卡片上看
@@ -1142,7 +1143,7 @@
     const sub = { pack: h('small'), meet: h('small'), send: h('small') };
     const fill = () => {
       ['pack', 'meet', 'send'].forEach((k) => {
-        const b = billOf(os, list(), k);
+        const b = billOf(k === 'meet' ? os.concat(busy.filter((o) => cod(o) && STAGE.meet(o))) : os, list(), k); // 他已經有一筆要面交：見面一次付
         const all = Array.from(new Set(b.pay));
         clear(sub[k]).appendChild(document.createTextNode((k === 'pack' && no ? no : all.includes(null) ? NO_MONEY : (k === 'meet' ? (b.pay[0] ? '見面收 ' : '見面不用收') : os.length > 1 && k === 'send' ? '取貨各付 ' : '取貨付 ') + (k === 'meet' && !b.pay[0] ? '' : all.map(money).join('、')) + (b.back ? '・要退 ' + money(b.back) : ''))));
       });
@@ -1209,13 +1210,15 @@
           h('button', { class: 'btn sm', type: 'button', onclick: () => backToSend(os) }, '改回寄送')]));
   }
   function viewMeet() {
-    const rows = mine().filter((o) => isMeet(o) && !closed(o) && matches(o, S.q.meet)).sort(byTime);
-    const wait = byPerson(rows.filter(STAGE.meet));
+    const all = mine().filter((o) => isMeet(o) && !closed(o)).sort(byTime);
+    const rows = all.filter((o) => matches(o, S.q.meet));
+    const people = (fn) => byPerson(all.filter(fn)).filter((os) => os.some((o) => rows.includes(o))); // 只搜到其中一筆，也整個人一起看：錢是一次收的
+    const wait = people(STAGE.meet);
     if (wait.length) body.appendChild(h('p', { class: 'fine pad' }, '和他約好時間地點，交完按「✓ 交貨了」。他在查詢頁會看到「團主會跟你約面交」。'));
     wait.forEach((os) => body.appendChild(meetCard(os)));
     if (!wait.length) body.appendChild(h('div', { class: 'card done-state' }, GB.drop('drop-big'), h('div', { class: 'big' }, S.q.meet ? '找不到「' + S.q.meet + '」' : '沒有等面交的'), h('p', { class: 'fine' }, '要面交的，在「📌 要先看的」或那筆的「⋯」選面交')));
     more('還沒對帳，或缺貨的', rows.filter((o) => o.shipStatus !== '已出貨' && !STAGE.meet(o)), (o) => ({ key: 'name+5', flags: [h('span', { class: 'pill ' + stageText(o)[1] }, stageText(o)[0])] }));
-    const done = byPerson(rows.filter((o) => o.shipStatus === '已出貨'));
+    const done = people((o) => o.shipStatus === '已出貨');
     if (done.length) body.appendChild(h('details', { class: 'more' }, h('summary', null, '已經面交的（' + done.length + ' 人）'), done.map((os) => meetCard(os, true))));
   }
 
@@ -2231,7 +2234,7 @@
     btn.disabled = true;
     try {
       const X = await loadXlsx();
-      const res = await GB.api('exportHaomai', { orderIds: rows.map((o) => o.orderId) });
+      const res = await GB.api('exportHaomai', { orderIds: rows.map((o) => o.orderId), oneBox: true }); // oneBox：這一版會算「裝同一包，包材只收一次」
       const done = res.rows.map(toObj);
       done.forEach((o) => { const i = S.byId.get(o.orderId); if (i !== undefined) S.rows[i] = o; });
       const packs = parcels(done);
@@ -2906,7 +2909,7 @@
   /** 詳細資料的「取貨方式」：隨時可以改成面交，或改回寄送（已經分批的要先移出） */
   function wayRow(o, close) {
     const os = mates(o);
-    const pay = (k) => { const b = billOf(os, idsOf(os.filter(isCut)), k); return (b.pay[0] === null ? '還不知道（' + NO_MONEY + '）' : money(b.pay[0])) + (b.back ? '、要退 ' + money(b.back) : ''); };
+    const pay = (k) => { const b = billOf(k === 'meet' ? payMates(o) : os, idsOf(os.filter(isCut)), k); return (b.pay[0] === null ? '還不知道（' + NO_MONEY + '）' : money(b.pay[0])) + (b.back ? '、要退 ' + money(b.back) : ''); };
     const go1 = (label, fn) => h('button', { class: 'btn sm', type: 'button', onclick: async (e) => { const b = e.currentTarget; b.disabled = true; if (await fn()) close(); else b.disabled = false; } }, label);
     if (isMeet(o)) return ['面交，見面收 ' + pay('meet') + '　', o.shipStatus === '已出貨' ? '（交貨了）' : go1('改回寄送', () => backToSend(os))];
     if (closed(o) || o.shipStatus === '已出貨' || o.shipStatus === '已匯入好賣+') return '寄全家';

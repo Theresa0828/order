@@ -367,7 +367,7 @@
       storeHint: r[F.storeCode] ? null : (() => { const x = storeHint(r[F.store]); return x.code || x.name ? x : null; })(),
       storeBad: storeState(r).state === 'bad' && !storeLocked(r) ? { official: storeState(r).official, byName: storeState(r).byName } : null,
       storeLocked: !!storeLocked(r), codeNeed: !storeLocked(r) && codeNeed(db, r), phoneBad: phoneAsk(r), phoneOk: !!phoneChecked(r), ship: publicShip(r, db), shipAgain: r[F.payStatus] === '下單成功' && !isMeet(r) && r[F.shipStatus] === '未匯入' && !!shipMark(r).ship && !shipTime(r, db), hmStore: String(r[F.hmStore] || ''), shipNo: String(r[F.shipNo] || ''), packing: !!String(r[F.batch] || ''),
-      together: packRows(db, r).length, meet: !isMeet(r) ? '' : r[F.shipStatus] === '已出貨' ? 'done' : 'wait', payUnits: GB.pile.units(packRows(db, r).map(objOf)), codItem: isCod(r) ? GB.pile.due(packRows(db, r).map(objOf)) : null, noteCustomer: r[F.noteCustomer], haomaiNo: r[F.haomaiNo] || '', name: maskName(r[F.name]), phone: maskPhone(r[F.phone]), updatedAt: r[F.updatedAt],
+      together: payRows(db, r).length, meet: !isMeet(r) ? '' : r[F.shipStatus] === '已出貨' ? 'done' : 'wait', payUnits: GB.pile.units(packRows(db, r).map(objOf)), codItem: isCod(r) ? GB.pile.due(payRows(db, r).map(objOf)) : null, noteCustomer: r[F.noteCustomer], haomaiNo: r[F.haomaiNo] || '', name: maskName(r[F.name]), phone: maskPhone(r[F.phone]), updatedAt: r[F.updatedAt],
       msgs: (db.msgs || []).filter((m) => m[1] === r[F.orderId] && (m[2] === '消費者' || m[2] === '團主')).map((m) => Object.assign({ t: m[0], me: m[2] === '消費者', x: m[4] }, m[5] ? { img: m[5] } : {})),
       ...(GB.board ? { payAsk: payAsk(r, db) } : {}),
     };
@@ -873,6 +873,11 @@
   const wishIndex = (db) => GB.wish.index(db.rows.map(objOf), allMsgs(db), HM.hmItem);
   const wishOpen = (r, ix) => GB.wish.open(objOf(r), ix);
   const packRows = (db, r) => (r[F.join] ? parcelOf(db, r).filter((x) => x === r || !wishGone(x)) : [r]);
+  const payRows = (db, r) => { // 一起付錢的：取貨付款的面交，同一個人的都算
+    if (!isCod(r) || !isMeet(r) || wishGone(r)) return packRows(db, r);
+    const ids = GB.pile.meetWith(objOf(r), db.rows.map(objOf)).map((x) => x.orderId);
+    return db.rows.filter((x) => ids.includes(x[F.orderId]));
+  };
   const seenOf = (r, seen) => (seen && Object.prototype.hasOwnProperty.call(seen, r[F.orderId]) ? seen[r[F.orderId]] : null);
   const wishOld = (r, seen) => { const x = seenOf(r, seen); return x && String(x.note || '').trim() !== String(r[F.buyerNote]).trim() ? err('CONFLICT', r[F.orderId] + ' 的備註剛剛改過，請重新整理再看一次') : null; };
   const wishMark = (r, what, seen) => { const x = seenOf(r, seen); return x ? [what, now(), Math.max(0, Math.floor(Number(x.msgs)) || 0), GB.wish.mark(objOf(r), String(x.note || '').trim(), String(x.own || '').trim())].join('｜') : ''; };
@@ -1699,6 +1704,7 @@
     if (req.action === 'exportHaomai') {
       const ids = Array.isArray(req.orderIds) ? req.orderIds : [];
       if (!ids.length) return err('BAD_REQUEST', '沒有要匯出的訂單');
+      if (req.oneBox !== true && ids.some((id) => { const x = db.rows.find((y) => y[F.orderId] === String(id)); return x && isCod(x) && GB.pile.codBoxCut(packRows(db, x).map(objOf)) > 0; })) return err('STATE', '裝同一包的包材現在只收一次，但這個網頁還是舊版，匯單檔會多收錢。請重新整理網頁再匯出（剛更新的話，等 10 分鐘再試）');
       const rows = []; const skipped = []; const seen = {};
       ids.forEach((raw) => {
         const id = String(raw);
